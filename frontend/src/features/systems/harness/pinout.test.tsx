@@ -1,12 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as client from "@/components/workspace/catalog-client";
 
 import type { ViewCable, ViewEnd, ViewHarness, ViewWire } from "../api";
-import { UnusedWires } from "./bought-rows";
+import { BoughtPart, UnusedWires } from "./bought-rows";
 import { holds } from "./model";
-import { boughtOps, inCable, onEnd, pinoutText } from "./pinout";
+import { boughtOps, findPinout, inCable, onEnd, pinoutText } from "./pinout";
 
 vi.mock("@/components/workspace/catalog-client", async (original) => ({ ...(await original<typeof client>()), listComponents: vi.fn(), readPinout: vi.fn() }));
 
@@ -36,18 +36,37 @@ it("finds a wire of the pinout for each pin once, and a cable's from either end"
   expect(found([core("w1", ["c1", "2"], ["c2", "1"]), core("w2", ["c1", "5"], ["c2", "3"])])).toEqual([["w1", "red"], ["w2", "green"]]);
 });
 
-it("gives the wires of the chosen part its colors in the same step", async () => {
+it("tells a crossed pair's ends apart by its colors", () => {
+  const pair = { wires: [{ pin: "1", to: "2", color: "red" }, { pin: "2", to: "1", color: "blue" }] };
+  const drawn = (near: string, far: string) => [{ ...core("w1", [near, "1"], [far, "2"]), color: "Blue" }, { ...core("w2", [near, "2"], [far, "1"]), color: "red" }] as ViewWire[];
+  for (const [near, far] of [["c1", "c2"], ["c2", "c1"]]) expect(inCable(harness(drawn(near, far)), cable, pair).map(([w, p]) => [w.id, p.color])).toEqual([["w1", "blue"], ["w2", "red"]]);
+});
+
+it("gives the wires of the chosen part its colors in the same step", () => {
   const h = harness([wire("w1", ["c1", "2"], ["s1", "1"], { awg: 20 }), wire("w2", ["c1", "3"], ["s1", "1"], { color: "pink" })]);
-  const ops = await boughtOps(h, { end: end() }, "PIGTAIL");
-  expect(client.readPinout).toHaveBeenCalledWith("p1");
+  const ops = boughtOps(h, { end: end() }, "PIGTAIL", PIGTAIL);
   expect(ops).toMatchObject([
     { list: "ends", ids: ["c1"], set: { part: "PIGTAIL" } }, { list: "wires", ids: ["w1"], set: { color: "red", stripe: "white", awg: null, mm2: null, part: null } }, { list: "wires", ids: ["w2"], set: { awg: null } },
   ]);
   // A color the part does not state stays.
   expect((ops[2] as unknown as { set: object }).set).not.toHaveProperty("color");
-  vi.mocked(client.listComponents).mockRejectedValue(new Error("Offline"));
-  expect(await boughtOps(h, { end: end() }, "PIGTAIL")).toHaveLength(1);
-  expect(await boughtOps(h, { end: end() }, null)).toMatchObject([{ set: { part: null } }]);
+  expect(boughtOps(h, { end: end() }, "PIGTAIL", null)).toHaveLength(1);
+});
+
+it("finds the part by its whole number, and only the last one chosen counts", async () => {
+  expect((await findPinout("PIGTAIL"))?.lengthMm).toBe(300);
+  expect(client.readPinout).toHaveBeenCalledWith("p1");
+  const onApply = vi.fn();
+  render(<BoughtPart harness={harness([])} item={{ end: end() }} pinout={undefined} canEdit onApply={onApply} />);
+  const choose = (mpn: string) => { const field = screen.getByRole("textbox", { name: "Part" }); fireEvent.change(field, { target: { value: mpn } }); fireEvent.blur(field); };
+  let slow = () => {};
+  vi.mocked(client.listComponents).mockImplementationOnce(() => new Promise((done) => { slow = () => done({ items: [] } as never); }));
+  choose("SLOW");
+  choose("PIGTAIL");
+  await waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+  slow();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(onApply.mock.calls.map(([ops]) => ops[0].set)).toEqual([{ part: "PIGTAIL" }]);
 });
 
 it("lists the wires nothing is joined to", () => {

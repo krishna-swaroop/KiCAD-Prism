@@ -2074,7 +2074,10 @@ fn a_pre_wired_connector_says_what_is_unlike_its_part() {
         ["C1: PIGTAIL is 300 mm long, too short for W2, W5: 444.5 mm"]
     );
     let look = said(&doc, "harness.pinout-look");
-    assert_eq!(look, ["C1: PIGTAIL has other colors or sizes for W1"]);
+    assert_eq!(
+        look,
+        ["C1: PIGTAIL has another color, size or length for W1"]
+    );
     let found = view(&doc);
     let action = found
         .findings
@@ -2219,4 +2222,120 @@ fn a_ready_made_cable_says_where_it_does_not_suit() {
     );
     let twist = json!([add("cables", &json!([{ "kind": "twist", "bought": true }]))]);
     assert_eq!(refused(&doc, &twist).0, "invalid");
+}
+
+#[test]
+fn only_one_connector_goes_on_a_board_s() {
+    let pigtail = json!({ "finish": "prewired", "part": "PIGTAIL" });
+    let said_of = |second: &Value| said(&sharing(&pigtail, second), "harness.connector-crowded");
+    let twice = said_of(&pigtail);
+    assert_eq!(twice.len(), 1, "{twice:?}");
+    assert!(
+        twice[0].ends_with("takes one of PIGTAIL (Main), PIGTAIL (Beside)"),
+        "{twice:?}"
+    );
+    assert_eq!(said_of(&json!({ "part": "HSG" })).len(), 1);
+    assert!(said_of(&json!({ "finish": "solder" })).is_empty());
+    let housed = sharing(&json!({ "part": "HSG" }), &json!({}));
+    assert!(said(&housed, "harness.connector-crowded").is_empty());
+}
+
+#[test]
+fn a_ready_made_cable_takes_the_place_of_what_was_chosen_before() {
+    let doc = done(
+        &ready_made(),
+        &json!([
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "part": "HALF", "contacts": ["OTHER"] })
+            ),
+            set(
+                "wires",
+                &json!(["w1", "w2", "w3", "w4"]),
+                &json!({ "part": "REEL", "lengthMm": 900 })
+            ),
+        ]),
+    );
+    assert!(said(&doc, "harness.part-unresolved").is_empty());
+    assert_eq!(view(&doc).harnesses[0].wires[0].cut_mm, Some(300.0));
+    // The typed length counts for nothing, which the fix puts right with the colors.
+    let found = view(&doc);
+    let look = found
+        .findings
+        .iter()
+        .find(|f| f.code == "harness.pinout-look");
+    let fixed = done(&doc, &json!(look.expect("it is found").action)["ops"]);
+    assert!(said(&fixed, "harness.pinout-look").is_empty());
+    assert_eq!(view(&fixed).harnesses[0].wires[0].item.length_mm, None);
+}
+
+#[test]
+fn a_crossed_pinout_is_read_the_way_its_colors_agree() {
+    let crossed = json!({ "wires": [{ "pin": "1", "to": "2", "color": "red" }, { "pin": "2", "to": "1", "color": "blue" }] });
+    let mut sources = sources();
+    let cable = sources.catalog.parts.get_mut("cable").expect("the part");
+    cable.pinout = Some(serde_json::from_value(crossed).expect("a pinout"));
+    for (near, far) in [("c1", "c2"), ("c2", "c1")] {
+        let core = |a: &str, b: &str, n: &str, color: &str| json!({ "a": cav(near, a), "b": cav(far, b), "cable": "cb1", "core": n, "color": color });
+        let doc = done(
+            &base(),
+            &json!([
+                add(
+                    "cables",
+                    &json!([{ "kind": "cable", "part": "CABLE", "bought": true }])
+                ),
+                add(
+                    "wires",
+                    &json!([
+                        core(
+                            if near == "c1" { "1" } else { "2" },
+                            if near == "c1" { "2" } else { "1" },
+                            "1",
+                            "red"
+                        ),
+                        core(
+                            if near == "c1" { "2" } else { "1" },
+                            if near == "c1" { "1" } else { "2" },
+                            "2",
+                            "blue"
+                        )
+                    ])
+                )
+            ]),
+        );
+        let doc: Document = serde_json::from_value(doc).expect("the document reads");
+        let found = prism_systems::view(&doc, &sources);
+        assert!(
+            !codes(&found).iter().any(|c| c.contains("pinout")),
+            "{near}: {:?}",
+            codes(&found)
+        );
+    }
+}
+
+#[test]
+fn a_core_takes_no_pin_from_a_pre_wired_connectors_own_wire() {
+    let doc = done(
+        &base(),
+        &json!([
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "finish": "prewired", "part": "PIGTAIL" })
+            ),
+            add("cables", &json!([{ "kind": "cable" }])),
+            add(
+                "wires",
+                &json!([{ "a": cav("c1", "1"), "b": cav("c2", "1"), "cable": "cb1", "core": "1" },
+                                 { "a": cav("c1", "1"), "b": cav("c2", "2"), "shared": true, "color": "black" }])
+            )
+        ]),
+    );
+    assert!(said(&doc, "harness.pinout-mismatch").is_empty());
+    assert_eq!(
+        view(&doc).harnesses[0].wires[1].comes_with.as_deref(),
+        Some("c1")
+    );
+    assert_eq!(said(&doc, "harness.bought-unjoined").len(), 1);
 }

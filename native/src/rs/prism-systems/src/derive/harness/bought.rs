@@ -74,8 +74,11 @@ fn matched<'a>(
         each.map(|(core, at)| (core, at.map(|at| &pinout.wires[at])))
             .collect::<Vec<_>>()
     };
+    // A crossed pair agrees either way round, and then its colors tell.
     let agree = |each: &[(&Wire, Option<&PinoutWire>)]| {
-        each.iter().filter(|(_, found)| found.is_some()).count()
+        let found = each.iter().filter_map(|(w, p)| Some((w, (*p)?)));
+        let alike = found.clone().filter(|(w, p)| p.colors(w)).count();
+        (found.count(), alike)
     };
     let (straight, turned) = (way(false), way(true));
     if agree(&turned) > agree(&straight) {
@@ -93,6 +96,10 @@ fn on_end<'a>(
 ) -> Vec<(&'a Wire, Option<&'a PinoutWire>)> {
     let mut taken = HashSet::new();
     let here = |w: &'a Wire| {
+        // A core belongs to its cable, which is a finding of its own.
+        if w.cable.is_some() {
+            return None;
+        }
         let on = w.ends().into_iter().find(|e| e.at == end.id)?;
         let cavity = on.cavity.as_deref()?;
         let found = pinout.and_then(|p| p.wires.iter().find(|w| w.pin == cavity));
@@ -130,16 +137,13 @@ impl<'a> Bought<'a> {
             let part = end.part.as_deref();
             let pinout = pinout(cx, part);
             for (wire, is) in on_end(h, end, pinout) {
-                // A core belongs to its cable, which is a finding of its own.
-                if wire.cable.is_none() {
-                    wires.entry(wire.id.as_str()).or_insert(From {
-                        id: &end.id,
-                        part,
-                        pinout,
-                        is,
-                        whole: false,
-                    });
-                }
+                wires.entry(wire.id.as_str()).or_insert(From {
+                    id: &end.id,
+                    part,
+                    pinout,
+                    is,
+                    whole: false,
+                });
             }
         }
         Self { wires }
@@ -163,6 +167,14 @@ impl From<'_> {
 impl PinoutWire {
     fn size(&self) -> Option<Size> {
         Size::typed(self.awg, self.mm2)
+    }
+
+    /// Whether a wire has its colors; one the catalog has no color for takes any.
+    fn colors(&self, wire: &Wire) -> bool {
+        let plain = |c: &Option<String>| c.as_deref().map(|c| c.trim().to_lowercase());
+        self.color.is_none()
+            || plain(&wire.color) == plain(&self.color)
+                && plain(&wire.stripe) == plain(&self.stripe)
     }
 }
 
@@ -323,23 +335,20 @@ fn unlike(work: &Work<'_>, item: &Item<'_>, pinout: &Pinout, findings: &mut Find
     }
 }
 
-/// Wires drawn in other colors or sizes than the part's, with the fix.
+/// Wires given other colors, sizes or lengths than the part's, with the fix.
 fn looks(work: &Work<'_>, item: &Item<'_>, findings: &mut Findings<'_>) {
-    let same = |own: &Option<String>, given: &Option<String>| {
-        let plain = |c: &Option<String>| c.as_deref().map(|c| c.trim().to_lowercase());
-        plain(own) == plain(given)
-    };
     let mut ops = Vec::new();
     let mut unlike = Vec::new();
     for &wire in &item.wires {
         let Some(given) = work.bought.from(wire).and_then(|f| f.is) else {
             continue;
         };
-        let colored = given.color.is_none()
-            || same(&wire.color, &given.color) && same(&wire.stripe, &given.stripe);
+        let colored = given.colors(wire);
         let typed = Size::typed(wire.awg, wire.mm2);
         let sized = typed.is_none() || given.size().is_none_or(|s| typed == Some(s));
-        if colored && sized {
+        // A ready-made cable is as long as it is, whatever was typed for its cores.
+        let long = !item.cable || wire.length_mm.is_none();
+        if colored && sized && long {
             continue;
         }
         let mut set = json!({});
@@ -351,6 +360,9 @@ fn looks(work: &Work<'_>, item: &Item<'_>, findings: &mut Findings<'_>) {
             set["awg"] = json!(null);
             set["mm2"] = json!(null);
         }
+        if !long {
+            set["lengthMm"] = json!(null);
+        }
         ops.push(
             json!({ "op": "set-harness-items", "harness": work.harness.id,
                          "list": "wires", "ids": [wire.id], "set": set }),
@@ -361,7 +373,10 @@ fn looks(work: &Work<'_>, item: &Item<'_>, findings: &mut Findings<'_>) {
         return;
     }
     let part = item.part.unwrap_or_default();
-    let detail = format!("{part} has other colors or sizes for {}", named(&unlike));
+    let detail = format!(
+        "{part} has another color, size or length for {}",
+        named(&unlike)
+    );
     let action = Action::Edit(EditAction {
         kind: "edit",
         label: "Use the part's".to_owned(),

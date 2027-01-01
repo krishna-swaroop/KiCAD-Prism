@@ -22,6 +22,7 @@ from app.core import errors
 from app.core.roles import Role
 from app.services.design_bundle.errors import RETRY_AFTER_SECONDS
 from app.systems.engine import PARTS_MODEL, Engine, load_board_paths
+from app.systems.harness_outputs import own_part
 from app.systems.models import SystemModels
 
 log = logging.getLogger(__name__)
@@ -187,7 +188,7 @@ def scene(document: Mapping[str, Any], system_id: str, *, engine: Engine, models
 
     # The connectors of every harness here whose part has a shape of its own.
     ends = [(f"{at}/{h['id']}" if at else h["id"], end) for at, h in [*(("", h) for h in view.get("harnesses") or []), *harnesses]
-            for end in h["ends"] if end.get("part") and not shut(at, end)]
+            for end in h["ends"] if own_part(end) and not shut(at, end)]
     mates = {mpn: read_mate(mpn) for mpn in sorted({end["part"] for _harness, end in ends})}
     building = view["status"] == "pending" or any(a["status"] == "building" for a in (*assets.values(), *devices.values(), *mates.values()))
     return {"status": "pending" if building else "ready", "retryAfterSeconds": RETRY_AFTER_SECONDS if building else None,

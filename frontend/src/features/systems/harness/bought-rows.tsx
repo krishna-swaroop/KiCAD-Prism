@@ -1,9 +1,11 @@
 /** What the panels say of a part that is bought with its wires. */
+import { useEffect, useRef } from "react";
+
 import type { Op, Pinout, PinoutWire, ViewCable, ViewEnd, ViewHarness } from "../api";
 import { Fact, Section } from "../rail-parts";
 import { PartField } from "./fields";
 import { pinText } from "./model";
-import { boughtOps, onEnd, pinoutText } from "./pinout";
+import { boughtOps, findPinout, onEnd, pinoutText } from "./pinout";
 import { WireSwatch } from "./wire-table";
 
 const swatch = ({ color, stripe }: PinoutWire) => ({ color: color ?? undefined, stripe: stripe ?? undefined });
@@ -12,9 +14,18 @@ export const colourText = ({ color, stripe }: PinoutWire) => [color, stripe].fil
 /** Its part, and the wires in it. */
 export function BoughtPart({ harness, item, pinout, canEdit, onApply }: { harness: ViewHarness; item: { end: ViewEnd } | { cable: ViewCable }; pinout: Pinout | undefined; canEdit: boolean; onApply: (ops: Op[]) => void }) {
   const { part } = "end" in item ? item.end : item.cable;
+  // The catalog takes a moment to answer. By then the harness may have changed, or another part been chosen.
+  const now = useRef({ harness, item, onApply, choice: 0 });
+  useEffect(() => { Object.assign(now.current, { harness, item, onApply }); });
+  const choose = async (mpn: string | null) => {
+    const choice = now.current.choice += 1;
+    const pinout = mpn ? await findPinout(mpn).catch(() => null) : null;
+    if (choice !== now.current.choice) return;
+    now.current.onApply(boughtOps(now.current.harness, now.current.item, mpn, pinout));
+  };
   return (
     <>
-      <PartField label="Part" missing="No part" value={part} offered={"end" in item ? item.end.proposedParts : []} disabled={!canEdit} onSave={(mpn) => void boughtOps(harness, item, mpn).then(onApply)} />
+      <PartField label="Part" missing="No part" value={part} offered={"end" in item ? item.end.proposedParts : []} disabled={!canEdit} onSave={(mpn) => void choose(mpn)} />
       {part ? <Fact label="Wires">{pinout ? pinoutText(pinout) : "No pinout in the catalog"}</Fact> : null}
     </>
   );

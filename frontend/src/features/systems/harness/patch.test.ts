@@ -176,3 +176,8 @@ it("keeps the parts of a bundle that has nothing to go on to", () => {
   const joined = all(made(bare, joinOps(bare, "pc1")))[0];
   expect(joined.ends.find((e) => e.occ === "a")!.parts).toEqual([{ part: "CLIP", quantity: 3 }]);
 });
+
+it("does not cut a cable that is bought finished", () => {
+  const document = preview(BASE, [{ op: "set-harness-items", harness: "h1", list: "cables", ids: ["cb1"], set: { bought: true } }]);
+  expect(patchOps(document, shown(document), shown(document).bundles[0], 0.5)).toEqual({ error: "CB1 is bought finished" });
+});

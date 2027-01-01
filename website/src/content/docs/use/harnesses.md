@@ -215,7 +215,9 @@ wires: connect them as usual.
 
 Prism warns you when a wire does not match the pinout, has another color or size, or has further
 to go than the part is long. Changing a pinout later checks the harnesses that use the part
-against the new one.
+against the new one. Prism also warns you when two harnesses each bring a part for one connector.
+
+A ready-made cable cannot be cut by a patch connector.
 
 ### Ratings and bends
 

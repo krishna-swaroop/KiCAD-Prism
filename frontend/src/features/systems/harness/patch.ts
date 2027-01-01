@@ -59,6 +59,8 @@ const layoutOf = (document: SystemDocument, from: string, to: string, ids: strin
 export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewBundle | null, t = 0.5, wires?: ViewWire[]): { ops: Op[]; id: string; harness: string } | { error: string } {
   const cut = wires ?? h.wires.filter((w) => bundle?.wires.includes(w.id));
   if (!cut.length) return { error: bundle ? `${designator(bundle.id)} has no wires` : "Select wires" };
+  const made = h.cables.find((c) => c.bought && cut.some((w) => w.cable === c.id));
+  if (made) return { error: `${designator(made.id)} is bought finished` };
   const own = document.harnesses!.find((x) => x.id === h.id)!;
 
   // Which side of the cut everything is on. A wire crosses it, and so does a bundle that only cut wires run in.

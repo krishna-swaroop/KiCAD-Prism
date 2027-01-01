@@ -13,6 +13,7 @@ export function pinoutText({ wires, lengthMm }: Pinout): string {
 }
 
 type Match = [ViewWire, PinoutWire];
+const same = (x?: string | null, y?: string | null) => (x ?? "").trim().toLowerCase() === (y ?? "").trim().toLowerCase();
 /** Each wire of a pinout once, for the first wire `is` finds it for. */
 function match(wires: ViewWire[], pinout: Pinout, is: (w: ViewWire, p: PinoutWire) => boolean): Match[] {
   const left = [...pinout.wires];
@@ -32,24 +33,26 @@ export function inCable(h: ViewHarness, cable: ViewCable, pinout: Pinout): Match
     return x.cavity === p.pin && y.cavity === p.to;
   });
   const [straight, turned] = [way(false), way(true)];
-  return turned.length > straight.length ? turned : straight;
+  // A crossed pair agrees either way round, and then its colours tell.
+  const alike = (found: Match[]) => found.filter(([w, p]) => !p.color || (same(w.color, p.color) && same(w.stripe, p.stripe))).length;
+  return turned.length > straight.length || (turned.length === straight.length && alike(turned) > alike(straight)) ? turned : straight;
 }
 
 /** The ops that give wires the colours of their part. Their size is the part's while they have none of their own. */
-const looks = (h: ViewHarness, found: Match[]): Op[] => found.map(([w, p]) => (
-  setItems(h, "wires", [w.id], { ...(p.color ? { color: p.color, stripe: p.stripe ?? null } : {}), awg: null, mm2: null, part: null })));
+const looks = (h: ViewHarness, found: Match[], whole: boolean): Op[] => found.map(([w, p]) => (
+  setItems(h, "wires", [w.id], { ...(p.color ? { color: p.color, stripe: p.stripe ?? null } : {}), awg: null, mm2: null, part: null, ...(whole ? { lengthMm: null } : {}) })));
 
-async function find(mpn: string): Promise<Pinout | null> {
+export async function findPinout(mpn: string): Promise<Pinout | null> {
   const { items } = await listComponents(new URLSearchParams({ q: mpn, page_size: "20" }));
   const part = items.find((c) => c.mpn?.toLowerCase() === mpn.toLowerCase());
   const pinout = part && await readPinout(part.id);
   return pinout?.wires.length ? pinout : null;
 }
 
-/** The ops that make `mpn` the part of a pre-wired connector or a ready-made cable, and its wires the part's. */
-export async function boughtOps(h: ViewHarness, item: { end: ViewEnd } | { cable: ViewCable }, mpn: string | null): Promise<Op[]> {
+/** The ops that make `mpn` the part of a pre-wired connector or a ready-made cable, and its wires the part's. Without a
+ *  pinout the part is chosen all the same. */
+export function boughtOps(h: ViewHarness, item: { end: ViewEnd } | { cable: ViewCable }, mpn: string | null, pinout: Pinout | null): Op[] {
   const set = "end" in item ? setItems(h, "ends", [item.end.id], { part: mpn }) : setItems(h, "cables", [item.cable.id], { part: mpn });
-  // Without an answer the part is chosen all the same: a finding then offers its colours.
-  const pinout = mpn ? await find(mpn).catch(() => null) : null;
-  return pinout ? [set, ...looks(h, "end" in item ? onEnd(h, item.end, pinout) : inCable(h, item.cable, pinout))] : [set];
+  if (!pinout) return [set];
+  return [set, ..."end" in item ? looks(h, onEnd(h, item.end, pinout), false) : looks(h, inCable(h, item.cable, pinout), true)];
 }

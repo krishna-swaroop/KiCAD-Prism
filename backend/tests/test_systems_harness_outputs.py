@@ -244,6 +244,12 @@ class BoughtPartTests(unittest.TestCase):
         rows = {r["connector"]: r for r in outputs.mating_rows(self.h)}
         self.assertEqual([(rows[c]["part"], rows[c]["finish"]) for c in ("C1", "C2")], [(None, "Comes with CB1"), ("PIGTAIL", "Pre-wired")])
 
+    def test_a_label_names_no_housing_that_is_not_bought(self) -> None:
+        from app.systems import harness_labels
+
+        details = [found.detail for found in harness_labels.labels(self.h, "sys_1", "http://prism", ["connectors"])]
+        self.assertEqual(details, ["", "PIGTAIL"])
+
     def test_the_drawing_names_them(self) -> None:
         titles = [t.title for t in drawing._connector_tables(self.h)]
         self.assertIn("Comes with CB1", titles[0])

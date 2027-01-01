@@ -104,18 +104,25 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
 /** The wires a connector or cable is bought with. System Builder checks the harnesses that use it against them. */
 export function PinoutPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
   const key = useMemo(() => ["catalog", "component", componentId, "pinout"] as const, [componentId]);
-  const { data, refresh } = useServerState<PinoutPage>(key, (signal) => readPinout(componentId, signal));
+  const { data: read, error: unread } = useServerState<PinoutPage>(key, (signal) => readPinout(componentId, signal));
+  // What the last save gave back, until a read brings it too.
+  const [saved, setSaved] = useState<{ page: PinoutPage; over: PinoutPage | undefined } | null>(null);
+  const data = saved && (unread || read === saved.over) ? saved.page : read;
   // What is being edited, as it was read: a later read does not change it under the author.
   const [editing, setEditing] = useState<PinoutPage | null>(null);
   if (!data || (!canMutate && !data.wires.length)) return null;
   const save = async (pinout: Pinout) => {
     try {
-      await savePinout(componentId, pinout, editing!.updatedAt);
-      await invalidateServerState(key);
+      setSaved({ page: await savePinout(componentId, pinout, editing!.updatedAt), over: read });
       setEditing(null);
+      void invalidateServerState(key);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not save the pinout");
-      void refresh();
+      const there = await readPinout(componentId).catch(() => null);
+      if (there && there.updatedAt !== editing!.updatedAt) {
+        // What was typed stays, and the next save is over what is there now.
+        setEditing({ ...editing!, updatedAt: there.updatedAt });
+        toast.error(`${there.updatedBy ?? "Someone else"} changed this pinout. Save again to replace it.`);
+      } else toast.error(error instanceof Error ? error.message : "Could not save the pinout");
     }
   };
   return (

@@ -380,6 +380,7 @@ pub(super) fn harnesses(
     let volts = ratings::volts(cx, nets, fused);
     let shared = shared(cx);
     checks::overlaps(cx, &shared, findings);
+    checks::crowded(cx, &shared, findings);
     cx.document
         .harnesses
         .iter()

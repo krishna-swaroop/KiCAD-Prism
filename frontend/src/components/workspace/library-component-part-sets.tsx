@@ -40,11 +40,11 @@ type Change = (sets: PartSet[]) => PartSet[];
 type Renames = readonly (readonly [from: string, to: string])[];
 /** The set called `name`, or what it was called before or after a rename that `sets` may not have. */
 function named(sets: readonly PartSet[], name: string, renames: Renames): PartSet | undefined {
-  const names = [name];
+  const names = new Set([name]);
   for (const at of names) {
     const found = sets.find((s) => s.name === at);
     if (found) return found;
-    for (const pair of renames) if (pair.includes(at)) names.push(...pair.filter((n) => !names.includes(n)));
+    for (const [from, to] of renames) { if (from === at) names.add(to); if (to === at) names.add(from); }
   }
   return undefined;
 }

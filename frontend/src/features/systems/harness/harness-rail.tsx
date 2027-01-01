@@ -150,7 +150,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
         <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
         {wires.every((w) => w.comesWith) ? null : <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
-        {one ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
+        {one || wires.some((w) => w.lengthBasis === "bought") ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
         {has("odMm") ? <NumberField label="Diameter" unit="mm" {...field("odMm")} inherited={one?.diameterMm ? mm(one.diameterMm) : undefined} disabled={!canEdit} onSave={(odMm) => set({ odMm })} /> : null}
         {has("markers") ? (
           <TextField label="Markers" value={field("markers").value?.join(", ")} mixed={field("markers").mixed} disabled={!canEdit}
@@ -425,7 +425,7 @@ function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete
       <Issues findings={view.findings} about={(item) => item === `${harness.id}/${cable.id}`} />
       {isCable ? (
         <Section title="Cable" action={canEdit ? <AddMenu label="Add to the cable" choices={[...(cable.odMm === undefined && !added("odMm") ? [{ key: "odMm", name: "Diameter" }] : []), ...(cable.label === undefined && !added("label") ? [{ key: "label", name: "Label" }] : [])]} onAdd={add} /> : null}>
-          <ChoiceField label="Made" value={cable.bought ? "bought" : "cut"} choices={{ cut: "Cut from a reel", bought: "Bought finished" }} disabled={!canEdit} onSave={(made) => set({ bought: made === "bought" || null })} />
+          <ChoiceField label="Made" value={cable.bought ? "bought" : "cut"} choices={{ cut: "Cut from a reel", bought: "Bought finished" }} disabled={!canEdit} onSave={(made) => set({ bought: made === "bought" || null, part: null })} />
           {cable.bought ? (
             <>
               <BoughtPart harness={harness} item={{ cable }} pinout={cable.pinout} canEdit={canEdit} onApply={onApply} />
