@@ -663,12 +663,19 @@ def previous_directory(destination: Path) -> Path:
     return destination.parent / f".{destination.name}.previous"
 
 
+def kept_directory(destination: Path) -> Path:
+    """Where ``keep_live_stores`` holds on to files until a restore has succeeded."""
+    return destination.parent / f".{destination.name}.kept"
+
+
 def _link_or_copy(source: str, target: str) -> str:
     if not os.path.exists(target):
         try:
             os.link(source, target)
         except OSError:  # a filesystem without hard links
-            shutil.copy2(source, target)
+            partial = target + ".partial"
+            shutil.copy2(source, partial)
+            os.replace(partial, target)
     return target
 
 
@@ -676,19 +683,22 @@ def keep_live_stores(incoming: Path, destination: Path) -> None:
     """Put the live ``MISSING_FROM_OLDER_ARCHIVES`` into an unpacked archive without them.
 
     An older archive would otherwise drop released files the database still
-    lists. Linked before anything is replaced, so the
-    live copy is never the only one in motion. ``.previous`` is read too: after
-    a swap that was cut short, the files may be only there, and the next swap
-    deletes it.
+    lists. They are gathered in ``.kept`` first, which only a successful restore
+    deletes: ``.incoming`` and ``.previous`` are both discarded by a retry, so
+    neither may hold the only copy. ``.previous`` is read because a swap that was
+    cut short leaves the live files there.
     """
     for store in MISSING_FROM_OLDER_ARCHIVES:
         if (incoming / store).exists():
             continue
-        for holder in (destination, previous_directory(destination)):
-            if (holder / store).is_dir():
-                shutil.copytree(
-                    holder / store, incoming / store, copy_function=_link_or_copy, dirs_exist_ok=True
-                )
+        kept = kept_directory(destination) / store
+        for source, target in (
+            (destination / store, kept),
+            (previous_directory(destination) / store, kept),
+            (kept, incoming / store),
+        ):
+            if source.is_dir():
+                shutil.copytree(source, target, copy_function=_link_or_copy, dirs_exist_ok=True)
 
 
 def swap_directory(incoming: Path, destination: Path) -> None:
@@ -1192,6 +1202,8 @@ def restore(args: argparse.Namespace) -> int:
             tui.info("Move each remaining .incoming directory over its destination,")
             tui.info("then start the application.")
             return 1
+        for destination, _unpacked, _relative in incoming:
+            shutil.rmtree(kept_directory(destination), ignore_errors=True)
 
         # Stage 3: Caddy's certificates and the deployment configuration.
         # Both are rebuildable by hand, so a failure here is reported with the

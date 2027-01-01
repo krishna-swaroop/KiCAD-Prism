@@ -515,6 +515,7 @@ class RestoreStageTests(unittest.TestCase):
             self.assertEqual(report.read_text(encoding="utf-8"), "report")
             self.assertFalse((root / "data/projects/live.txt").exists())
             self.assertFalse((root / "data/.projects.previous").exists())
+            self.assertFalse((root / "data/.projects.kept").exists())
 
     def test_released_files_survive_an_interrupted_swap_and_a_retry(self) -> None:
         """Cut short between its two renames, a swap leaves the live tree only in
@@ -530,6 +531,49 @@ class RestoreStageTests(unittest.TestCase):
 
                 self.assertEqual(code, 0)
                 self.assertEqual(released.read_text(encoding="utf-8"), "released")
+
+    def test_released_files_survive_any_number_of_failed_swaps(self) -> None:
+        """Each failure also fails to put the live tree back, and the retry discards
+        ``.incoming`` and ``.previous``. Checked with and without hard links."""
+        real_replace = Path.replace
+
+        def failing_replace(self_path, target):
+            if Path(target).name == "projects":
+                raise OSError("in use")
+            return real_replace(self_path, target)
+
+        for links in (True, False):
+            with self.subTest(links=links), tempfile.TemporaryDirectory() as tmp:
+                root, archive = self._deployment(tmp)
+                released = self._released(root)
+                no_links = contextlib.nullcontext() if links else patch.object(
+                    prism_backup.os, "link", side_effect=OSError("not supported"))
+                with no_links:
+                    for _ in range(3):
+                        with patch.object(Path, "replace", failing_replace):
+                            code, _, _, _ = self._restore(root, archive, failing=set())
+                        self.assertEqual(code, 1)
+                    code, _, _, _ = self._restore(root, archive, failing=set())
+
+                self.assertEqual(code, 0)
+                self.assertEqual(released.read_text(encoding="utf-8"), "released")
+                self.assertEqual(sorted(p.name for p in (root / "data").iterdir()), ["projects", "ssh"])
+
+    def test_a_copy_cut_short_is_made_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "source", Path(tmp) / "target"
+            source.write_text("whole", encoding="utf-8")
+
+            def cut_short(_source, partial):
+                Path(partial).write_text("wh", encoding="utf-8")
+                raise OSError("disk full")
+
+            with patch.object(prism_backup.os, "link", side_effect=OSError("not supported")):
+                with patch.object(prism_backup.shutil, "copy2", cut_short), self.assertRaises(OSError):
+                    prism_backup._link_or_copy(str(source), str(target))
+                self.assertFalse(target.exists())
+                prism_backup._link_or_copy(str(source), str(target))
+            self.assertEqual(target.read_text(encoding="utf-8"), "whole")
 
     def test_released_files_survive_a_failed_database_restore(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
