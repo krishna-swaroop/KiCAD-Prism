@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { SystemDocument } from "./api";
-import { existing, in3d, inHarness, onSheet, subjectOf } from "./selection";
+import { existing, goesOn, in3d, inHarness, onSheet, subjectOf } from "./selection";
 
 const document = {
   occurrences: [{ id: "a", kind: "board", name: "A", source: {} }, { id: "b", kind: "board", name: "B", source: {} }],
@@ -52,4 +52,9 @@ describe("a selection", () => {
   it.each([
     [["a", "b", "m1"], "m1"], [["a", "a/J1/4", "b"], "a/J1"], [["a", "h1/c1"], "h1/c1"], [["gone", "b"], "b"], [["gone"], null],
   ])("a finding on %j is about %s", (items, id) => expect(subjectOf(document, items)).toBe(id));
+});
+
+it("keeps a list's place while some are left out of it, and nothing else", () => {
+  expect(goesOn("h1  w1,w2,w3", "h1  w1,w3")).toBe(true);
+  for (const [was, now] of [["h1  w1,w2", "h1  w1"], ["h1  w1,w2", "h1  w1,w2,w3"], ["h1  w1,w2,w3", "h2  w1,w2"], ["h1 c1/1 c1", "h1 c1/2 c1"]]) expect(goesOn(was, now)).toBe(false);
 });
