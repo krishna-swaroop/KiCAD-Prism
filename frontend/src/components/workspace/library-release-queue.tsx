@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  Cable,
   CircleAlert,
   ClipboardCheck,
   Cpu,
@@ -66,6 +67,9 @@ function ReadinessBadge({ component }: { component: CatalogComponent }) {
       ? <Badge variant="success" className="max-w-full"><Cpu className="h-3 w-3 shrink-0" /><span className="truncate">Device</span></Badge>
       : <Badge variant="destructive" className="max-w-full" title={connectors.length ? "A connector has no pins" : "No connectors"}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
   }
+  if (component.harness_type && component.availability_state !== "place_ready") {
+    return <Badge variant="success" className="max-w-full"><Cable className="h-3 w-3 shrink-0" /><span className="truncate">Harness part</span></Badge>;
+  }
   if (component.missing_assets.length) {
     return <Badge variant="destructive" className="max-w-full" title={`Missing ${component.missing_assets.join(", ")}`}><CircleAlert className="h-3 w-3 shrink-0" /><span className="truncate">Blocked</span></Badge>;
   }
@@ -73,7 +77,7 @@ function ReadinessBadge({ component }: { component: CatalogComponent }) {
 }
 
 function ValidationBadge({ component }: { component: CatalogComponent }) {
-  if (component.kind === "device") return <span className="text-muted-foreground">—</span>;
+  if (component.kind === "device" || (component.harness_type && component.availability_state === "metadata_only")) return <span className="text-muted-foreground">—</span>;
   const { status, error_count: errors, warning_count: warnings } = component.validation;
   return (
     <Badge variant={VALIDATION_BADGE_VARIANT[status]} className="max-w-full" title={`${VALIDATION_BADGE_TITLE[status]} · ${errors} errors · ${warnings} warnings`}>

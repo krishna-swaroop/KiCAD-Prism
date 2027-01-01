@@ -64,7 +64,7 @@ import {
   verifyComponentAudit,
 } from "./catalog-client";
 import { CreateFromButton } from "./library-component-create-from";
-import { canAdministerCatalog, canOpenSupply, canReviewCatalogQa, canWriteCatalog, workflowStage } from "@/lib/roles";
+import { canAdministerCatalog, canOpenSupply, canReviewCatalogQa, canWriteCatalog, systemsAvailable, workflowStage } from "@/lib/roles";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { User } from "@/types/auth";
 import type {
@@ -108,6 +108,8 @@ import { DeviceOverview } from "./library-device-overview";
 import { MatesWithPanel } from "./library-component-mates";
 import { PartSetsPanel } from "./library-component-part-sets";
 import { PinoutPanel } from "./library-component-pinout";
+import { HarnessPartOverview } from "./library-harness-part-overview";
+import { harnessTypeLabel } from "./library-harness-part-facts";
 import { ModelsPanel } from "./library-component-models";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import {
@@ -273,8 +275,8 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
       ) : null}
 
       <MatesWithPanel componentId={component.id} canMutate={canMutate} />
-      <PartSetsPanel componentId={component.id} canMutate={canMutate} />
-      <PinoutPanel componentId={component.id} canMutate={canMutate} />
+      <PartSetsPanel componentId={component.id} canMutate={canMutate} offered={/connector|header|socket|plug|receptacle/i.test(component.category)} />
+      {component.harness_type ? <PinoutPanel componentId={component.id} canMutate={canMutate} /> : null}
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
     </div>
   );
@@ -312,11 +314,14 @@ export function LibraryComponentWorkspace({
   const requestedRevisionId = searchParams.get("revision") || "";
   const compareRevisionId = searchParams.get("compare") || "";
   const returnView = searchParams.get("libraryView") || "catalog";
-  const returnLabel = returnView === "devices" ? "Devices" : returnView === "releases" ? "Release Queue" : returnView === "imports" ? "Import Center" : "Catalog";
+  const returnLabel = returnView === "devices" ? "Devices" : returnView === "harness-parts" ? "Harness parts" : returnView === "releases" ? "Release Queue" : returnView === "imports" ? "Import Center" : "Components";
   const [currentComponent, setCurrentComponent] = useState<CatalogComponent | null>(null);
   const [activeComponent, setActiveComponent] = useState<CatalogComponent | null>(null);
   const isDevice = currentComponent?.kind === "device";
-  const tabs = COMPONENT_TABS.filter((tab) => (isDevice ? DEVICE_TABS.has(tab.id) : tab.id !== "connectors" && (tab.id !== "sourcing" || canOpenSupply(user?.role))));
+  const drawn = Boolean(currentComponent?.assets.some((asset) => asset.asset_type === "symbol" || asset.asset_type === "footprint"));
+  // One with a symbol or footprint is a component too, and is shown as where it was opened from has it.
+  const isHarnessPart = Boolean(systemsAvailable() && currentComponent?.harness_type && (!drawn || returnView === "harness-parts"));
+  const tabs = COMPONENT_TABS.filter((tab) => (isDevice ? DEVICE_TABS.has(tab.id) : tab.id !== "connectors" && (tab.id !== "assets" || !isHarnessPart || drawn) && (tab.id !== "sourcing" || canOpenSupply(user?.role))));
   const activeTab: ComponentTab = requestedTab && tabs.some((tab) => tab.id === requestedTab) ? requestedTab : "overview";
   // Kept here so that it survives a look at another tab.
   const [deviceDraft, setDeviceDraft] = useState<DeviceDraft | null>(null);
@@ -690,12 +695,13 @@ export function LibraryComponentWorkspace({
           <Badge variant={historical ? "warning" : "default"} title={historical ? "Historical revision" : "Current revision"}>v{activeComponent.revision}</Badge>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <Badge variant={WORKFLOW_BADGE_VARIANT[workflowStage(activeComponent)]} title={WORKFLOW_BADGE_TITLE[workflowStage(activeComponent)]}>{WORKFLOW_LABELS[workflowStage(activeComponent)]}</Badge>
-            {isDevice ? null : <><Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
+            {isHarnessPart ? <Badge variant="outline">{harnessTypeLabel(activeComponent.harness_type ?? "")}</Badge> : null}
+            {isDevice || (isHarnessPart && !drawn) ? null : <><Badge variant={VALIDATION_BADGE_VARIANT[activeComponent.validation.status]} title={`${activeComponent.validation.error_count} errors · ${activeComponent.validation.warning_count} warnings`}>{VALIDATION_LABELS[activeComponent.validation.status]}</Badge>
             <Badge variant={activeComponent.place_enabled ? "success" : AVAILABILITY_BADGE_VARIANT[activeComponent.availability_state]} title={AVAILABILITY_BADGE_TITLE[activeComponent.availability_state]}>{activeComponent.place_enabled ? "Placeable" : AVAILABILITY_LABELS[activeComponent.availability_state]}</Badge></>}
             {!historical && !canMutate ? (
               <Badge variant="secondary" title={`Editing needs the Designer or Admin role${canReviewCatalogQa(user?.role) ? "; QA review stays available" : ""}`}><ShieldCheck className="h-3 w-3" />Read only</Badge>
             ) : null}
-            {canMutate && !isDevice ? <CreateFromButton component={currentComponent} onCreated={(created) => updateParams({ component: created.id, componentTab: "overview", revision: null, compare: null })} /> : null}
+            {canMutate && !isDevice && !isHarnessPart ? <CreateFromButton component={currentComponent} onCreated={(created) => updateParams({ component: created.id, componentTab: "overview", revision: null, compare: null })} /> : null}
             <Button size="icon-sm" variant="ghost" aria-label="Refresh component workspace" title="Refresh" onClick={() => setRefreshKey((value) => value + 1)}><RefreshCw className="h-3.5 w-3.5" /></Button>
           </div>
         </div>
@@ -742,6 +748,8 @@ export function LibraryComponentWorkspace({
         <main className="mx-auto w-full max-w-screen-2xl p-3">
           {activeTab === "overview" ? isDevice
             ? <DeviceOverview component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} onConnectors={() => updateParams({ componentTab: "connectors" })} />
+            : isHarnessPart
+              ? <HarnessPartOverview component={activeComponent} canMutate={canMutate} onSaved={refreshAfterMutation} onAttachModel={() => openAttachDialog("3dmodel")} onOpenPart={(id) => updateParams({ component: id, libraryView: "harness-parts", componentTab: "overview", revision: null, compare: null })} />
             : <OverviewPanel component={activeComponent} canMutate={canMutate} onEdit={openMetadataEditor} /> : null}
           {activeTab === "assets" ? (
             <AssetsPanel

@@ -46,6 +46,17 @@ Mockups of the length breakdown and of terminations come before their UI.
 | H3.3 | Any catalog part on a harness, such as a ferrite or a fuse holder. |
 | H3.4 | Harness part number and revision text, and custom names beside the fixed `H1` and `W1`. The fixed ids stay, since links, findings and history use them. |
 
+## Harness parts in the Library Manager
+
+Built before package 4. The Library Manager has three views of one catalog: Components, Devices and
+Harness parts.
+
+- A part is a harness part when its harness role is set or it has a pinout. One that also has a symbol or
+  footprint is under Components too.
+- **Pre-wired connector**, **Ready-made cable** and **Other** are roles. A pinout says the type over the role.
+- Each page shows the fields of its type. **Part sets** stay on connectors under Components.
+- Harness parts are released without a symbol, footprint or datasheet.
+
 ## Package 4: documents and shop output
 
 | Id | What changes |

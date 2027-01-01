@@ -51,7 +51,7 @@ import {
   WORKFLOW_BADGE_VARIANT,
 } from "@/lib/catalog-badges";
 import { PermissionHint } from "@/components/ui/permission-hint";
-import { canAdministerCatalog, canEditSupply, canOpenSupply, canWriteCatalog } from "@/lib/roles";
+import { canAdministerCatalog, canEditSupply, canOpenSupply, canWriteCatalog, systemsAvailable } from "@/lib/roles";
 import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
@@ -278,6 +278,8 @@ export function LibraryCatalogWorkspace({
       sort_dir: sortDirection,
       lightweight: "true",
     });
+    // Harness parts that are only that have a section of their own.
+    if (systemsAvailable()) params.set("hide_harness_parts", "true");
     if (urlQuery) params.set("q", urlQuery);
     if (workflow !== "all") params.set("workflow_stage", workflow);
     if (availability !== "all") params.set("availability_state", availability);

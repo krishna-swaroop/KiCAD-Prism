@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Cpu, Database, DownloadCloud, PackageCheck, Table2, type LucideIcon } from "lucide-react";
+import { Cable, Cpu, Database, DownloadCloud, PackageCheck, Table2, type LucideIcon } from "lucide-react";
 
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs } from "@/components/ui/tabs";
@@ -12,25 +12,28 @@ import { LibraryCatalogWorkspace } from "./library-catalog-workspace";
 const LibraryBulkEditWorkspace = lazy(() => import("./library-bulk-edit-workspace").then((module) => ({ default: module.LibraryBulkEditWorkspace })));
 const LibraryComponentWorkspace = lazy(() => import("./library-component-workspace").then((module) => ({ default: module.LibraryComponentWorkspace })));
 const LibraryDevicesWorkspace = lazy(() => import("./library-devices-workspace").then((module) => ({ default: module.LibraryDevicesWorkspace })));
+const LibraryHarnessPartsWorkspace = lazy(() => import("./library-harness-parts-workspace").then((module) => ({ default: module.LibraryHarnessPartsWorkspace })));
 const LibraryImportCenter = lazy(() => import("./library-import-center").then((module) => ({ default: module.LibraryImportCenter })));
 const LibraryReleaseQueue = lazy(() => import("./library-release-queue").then((module) => ({ default: module.LibraryReleaseQueue })));
 
-type LibraryView = "catalog" | "devices" | "bulk-edit" | "imports" | "releases";
+type LibraryView = "catalog" | "devices" | "harness-parts" | "bulk-edit" | "imports" | "releases";
 
 const VIEW_LABELS: Record<LibraryView, string> = {
-  catalog: "Catalog",
+  catalog: "Components",
   devices: "Devices",
+  "harness-parts": "Harness parts",
   "bulk-edit": "Bulk Edit",
   imports: "Import Center",
   releases: "Release Queue",
 };
 
-const VIEWS: LibraryView[] = ["catalog", "devices", "bulk-edit", "imports", "releases"];
+const VIEWS: LibraryView[] = ["catalog", "devices", "harness-parts", "bulk-edit", "imports", "releases"];
 const MOVED_TO_SUPPLY: Readonly<Record<string, string>> = { ending: "dashboard", review: "review", connectors: "sources" };
 
 const VIEW_ICONS: Record<LibraryView, LucideIcon> = {
   catalog: Database,
   devices: Cpu,
+  "harness-parts": Cable,
   "bulk-edit": Table2,
   imports: DownloadCloud,
   releases: PackageCheck,
@@ -53,8 +56,8 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
       return updated;
     }, { replace: true });
   }, [movedTo, setSearchParams]);
-  // Devices are for the System Builder.
-  const views = VIEWS.filter((item) => item !== "devices" || systemsAvailable());
+  // Devices and harness parts are for the System Builder.
+  const views = VIEWS.filter((item) => (item !== "devices" && item !== "harness-parts") || systemsAvailable());
   const view: LibraryView = requestedView && views.includes(requestedView) ? requestedView : "catalog";
 
   const setView = (next: LibraryView) => {
@@ -128,6 +131,7 @@ export function LibraryManagerWorkspace({ user, projects }: { user: User | null;
       <div className="min-h-0 flex-1 overflow-hidden">
         {view === "catalog" && <LibraryCatalogWorkspace user={user} onOpenComponent={(id) => openComponent(id, "overview", "catalog")} />}
         {view === "devices" && <LibraryDevicesWorkspace user={user} onOpenDevice={(id, tab) => openComponent(id, tab, "devices")} />}
+        {view === "harness-parts" && <LibraryHarnessPartsWorkspace user={user} onOpenPart={(id) => openComponent(id, "overview", "harness-parts")} />}
         {view === "bulk-edit" && <LibraryBulkEditWorkspace user={user} />}
         {view === "imports" && <LibraryImportCenter projects={projects} user={user} initialSessionId={searchParams.get("session") || undefined} />}
         {view === "releases" && <LibraryReleaseQueue onOpenComponent={(id) => openComponent(id, "review", "releases")} />}

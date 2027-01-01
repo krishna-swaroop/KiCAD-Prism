@@ -43,6 +43,7 @@ import type { PrismJobState } from "@/lib/jobs";
 import type { MatingPart } from "./library-component-mates";
 import type { CatalogModel } from "./library-component-models";
 import type { DeviceConnector } from "./library-device-record";
+import type { HarnessPart } from "./library-harness-part-facts";
 import type { CatalogValidationJobPayload } from "./library-component-validation";
 
 const CATALOG = "/api/catalog";
@@ -76,6 +77,17 @@ export function createComponent(fields: Record<string, unknown>) {
 /** A draft device; its connectors are written after. */
 export function createDevice(fields: Record<string, string>) {
   return fetchJson<CatalogComponent>(`${CATALOG}/devices`, post(fields), "Could not create the device");
+}
+
+export interface HarnessPartPage { items: HarnessPart[]; total: number; page: number; pages: number; families: string[] }
+
+export function searchHarnessParts(params: URLSearchParams, signal?: AbortSignal) {
+  return fetchJson<HarnessPartPage>(`${CATALOG}/harness-parts?${params}`, withSignal(signal), "Could not load the harness parts");
+}
+
+/** A harness part with the parts of its contact family that go with it. */
+export function readHarnessPart(componentId: string, signal?: AbortSignal) {
+  return fetchJson<HarnessPart & { goesWith: HarnessPart[] }>(`${component(componentId)}/harness-part`, withSignal(signal), "Could not load what goes with it");
 }
 
 /** Replace a device's connectors in a new revision. */

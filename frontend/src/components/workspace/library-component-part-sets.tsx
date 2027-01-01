@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { listPartSets, savePartSets } from "./catalog-client";
 import { PanelCard } from "./library-component-chrome";
+import { useComponentMates } from "./library-component-mates";
 
 /** A set as it is edited here. Its name can change and be given again, so it is known by its key. */
 type Kept = PartSet & { key: number };
@@ -115,15 +116,21 @@ function usePartSets(componentId: string) {
 }
 
 /** What a harness that mates this connector is usually finished with. System Builder offers the sets there. */
-export function PartSetsPanel({ componentId, canMutate }: { componentId: string; canMutate: boolean }) {
+export function PartSetsPanel({ componentId, canMutate, offered }: {
+  componentId: string;
+  canMutate: boolean;
+  /** It is a connector, as far as its category says. One that mates something is too. */
+  offered: boolean;
+}) {
   const { sets, save } = usePartSets(componentId);
+  const { items: mates } = useComponentMates(componentId);
   // A new set is kept here until it has a part, since one without any says nothing.
   const [drafts, setDrafts] = useState<readonly Kept[]>([]);
   const [open, setOpen] = useState<number | null>(null);
   const latest = useRef<readonly Kept[]>([]);
   useEffect(() => { latest.current = sets ?? []; });
 
-  if (!sets || (!canMutate && !sets.length)) return null;
+  if (!sets || (!sets.length && (!canMutate || !(offered || mates?.length)))) return null;
   const rows = [...sets, ...drafts];
   const isDraft = new Set(drafts);
   /** Adds a set at `at`. Refused, it is a draft, with what was done to it since. */

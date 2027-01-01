@@ -24,8 +24,9 @@ import { Badge } from "@/components/ui/badge";
 import { WORKFLOW_BADGE_VARIANT } from "@/lib/catalog-badges";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { catalogPreviewUrl as previewUrl, getComponentValidation } from "./catalog-client";
+import { catalogPreviewUrl as previewUrl, getComponentValidation, readPinout } from "./catalog-client";
 import { allowedWorkflowTransitions, workflowStage } from "@/lib/roles";
+import { useServerState } from "@/lib/server-state";
 import { cn } from "@/lib/utils";
 import type { User } from "@/types/auth";
 import type {
@@ -55,6 +56,7 @@ import {
   shortHash,
 } from "./library-component-chrome";
 import { connectorsOf } from "./library-device-record";
+import { factsOf, harnessTypeLabel, hasWires, rowsOf, rowText } from "./library-harness-part-facts";
 import type { EvidenceLoadState } from "./library-component-evidence";
 import { LibraryPreviewViewport } from "./library-preview-viewport";
 
@@ -602,11 +604,22 @@ export function ReleaseReviewPanel({
 }) {
   const connectors = component.kind === "device" ? connectorsOf(component) : [];
   const bare = connectors.filter((c) => !c.pins.length).map((c) => c.name);
+  const drawn = component.assets.some((asset) => asset.asset_type === "symbol" || asset.asset_type === "footprint");
+  const facts = factsOf(component.extra_fields);
+  const bought = hasWires(component.harness_type ?? "");
+  const pinout = useServerState(bought ? ["catalog", "component", component.id, "pinout"] : null, (signal) => readPinout(component.id, signal));
+  const lacking = [
+    ...(bought && pinout.data && !pinout.data.wires.length ? ["Pinout"] : []),
+    ...rowsOf(component.harness_type ?? "").filter((row) => row.needed && !rowText(facts, row)).map((row) => row.label),
+  ];
   const checks: ReadinessCheck[] = component.kind === "device" ? [
     { label: "Connectors", detail: !connectors.length ? "None" : bare.length ? `No pins on ${bare.join(", ")}` : String(connectors.length), passed: connectors.length > 0 && !bare.length },
     { label: "3D model", detail: component.assets.find((asset) => asset.asset_type === "3dmodel")?.name ?? "None", passed: component.assets.some((asset) => asset.asset_type === "3dmodel") },
     { label: "Mating parts", detail: connectors.filter((c) => !c.matingParts.length).map((c) => c.name).join(", ") || "All set", passed: connectors.every((c) => c.matingParts.length > 0) },
     { label: "Positions", detail: connectors.filter((c) => !c.at).map((c) => c.name).join(", ") || "All placed", passed: connectors.every((c) => c.at !== null) },
+    { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
+  ] : component.harness_type && !drawn ? [
+    { label: harnessTypeLabel(component.harness_type), detail: lacking.length ? `Not set: ${lacking.join(", ")}` : "All set", passed: !lacking.length },
     { label: "Revision manifest", detail: component.manifest_hash ? `SHA-256 ${shortHash(component.manifest_hash)}` : "Manifest has not been finalized", passed: Boolean(component.manifest_hash) },
   ] : [
     { label: "Required CAD assets", detail: component.missing_assets.length ? `Missing ${component.missing_assets.join(", ")}` : "Symbol and footprint are attached", passed: component.missing_assets.length === 0 },

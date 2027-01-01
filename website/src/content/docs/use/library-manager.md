@@ -34,9 +34,11 @@ The **Import Center** and validation runs are not available to viewers.
 
 The tabs along the top are:
 
-- **Catalog**: search and filter every component, and open one.
+- **Components**: search and filter components, and open one.
 - **Devices**: bought-out units such as power supplies and motors. Shown while the
   System Builder is on.
+- **Harness parts**: housings, contacts, wire, cables and everything else a harness is
+  made of. Shown while the System Builder is on.
 - **Bulk Edit**: edit metadata for many components in a spreadsheet.
 - **Import Center**: bring components in from KiCad libraries or projects.
 - **Release Queue**: components waiting for QA or ready to release.
@@ -66,7 +68,7 @@ leaves KiCad.
 
 ## Create a component
 
-1. In **Catalog**, select **New**.
+1. In **Components**, select **New**.
 2. Fill in **Value**, **Manufacturer**, **Manufacturer part number**,
    **Description**, **Datasheet URL** and **Change summary**. **Category** and
    **Package** are optional.
@@ -126,6 +128,31 @@ is missing is listed under **Problems** and does not block it.
 Once released, a device can be added to a system. Its harness is then offered
 the mating part, contacts and backshell from the device. Prism does not read an ICD
 that is a PDF, and it keeps a link to the ICD, not the file.
+
+## Add a harness part
+
+A harness part is a housing, contact, seal, backshell, wire, cable or covering, a part
+bought with its wires, or anything else on a harness, such as a fuse holder or a ferrite. It needs no
+symbol or footprint, and [harnesses](/KiCAD-Prism/use/harnesses/) take its sizes and lengths
+from the catalog.
+
+1. Open **Harness parts** and select **New**.
+2. Choose the **Type**, and enter the manufacturer, part number and a description. The
+   fields below follow the type. Enter a wire size as a range, such as `28–22 AWG` or
+   `0.08–0.33 mm²`, or both with a comma between.
+3. Select **Create**.
+
+The list marks what System Builder needs and the part does not say, such as **No wire size**. Filter
+it by type, contact family, or a wire size the part takes or has.
+
+A contact's page shows the housings it goes in, and a housing's page the contacts and seals it
+takes. They are the parts with the same **Contact family**.
+
+For a **Pre-wired connector** or a **Ready-made cable**, also enter its
+[pinout](/KiCAD-Prism/use/harnesses/#parts-bought-with-wires).
+
+A harness part goes through the same review and release as a component. It is not offered in
+KiCad unless it has a symbol and a footprint. One that has either is listed under **Components** too.
 
 ## Import components
 
