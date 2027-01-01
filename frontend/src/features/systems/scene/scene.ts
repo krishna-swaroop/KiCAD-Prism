@@ -169,8 +169,21 @@ export function hiddenCount({ things, parts }: Hidden): number {
 export const hidePart = (hidden: Hidden, path: string, part: string): Hidden => ({ ...hidden, parts: new Map(hidden.parts).set(path, [...new Set([...(hidden.parts.get(path) ?? []), part])]) });
 export const hideThings = (hidden: Hidden, ids: Iterable<string>): Hidden => ({ ...hidden, things: new Set([...hidden.things, ...ids]) });
 
+/** The harnesses that still join something on show, without the connectors of what is hidden. */
+export function harnessesShown(harnesses: readonly Drawn[], { things }: Hidden): readonly Drawn[] {
+  if (!things.size) return harnesses;
+  return harnesses.flatMap((h) => {
+    if (h.inside) return things.has(h.inside) ? [] : [h];
+    const on = [...new Set(h.holders.values())];
+    const left = on.filter((id) => !things.has(id));
+    if (left.length === on.length) return [h];
+    return left.length < 2 ? [] : [{ ...h, housings: new Map([...h.housings].filter(([end]) => !things.has(h.holders.get(end) ?? ""))) }];
+  });
+}
+
 /** The scene as `<prism-semantic-viewer mode="system">` takes it. */
-export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, harnesses: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN) {
+export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, all: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN) {
+  const harnesses = harnessesShown(all, hidden);
   const draw = (item: Pick<SceneItem, "path" | "parent" | "kind" | "name" | "boundsMm" | "restricted" | "asset" | "model" | "opened">, pose: Pose) => {
     const matrix = matrixOf(pose);
     const group = item.kind === "package" && item.opened;
@@ -192,7 +205,7 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
   const shown = scene.items.filter((i) => own.has(i.path.split("/")[0]));
   const seen = (path: string) => !hidden.things.has(path.split("/")[0]);
   const assets = new Map(scene.assets.map((a) => [a.id, a]));
-  const mates = matePlaces(scene.mates, harnesses, homes).filter((m) => own.has(m.on) && seen(m.on));
+  const mates = matePlaces(scene.mates, harnesses, homes).filter((m) => own.has(m.on));
   return {
     schema: "prism.system_scene.a0",
     occurrences: [
