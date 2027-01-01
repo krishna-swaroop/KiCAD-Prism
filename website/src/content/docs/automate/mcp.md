@@ -112,7 +112,7 @@ These tools change nothing in Prism.
 | `list_system_parts` | every part with pins on a board in a system |
 | `list_system_placements` | the systems a project's board is placed in, and at which commit |
 | `describe_system_ops` | the [ops](/KiCAD-Prism/automate/system-ops/) `apply_system_ops` takes, or the fields and an example of the ones you name |
-| `get_system_output` | a harness's wire list, connector table, BOM, mating list, continuity checks or labels as text, or a link to its drawing, formboard, labels or checklist as a PDF; also the BOM of the whole system |
+| `get_system_output` | a harness's wire list, connector table, BOM, mating list, continuity checks, labels or lists for machines as text, or a link to its drawing, formboard, labels or checklist as a PDF, or to a ZIP of every file; also the BOM of the whole system |
 | `get_system_cad` | what the CAD design linked with `prism systems link` has: where things are, or a harness's lengths and branches |
 | `get_system_assembly` | the parts of a STEP assembly brought into a system, and what has moved since the system took from it |
 | `list_system_revisions` | a system's exported versions, newest first |

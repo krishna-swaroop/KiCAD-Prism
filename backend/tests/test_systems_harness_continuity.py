@@ -45,6 +45,12 @@ class ContinuityTests(unittest.TestCase):
                           (4, "Empty pins", "Open")])
         self.assertEqual(found[-1]["from_pin"], "3–9")
 
+    def test_a_tester_is_told_what_joins_from_pin_to_pin(self) -> None:
+        found = [tuple(r.get(k) for k in continuity.TESTER_COLUMNS) for r in continuity.tester_rows(checked())]
+        self.assertEqual(found, [("C1", "1", "C1", "Backshell", "Wire", "Joined", "+3V3"), ("C1", "1", "C2", "7", "Wire", "Joined", "+3V3")])
+        through = [(r["type"], r["from_pin"], r["to_pin"], r["expect"]) for r in continuity.tester_rows(parted(("r1", "resistor", "120R")))]
+        self.assertEqual(through, [("Resistor", "1", "2", "R1: 120R")])
+
     def test_a_fuse_reads_closed(self) -> None:
         reads = [continuity.rows(parted(("r1", "fuse", value)))[0]["expect"] for value in ("3 A", None)]
         self.assertEqual(reads, ["R1: closed, 3 A", "R1: closed"])

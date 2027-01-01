@@ -27,6 +27,9 @@ CONNECTOR_COLUMNS = (
 MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins", "finish")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
 
+CUT_COLUMNS = ("wires", "quantity", "kind", "part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source", "strip_a_mm",
+               "strip_b_mm", "not_in_catalog")
+
 #: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
 ABOUT_COLUMNS = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
 
@@ -129,6 +132,34 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "comes_with": called.get(w.get("comesWith") or ""),
         })
     return rows
+
+
+def cut_rows(h: Mapping[str, Any]) -> list[Row]:
+    """One row for each cut a machine makes: loose wires that are cut alike together, then each cable, whose cores are
+    not cut alone. What is bought with its wires is not cut."""
+    rows, found = {w["id"]: row for w, row in zip(h["wires"], wire_rows(h))}, {}
+    for w in h["wires"]:
+        if w.get("cable") or w.get("comesWith"):
+            continue
+        row = rows[w["id"]]
+        cut = {"kind": "Wire", **{key: row[key] for key in ("part", "awg", "mm2", "color", "stripe", "markers", "cut_length_mm", "length_source")},
+               "strip_a_mm": row["from_strip_mm"], "strip_b_mm": row["to_strip_mm"]}
+        alike = found.setdefault(repr(cut), {**cut, "wires": [], "quantity": 0, "not_in_catalog": []})
+        alike["wires"].append(row["wire"])
+        alike["quantity"] += 1
+        alike["not_in_catalog"] += row["not_in_catalog"]
+    out = list(found.values())
+    for c in h["cables"]:
+        if c["kind"] != "cable" or c.get("bought"):
+            continue
+        cores = [rows[w] for w in c["wires"]]
+        sources = {core["length_source"] for core in cores}
+        # It is as long as its longest core.
+        longest = next((core["length_source"] for core in cores if core["cut_length_mm"] == c.get("cutMm")), SOURCES[None])
+        out.append({"wires": [c["designator"]], "quantity": 1, "kind": "Cable", "part": c.get("part"), "cut_length_mm": c.get("cutMm"),
+                    "length_source": "Estimated" if c.get("cutMm") is not None and "Estimated" in sources else longest,
+                    "not_in_catalog": [said for core in cores for said in core["not_in_catalog"]]})
+    return out
 
 
 def _status(pin: Mapping[str, Any], wired: bool) -> str:
@@ -256,8 +287,9 @@ TABLES = {
     "connectors.csv": (CONNECTOR_COLUMNS, connector_rows),
     "bom.csv": (BOM_COLUMNS, bom_rows),
     "matings.csv": (MATING_COLUMNS, mating_rows),
+    "cut-list.csv": (CUT_COLUMNS, cut_rows),
 }
 
 __all__ = ["ABOUT_COLUMNS", "BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "part_name", "place_name", "place_names",
+           "connector_rows", "csv_text", "cut_rows", "designators", "end_rows", "harness", "mating_rows", "number", "part_name", "place_name", "place_names",
            "system_bom_rows", "wire_rows"]

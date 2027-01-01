@@ -4,9 +4,11 @@ Needs PostgreSQL. ``support.system_engine`` answers for the engine, or runs the 
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,7 +21,7 @@ from app.core.security import AuthenticatedUser, require_designer, require_viewe
 from app.services import event_log
 from app.services.design_bundle.errors import DesignDataPending
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
-from app.systems import addables
+from app.systems import addables, harness_files
 from app.systems.cad_links import CadLinks
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
@@ -249,14 +251,22 @@ class SystemStoreTests(StoreCase):
             client = TestClient(app)
             draft, frozen = client.get(f"{base}/wires.csv"), client.get(f"{base}/wires.csv?revision=1")
             self.assertEqual((len(draft.text.splitlines()), len(frozen.text.splitlines())), (3, 2))
-            self.assertRegex(draft.headers["content-disposition"], r'filename="Sat-1-Umbilical-draft-\d{12}-wires\.csv"')
-            self.assertIn('filename="Sat-1-Umbilical-rev1-wires.csv"', frozen.headers["content-disposition"])
+            self.assertRegex(draft.headers["content-disposition"], r'filename="Sat-1_Umbilical_draft-\d{12}_wires\.csv"')
+            self.assertIn('filename="Sat-1_Umbilical_r1_wires.csv"', frozen.headers["content-disposition"])
             self.assertIn(SECRET_NET, client.get(f"{base}/connectors.csv").text)
             role[0] = "viewer"
             for query in ("", "?revision=1"):
                 shown = client.get(f"{base}/connectors.csv{query}")
                 self.assertEqual(shown.status_code, 200)
                 self.assertNotIn(SECRET_NET, shown.text)
+            packed = client.get(f"{base}/all.zip?revision=1")
+            # Nobody has routed it, so it cannot be printed at 1:1.
+            self.assertEqual((packed.headers["content-type"], packed.headers["x-left-out"]), ("application/zip", "formboard.pdf"))
+            with zipfile.ZipFile(io.BytesIO(packed.content)) as files:
+                self.assertEqual(set(files.namelist()), {f"Sat-1_Umbilical_r1_{name}" for name in harness_files.FILES if name != "formboard.pdf"})
+                inside = b"".join(files.read(name) for name in files.namelist() if name.endswith(".csv"))
+            self.assertNotIn(SECRET_NET.encode(), inside)
+            self.assertEqual(packed.content, client.get(f"{base}/all.zip?revision=1").content)
             self.assertEqual(client.get(f"{base}/other.csv").status_code, 422)
             self.assertEqual(client.get(f"{base}/bom.csv?revision=9").status_code, 404)
             self.assertEqual(client.get(f"{base.removesuffix('h1')}h9/bom.csv").json()["code"], "system_harness_not_found")
@@ -269,7 +279,7 @@ class SystemStoreTests(StoreCase):
             whole = f"/api/systems/{system['id']}/bom.csv"
             self.assertEqual(client.get(whole).json()["code"], "system_pending")
             frozen = client.get(f"{whole}?revision=1")
-            self.assertIn('filename="Sat-1-rev1-bom.csv"', frozen.headers["content-disposition"])
+            self.assertIn('filename="Sat-1_r1_bom.csv"', frozen.headers["content-disposition"])
             self.assertIn("Umbilical: C1 C2", frozen.text)
             self.assertEqual(client.get(f"{whole}?revision=9").status_code, 404)
 
