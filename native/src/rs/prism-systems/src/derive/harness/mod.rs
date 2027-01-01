@@ -29,7 +29,9 @@ use super::mates::{intent, name_pairs};
 use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{EndKind, Fitting, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
+use crate::harness::{
+    EndKind, Fitting, Harness, HarnessEnd, Land, NodeKind, Wire, WireEnd, designator,
+};
 use crate::out::Net;
 use crate::patch::Patch;
 use crate::sources::HarnessFacts;
@@ -88,6 +90,12 @@ pub(super) fn wiring(cx: &Context<'_>) -> Union {
     for harness in &cx.document.harnesses {
         for wire in &harness.wires {
             let [a, b] = points(harness, wire);
+            union.union(&a, &b);
+        }
+        // A link's pins are joined through a fuse, though its sides are two nets.
+        for fuse in harness.nodes.iter().filter(|n| n.kind == NodeKind::Fuse) {
+            let sides = NodeKind::Fuse.sides();
+            let [a, b] = [0, 1].map(|i| format!("{}/{}/{}", harness.id, fuse.id, sides[i]));
             union.union(&a, &b);
         }
     }

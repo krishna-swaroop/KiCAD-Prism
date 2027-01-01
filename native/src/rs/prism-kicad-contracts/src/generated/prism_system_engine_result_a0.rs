@@ -3308,7 +3308,7 @@ pub struct SystemFindingsDelta {
 ///      "type": "string"
 ///    },
 ///    "nodes": {
-///      "description": "Its branches, splices, resistors and diodes, in document order.",
+///      "description": "Its branches, splices, resistors, diodes and fuses, in document order.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemHarnessNode"
@@ -3368,7 +3368,7 @@ pub struct SystemHarness {
     pub defaults: SystemHarnessDefaults,
     ///Its ends, in document order.
     pub ends: ::std::vec::Vec<SystemHarnessEnd>,
-    ///Its branches, splices, resistors and diodes, in document order.
+    ///Its branches, splices, resistors, diodes and fuses, in document order.
     pub nodes: ::std::vec::Vec<SystemHarnessNode>,
     ///Its bundles, in document order.
     pub bundles: ::std::vec::Vec<SystemHarnessBundle>,
@@ -3572,6 +3572,13 @@ pub struct SystemHarnessBomLine {
 ///        }
 ///      ]
 ///    },
+///    "parts": {
+///      "description": "Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessExtra"
+///      }
+///    },
 ///    "run": {
 ///      "description": "Where it runs in 3D; null while a connector it joins has no place.",
 ///      "oneOf": [
@@ -3625,6 +3632,9 @@ pub struct SystemHarnessBundle {
     ///Sleeves, braids and tapes, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
+    ///Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub parts: ::std::option::Option<::std::vec::Vec<SystemHarnessExtra>>,
     ///The ids of the wires in it, in document order.
     pub wires: ::std::vec::Vec<::std::string::String>,
     ///Its estimated diameter over the coverings along all of it whose wall is known, mm; null while a wire's is unknown.
@@ -3705,7 +3715,7 @@ impl ::std::default::Default for SystemHarnessCavity {
 ///      }
 ///    },
 ///    "parts": {
-///      "description": "Its resistors and diodes, in document order.",
+///      "description": "Its resistors, diodes and fuses, in document order.",
 ///      "type": "array",
 ///      "items": {
 ///        "$ref": "#/$defs/SystemPartCheck"
@@ -3721,7 +3731,7 @@ impl ::std::default::Default for SystemHarnessCavity {
 pub struct SystemHarnessContinuity {
     ///What its wires join, in the order of its ends; those no probe reaches come last.
     pub nets: ::std::vec::Vec<SystemNetCheck>,
-    ///Its resistors and diodes, in document order.
+    ///Its resistors, diodes and fuses, in document order.
     pub parts: ::std::vec::Vec<SystemPartCheck>,
 }
 ///What a wire or bundle that does not say otherwise takes. An absent field is unset.
@@ -3923,6 +3933,13 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "description": "The housing's or terminal's MPN; absent when not chosen.",
 ///      "type": "string"
 ///    },
+///    "parts": {
+///      "description": "Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessExtra"
+///      }
+///    },
 ///    "patch": {
 ///      "description": "The patch connector it mates; absent unless `patch`.",
 ///      "type": "string"
@@ -4039,6 +4056,9 @@ pub struct SystemHarnessEnd {
     ///Backshells, boots and the like, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub accessories: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
+    ///Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub parts: ::std::option::Option<::std::vec::Vec<SystemHarnessExtra>>,
     ///The cavities that do not follow the choice; the keys are cavity numbers. Absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cavities: ::std::option::Option<RecordSystemHarnessCavity>,
@@ -4164,6 +4184,48 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessEndKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+///Any other part that goes with an end or a bundle.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Any other part that goes with an end or a bundle.",
+///  "type": "object",
+///  "properties": {
+///    "part": {
+///      "description": "Its MPN; absent when not chosen.",
+///      "type": "string"
+///    },
+///    "quantity": {
+///      "description": "How many; absent for one.",
+///      "type": "integer",
+///      "maximum": 2147483647.0,
+///      "minimum": 1.0
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessExtra {
+    ///Its MPN; absent when not chosen.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub part: ::std::option::Option<::std::string::String>,
+    ///How many; absent for one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub quantity: ::std::option::Option<::std::num::NonZeroU64>,
+}
+impl ::std::default::Default for SystemHarnessExtra {
+    fn default() -> Self {
+        Self {
+            part: Default::default(),
+            quantity: Default::default(),
+        }
     }
 }
 ///How wires finish on a board or device without a housing that mates it.
@@ -4440,6 +4502,10 @@ pub struct SystemHarnessLink {
 ///      "description": "Its fixed designator, such as `S1`.",
 ///      "type": "string"
 ///    },
+///    "fuse": {
+///      "description": "The fuse's own MPN, where `part` is its holder; absent unless a `fuse`, and when not chosen.",
+///      "type": "string"
+///    },
 ///    "id": {
 ///      "description": "Its id, unique in the harness.",
 ///      "type": "string"
@@ -4480,6 +4546,9 @@ pub struct SystemHarnessNode {
     ///Its MPN; absent when not chosen.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub part: ::std::option::Option<::std::string::String>,
+    ///The fuse's own MPN, where `part` is its holder; absent unless a `fuse`, and when not chosen.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub fuse: ::std::option::Option<::std::string::String>,
     ///Its value; absent when unset.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub value: ::std::option::Option<::std::string::String>,
@@ -4501,7 +4570,8 @@ pub struct SystemHarnessNode {
 ///    "branch",
 ///    "splice",
 ///    "resistor",
-///    "diode"
+///    "diode",
+///    "fuse"
 ///  ]
 ///}
 /// ```
@@ -4527,6 +4597,8 @@ pub enum SystemHarnessNodeKind {
     Resistor,
     #[serde(rename = "diode")]
     Diode,
+    #[serde(rename = "fuse")]
+    Fuse,
 }
 impl ::std::fmt::Display for SystemHarnessNodeKind {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
@@ -4535,6 +4607,7 @@ impl ::std::fmt::Display for SystemHarnessNodeKind {
             Self::Splice => f.write_str("splice"),
             Self::Resistor => f.write_str("resistor"),
             Self::Diode => f.write_str("diode"),
+            Self::Fuse => f.write_str("fuse"),
         }
     }
 }
@@ -4546,6 +4619,7 @@ impl ::std::str::FromStr for SystemHarnessNodeKind {
             "splice" => Ok(Self::Splice),
             "resistor" => Ok(Self::Resistor),
             "diode" => Ok(Self::Diode),
+            "fuse" => Ok(Self::Fuse),
             _ => Err("invalid value".into()),
         }
     }
@@ -6050,13 +6124,13 @@ pub struct SystemPairData {
     #[serde(rename = "pinMap")]
     pub pin_map: ::std::option::Option<RecordString>,
 }
-///A resistor or diode between two nets.
+///A resistor, diode or fuse between two nets.
 ///
 /// <details><summary>JSON schema</summary>
 ///
 /// ```json
 ///{
-///  "description": "A resistor or diode between two nets.",
+///  "description": "A resistor, diode or fuse between two nets.",
 ///  "type": "object",
 ///  "required": [
 ///    "id",
@@ -8674,7 +8748,7 @@ pub struct SystemTraceFar {
 ///      "type": "string"
 ///    },
 ///    "parts": {
-///      "description": "The designators of the resistors and diodes gone through, in the order met.",
+///      "description": "The designators of the resistors, diodes and fuses gone through, in the order met.",
 ///      "type": "array",
 ///      "items": {
 ///        "type": "string"
@@ -8701,7 +8775,7 @@ pub struct SystemTraceHarness {
     pub name: ::std::string::String,
     ///The designators of the wires crossed, in the order met.
     pub wires: ::std::vec::Vec<::std::string::String>,
-    ///The designators of the resistors and diodes gone through, in the order met.
+    ///The designators of the resistors, diodes and fuses gone through, in the order met.
     pub parts: ::std::vec::Vec<::std::string::String>,
 }
 ///An active part on a segment.

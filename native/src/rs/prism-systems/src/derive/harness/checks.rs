@@ -405,7 +405,9 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
         let fitted = end.accessories.iter().filter_map(|a| a.part.as_ref());
         let own = end.cavities.values().flat_map(|c| [&c.contact, &c.seal]);
         let named = end.part.iter().chain(&end.contacts).chain(&end.seals);
-        let named = named.chain(&end.plug).chain(fitted).chain(own.flatten());
+        let others = end.parts.iter().filter_map(|p| p.part.as_ref());
+        let named = named.chain(&end.plug).chain(fitted).chain(others);
+        let named = named.chain(own.flatten());
         for mpn in named.filter(lost).collect::<BTreeSet<_>>() {
             let at = format!("{}/{}", h.id, end.id);
             findings.add(
@@ -428,7 +430,13 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
     let nodes = h
         .nodes
         .iter()
-        .filter_map(|n| Some((&n.id, n.part.as_ref()?)));
+        .flat_map(|n| [(&n.id, &n.part), (&n.id, &n.fuse)])
+        .filter_map(|(id, part)| Some((id, part.as_ref()?)));
+    let others = h.bundles.iter().flat_map(|b| {
+        b.parts
+            .iter()
+            .filter_map(|p| Some((&b.id, p.part.as_ref()?)))
+    });
     let on_nodes = h.nodes.iter().flat_map(|n| covers(&n.id, &n.coverings));
     let on_bundles = h.bundles.iter().flat_map(|b| covers(&b.id, &b.coverings));
     let mut elsewhere: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
@@ -437,6 +445,7 @@ fn uncatalogued(work: &Work<'_>, findings: &mut Findings<'_>) {
         .chain(nodes)
         .chain(on_nodes)
         .chain(on_bundles)
+        .chain(others)
     {
         if lost(&mpn) {
             elsewhere.entry(mpn).or_default().push(id);

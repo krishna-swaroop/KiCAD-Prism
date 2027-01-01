@@ -4,6 +4,7 @@ import type { Op, SystemDocument, ViewHarness, ViewPin } from "../api";
 import { fitView } from "../use-system";
 import { preview } from "../working-copy";
 import { curve, wiringGeometry } from "./geometry";
+import { allParts } from "./runs";
 import { trunksOf } from "./trunks";
 import { loom, stack } from "./loom";
 import { landing, layoutDraft, planned } from "./layout-edit";
@@ -280,4 +281,10 @@ it("marks the lengths a cut or a gathering guessed, and drops where the whole wa
   expect(cut.bundles.map((b) => [b.estimated, b.measured])).toEqual([[true, undefined], [true, undefined]]);
   const typed = after([{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { lengthMm: 90 } }], preview(measured, "ops" in plan ? plan.ops : []));
   expect(typed.bundles[0].estimated).toBeUndefined();
+});
+
+it("keeps what is bought with a bundle when two become one", () => {
+  const parts = allParts({ parts: [{ part: "CLIP", quantity: 2 }, {}] }, { parts: [{ part: "CLIP" }, { part: "FERRITE" }] }, {});
+  expect(parts).toEqual([{ part: "CLIP", quantity: 3 }, {}, { part: "FERRITE" }]);
+  expect(allParts({}, {})).toBeUndefined();
 });

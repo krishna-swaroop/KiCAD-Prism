@@ -1,5 +1,5 @@
 /** Lengths and coverings when a bundle is cut in two or two become one. */
-import type { Bundle, Fitting } from "../api";
+import type { Bundle, Fitting, OtherPart } from "../api";
 
 type Run = Pick<Bundle, "lengthMm" | "coverings">;
 
@@ -37,4 +37,14 @@ export function together(p: Run, q: Run): Fitting[] | undefined {
   });
   const all = [...out, ...rest.map((f) => ({ ...f, lengthMm: cut(q, f) }))];
   return all.length ? all : undefined;
+}
+
+/** The other parts of several runs made one: nothing that is bought gets lost. */
+export function allParts(...runs: Pick<Bundle, "parts">[]): OtherPart[] | undefined {
+  const out: OtherPart[] = [];
+  for (const p of runs.flatMap((r) => r.parts ?? [])) {
+    const i = out.findIndex((x) => x.part === p.part);
+    if (i < 0) out.push(p); else out[i] = { ...p, quantity: (out[i].quantity ?? 1) + (p.quantity ?? 1) };
+  }
+  return out.length ? out : undefined;
 }

@@ -18,7 +18,7 @@ import { board } from "./formboard";
 import { LayoutCanvas, type LayoutTool } from "./layout-canvas";
 import { layoutDraft, planned } from "./layout-edit";
 import { everything, places, startOps, unrouted } from "./layout-model";
-import { COVERINGS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
+import { COVERINGS, INSERTS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
 import type { Missing } from "./missing";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
@@ -82,7 +82,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const moveTo = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
   const patch = () => { const made = patchWires(document, harness, wires); if ("error" in made) toast.warning(made.error); else run(made); };
-  const insert = (what: "splice" | "resistor" | "diode") => {
+  const insert = (what: (typeof INSERTS)[number]) => {
     if (wires.length < 2) {
       const made = insertOps(document, harness, what, wires);
       // On a routed wire it takes its place in the longest run.
@@ -157,9 +157,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="outline"><Plus /> {wires.length ? "Insert" : "Add"}</Button></DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("splice")}>Splice</DropdownMenuItem>
-                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("resistor")}>Resistor</DropdownMenuItem>
-                  <DropdownMenuItem disabled={wires.length > 1} onSelect={() => insert("diode")}>Diode</DropdownMenuItem>
+                  {INSERTS.map((what) => <DropdownMenuItem key={what} disabled={wires.length > 1} onSelect={() => insert(what)}>{NODE_NAMES[what]}</DropdownMenuItem>)}
                   <DropdownMenuItem disabled={!wires.length} onSelect={patch}>Patch connector</DropdownMenuItem>
                   {wires.length ? null : (
                     <>
@@ -203,7 +201,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" disabled={wires.length !== 1}><Plus /> Insert <ChevronDown /></Button></DropdownMenuTrigger>
-                <DropdownMenuContent align="start">{(["splice", "resistor", "diode"] as const).map((what) => <DropdownMenuItem key={what} onSelect={() => insert(what)}>{NODE_NAMES[what]}</DropdownMenuItem>)}</DropdownMenuContent>
+                <DropdownMenuContent align="start">{INSERTS.map((what) => <DropdownMenuItem key={what} onSelect={() => insert(what)}>{NODE_NAMES[what]}</DropdownMenuItem>)}</DropdownMenuContent>
               </DropdownMenu>
             </>
           )} />

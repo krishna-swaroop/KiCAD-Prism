@@ -13,7 +13,7 @@ import { NetName } from "../net-name";
 import { AddMenu, Fact, Head, Issues, Item, Row, Section } from "../rail-parts";
 import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
-import { ChoiceField, ColourField, Coverings, NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
+import { ChoiceField, ColourField, Coverings, NumberField, OtherParts, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
 import { PinFinish, cavityOp } from "./finish";
 import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./lengths";
@@ -307,6 +307,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
       )}
       <EndParts document={document} view={view} harness={harness} end={end} shapes={props.shapes} canEdit={canEdit} onApply={onApply} />
       {canEdit ? <PartSetsSection harness={harness} end={end} onApply={onApply} /> : null}
+      <OtherParts values={end.parts ?? []} disabled={!canEdit} onSave={(parts) => onApply([setItems(harness, "ends", [end.id], { parts })])} />
       <EndLengthsSection harness={harness} end={end} canEdit={canEdit} onApply={onApply} />
       <EndWires document={document} pins={props.pins} harness={harness.id} end={end.id} wires={harness.wires} missing={props.missing} canEdit={canEdit} onPick={onSelect} onMissing={(m) => props.onPin(m.a.at === end.id ? m.a : m.b)} onApply={onApply} />
     </>
@@ -330,7 +331,8 @@ function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }
       {node.kind === "branch" && !labelled ? null : (
         <Section>
           {sides ? <TextField label="Value" missing="No value" value={node.value} disabled={!canEdit} onSave={(value) => set({ value })} /> : null}
-          {node.kind === "branch" ? null : <PartField label="Part" missing="No part" value={node.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
+          {node.kind === "fuse" ? <PartField label="Fuse" missing="No fuse" value={node.fuse} disabled={!canEdit} onSave={(fuse) => set({ fuse })} /> : null}
+          {node.kind === "branch" ? null : <PartField label={node.kind === "fuse" ? "Holder" : "Part"} missing={node.kind === "fuse" ? undefined : "No part"} value={node.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
           {labelled ? <TextField label="Label" value={node.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         </Section>
       )}
@@ -389,6 +391,7 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
         ) : null}
       </Section>
       <Coverings kinds={COVERINGS} cut={bundle.lengthMm === undefined ? "Unknown" : mm(bundle.lengthMm)} values={bundle.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
+      <OtherParts values={bundle.parts ?? []} disabled={!canEdit} onSave={(parts) => set({ parts })} />
       {wires.length ? <Section title="Wires" count={wires.length} action={<SelectAll wires={wires} onSelect={onSelect} />}><NetList label="Wires" lines={wireLines(wires)} onPick={onSelect} /></Section> : null}
     </>
   );

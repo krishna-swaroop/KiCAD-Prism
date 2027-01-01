@@ -1415,6 +1415,16 @@ model SystemHarnessFitting {
   lengthMm?: float64;
 }
 
+/** Any other part that goes with an end or a bundle. */
+model SystemHarnessExtra {
+  /** Its MPN; absent when not chosen. */
+  part?: string;
+
+  /** How many; absent for one. */
+  @minValue(1)
+  quantity?: int32;
+}
+
 /** What a cavity takes instead of the choice by size. An absent field follows the choice. */
 model SystemHarnessCavity {
   /** How its wire finishes; absent when as at the rest of the connector. */
@@ -1531,6 +1541,9 @@ model SystemHarnessEnd {
   /** Backshells, boots and the like, in the author's order; absent when none. */
   accessories?: SystemHarnessFitting[];
 
+  /** Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none. */
+  parts?: SystemHarnessExtra[];
+
   /** The cavities that do not follow the choice; the keys are cavity numbers. Absent when none. */
   cavities?: Record<SystemHarnessCavity>;
 
@@ -1588,6 +1601,9 @@ enum SystemHarnessNodeKind {
 
   /** Between its sides `a` (anode) and `k`. */
   diode,
+
+  /** Between its sides `1` and `2`, which it joins until it blows. */
+  fuse,
 }
 
 /** A point inside the harness. */
@@ -1606,6 +1622,9 @@ model SystemHarnessNode {
 
   /** Its MPN; absent when not chosen. */
   part?: string;
+
+  /** The fuse's own MPN, where `part` is its holder; absent unless a `fuse`, and when not chosen. */
+  fuse?: string;
 
   /** Its value; absent when unset. */
   value?: string;
@@ -1655,6 +1674,9 @@ model SystemHarnessBundle {
 
   /** Sleeves, braids and tapes, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];
+
+  /** Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none. */
+  parts?: SystemHarnessExtra[];
 
   /** The ids of the wires in it, in document order. */
   wires: string[];
@@ -2107,7 +2129,7 @@ model SystemHarness {
   /** Its ends, in document order. */
   ends: SystemHarnessEnd[];
 
-  /** Its branches, splices, resistors and diodes, in document order. */
+  /** Its branches, splices, resistors, diodes and fuses, in document order. */
   nodes: SystemHarnessNode[];
 
   /** Its bundles, in document order. */
@@ -2134,7 +2156,7 @@ model SystemHarnessContinuity {
   /** What its wires join, in the order of its ends; those no probe reaches come last. */
   nets: SystemNetCheck[];
 
-  /** Its resistors and diodes, in document order. */
+  /** Its resistors, diodes and fuses, in document order. */
   parts: SystemPartCheck[];
 }
 
@@ -2162,7 +2184,7 @@ model SystemTestPoint {
   wire: string | null;
 }
 
-/** A resistor or diode between two nets. */
+/** A resistor, diode or fuse between two nets. */
 model SystemPartCheck {
   /** The node's id. */
   id: string;
@@ -2594,7 +2616,7 @@ model SystemTraceHarness {
   /** The designators of the wires crossed, in the order met. */
   wires: string[];
 
-  /** The designators of the resistors and diodes gone through, in the order met. */
+  /** The designators of the resistors, diodes and fuses gone through, in the order met. */
   parts: string[];
 }
 
@@ -2675,7 +2697,7 @@ enum SystemTraceStopReason {
   /** Its wire ends in no connector. */
   loose,
 
-  /** Its wire stops at a resistor or diode in the harness. */
+  /** Its wire stops at a resistor, diode or fuse in the harness. */
   part,
 }
 

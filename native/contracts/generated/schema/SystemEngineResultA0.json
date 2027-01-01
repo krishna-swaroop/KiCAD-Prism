@@ -1244,7 +1244,7 @@
                     "items": {
                         "$ref": "#/$defs/SystemHarnessNode"
                     },
-                    "description": "Its branches, splices, resistors and diodes, in document order."
+                    "description": "Its branches, splices, resistors, diodes and fuses, in document order."
                 },
                 "bundles": {
                     "type": "array",
@@ -2915,6 +2915,13 @@
                     },
                     "description": "Backshells, boots and the like, in the author's order; absent when none."
                 },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessExtra"
+                    },
+                    "description": "Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none."
+                },
                 "cavities": {
                     "$ref": "#/$defs/RecordSystemHarnessCavity",
                     "description": "The cavities that do not follow the choice; the keys are cavity numbers. Absent when none."
@@ -3052,6 +3059,10 @@
                     "type": "string",
                     "description": "Its MPN; absent when not chosen."
                 },
+                "fuse": {
+                    "type": "string",
+                    "description": "The fuse's own MPN, where `part` is its holder; absent unless a `fuse`, and when not chosen."
+                },
                 "value": {
                     "type": "string",
                     "description": "Its value; absent when unset."
@@ -3122,6 +3133,13 @@
                         "$ref": "#/$defs/SystemHarnessFitting"
                     },
                     "description": "Sleeves, braids and tapes, in the author's order; absent when none."
+                },
+                "parts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/$defs/SystemHarnessExtra"
+                    },
+                    "description": "Ferrites, clips and other parts that only the parts list knows of, in the author's order; absent when none."
                 },
                 "wires": {
                     "type": "array",
@@ -3591,7 +3609,7 @@
                     "items": {
                         "$ref": "#/$defs/SystemPartCheck"
                     },
-                    "description": "Its resistors and diodes, in document order."
+                    "description": "Its resistors, diodes and fuses, in document order."
                 }
             },
             "required": [
@@ -4604,6 +4622,25 @@
             },
             "description": "A part fitted to an end, bundle or branch."
         },
+        "SystemHarnessExtra": {
+            "type": "object",
+            "properties": {
+                "part": {
+                    "type": "string",
+                    "description": "Its MPN; absent when not chosen."
+                },
+                "quantity": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647,
+                    "description": "How many; absent for one."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Any other part that goes with an end or a bundle."
+        },
         "RecordSystemHarnessCavity": {
             "type": "object",
             "properties": {},
@@ -4822,7 +4859,8 @@
                 "branch",
                 "splice",
                 "resistor",
-                "diode"
+                "diode",
+                "fuse"
             ],
             "description": "What a node is."
         },
@@ -5008,7 +5046,7 @@
             "unevaluatedProperties": {
                 "not": {}
             },
-            "description": "A resistor or diode between two nets."
+            "description": "A resistor, diode or fuse between two nets."
         },
         "SystemPatchLinkPin": {
             "type": "object",
@@ -5678,7 +5716,7 @@
                     "items": {
                         "type": "string"
                     },
-                    "description": "The designators of the resistors and diodes gone through, in the order met."
+                    "description": "The designators of the resistors, diodes and fuses gone through, in the order met."
                 }
             },
             "required": [

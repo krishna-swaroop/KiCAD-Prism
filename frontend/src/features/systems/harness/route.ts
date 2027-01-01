@@ -55,8 +55,10 @@ function joinsOf(h: DocumentHarness) {
   if (!find) {
     const up = new Map<string, string>();
     const root = (x: string): string => { let at = x; for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p; return at; };
-    // A splice is one point; a resistor or diode is not a joint.
-    for (const w of h.wires ?? []) { const [a, b] = [root(pointAt(w.a)), root(pointAt(w.b))]; if (a !== b) up.set(a, b); }
+    const join = (x: string, y: string) => { const [a, b] = [root(x), root(y)]; if (a !== b) up.set(a, b); };
+    // A splice is one point and a fuse joins its sides; a resistor or diode is not a joint.
+    for (const w of h.wires ?? []) join(pointAt(w.a), pointAt(w.b));
+    for (const n of h.nodes ?? []) if (n.kind === "fuse") join(pointAt({ at: n.id, cavity: "1" }), pointAt({ at: n.id, cavity: "2" }));
     joins.set(h, find = root);
   }
   return find;

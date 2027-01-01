@@ -22,7 +22,7 @@ _READING = ("connect", "accept-suggestions", "add-harness", "move-wires")
 #: What an op may set on wires that puts one on a pin, or says why it is there.
 _WIRED = ("a", "b", "note")
 #: Where a harness names a catalog part.
-_PART_KEYS = ("part", "contact", "contacts", "seal", "seals", "plug")
+_PART_KEYS = ("part", "contact", "contacts", "seal", "seals", "plug", "fuse")
 
 
 def empty() -> dict[str, Any]:

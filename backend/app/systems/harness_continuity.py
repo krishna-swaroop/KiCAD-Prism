@@ -93,7 +93,9 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
             continue
         with_it = [part(o) for o in between[tuple(sorted(p["nets"]))] if o != p["id"]]
         node = nodes[p["id"]]
-        reads = f"{called[p['id']]}: {'conducts this way only' if node['kind'] == 'diode' else node.get('value') or 'value not set'}"
+        value = node.get("value")
+        said = {"diode": "conducts this way only", "fuse": f"closed, {value}" if value else "closed"}.get(node["kind"]) or value or "value not set"
+        reads = f"{called[p['id']]}: {said}"
         out.append({"check": PART, "signal": signal(nets[p["nets"][0]]), **probe(near, "from"), **probe(far, "to"),
                     "expect": f"{reads}, with {', '.join(with_it)} across it" if with_it else reads,
                     "wires": [called[w] for n in p["nets"] for w in nets[n]["wires"]]})

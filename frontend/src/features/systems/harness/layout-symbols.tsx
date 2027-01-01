@@ -115,6 +115,7 @@ export function Shape({ place }: { place: Place }) {
     case "branch": return null;
     case "splice": return <><rect x={-15} y={-6} width={30} height={12} rx={4} /><path d="M-7 -6V6M7 -6V6" strokeWidth={1.2} /></>;
     case "resistor": return <><rect x={-16} y={-7} width={32} height={14} rx={5} /><path d="M-8 -7V7M-2 -7V7M8 -7V7" strokeWidth={2.4} /></>;
+    case "fuse": return <><rect x={-16} y={-7} width={32} height={14} rx={2} /><path d="M-16 0H16" strokeWidth={2} /></>;
     case "diode": return <><rect x={-16} y={-7} width={32} height={14} rx={2} /><path d="M9 -7V7" strokeWidth={4} /></>;
   }
 }

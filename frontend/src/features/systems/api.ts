@@ -104,10 +104,12 @@ export interface ItemLayout {
 }
 
 export type HarnessList = "ends" | "nodes" | "bundles" | "wires" | "cables";
+/** Any other part that goes with an end or a bundle; one when no quantity is given. */
+export interface OtherPart { part?: string; quantity?: number }
 export interface Fitting { kind: string; part?: string; lengthMm?: number }
 interface HarnessDefaults { awg?: number; /** In place of `awg`. */ mm2?: number; part?: string; odMm?: number; endAllowanceMm?: number; bendRatio?: number }
 export type EndKind = "connector" | "patch" | "terminal" | "lead";
-export type NodeKind = "branch" | "splice" | "resistor" | "diode";
+export type NodeKind = "branch" | "splice" | "resistor" | "diode" | "fuse";
 
 /** Where wires finish. `connector` and `patch` ends come with the harness's links. */
 /** How wires finish on a board or device without a housing that mates it. */
@@ -129,15 +131,16 @@ export interface HarnessEnd {
   seals?: string[];
   plug?: string;
   accessories?: Fitting[];
+  parts?: OtherPart[];
   /** What a cavity takes instead of the choice by size. */
   cavities?: Record<string, { finish?: Finish; contact?: string; seal?: string }>;
   /** What its wires take unless they say otherwise. */
   lengths?: OwnLengths;
 }
-export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
+export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; /** The fuse itself, where `part` is its holder. */ fuse?: string; value?: string; coverings?: Fitting[] }
 /** The CAD design a length came from. */
 export interface Measured { tool: string; design: string }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[]; parts?: OtherPart[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 /** Typed in place of the catalog's or the harness's, mm. */

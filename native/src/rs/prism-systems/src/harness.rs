@@ -127,6 +127,9 @@ pub struct HarnessEnd {
     pub plug: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accessories: Vec<Fitting>,
+    /// Ferrites, clips and the like, which only the parts list knows of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Extra>,
     /// What its wires take unless they say otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lengths: Option<OwnLengths>,
@@ -162,6 +165,17 @@ pub struct Fitting {
     pub length_mm: Option<f64>,
 }
 
+/// Any other part that goes with an end or a bundle. It changes no length, diameter or check.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Extra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// How many; one when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<u32>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Cavity {
@@ -185,6 +199,8 @@ pub enum NodeKind {
     Resistor,
     /// Between its sides `a` (anode) and `k`.
     Diode,
+    /// Between its sides `1` and `2`, which it joins until it blows.
+    Fuse,
 }
 
 /// A point inside the harness.
@@ -197,6 +213,9 @@ pub struct Node {
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// The fuse's own MPN, where `part` is its holder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuse: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -230,6 +249,9 @@ pub struct Bundle {
     pub path: Option<Vec<Vec3>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
+    /// Ferrites, clips and the like, which only the parts list knows of.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Extra>,
 }
 
 /// The CAD design a length came from.
@@ -435,13 +457,14 @@ impl NodeKind {
             Self::Splice => "s",
             Self::Resistor => "r",
             Self::Diode => "d",
+            Self::Fuse => "f",
         }
     }
 
     /// The names of its two sides; empty when all its wires meet.
     pub fn sides(self) -> &'static [&'static str] {
         match self {
-            Self::Resistor => &["1", "2"],
+            Self::Resistor | Self::Fuse => &["1", "2"],
             Self::Diode => &["a", "k"],
             Self::Branch | Self::Splice => &[],
         }

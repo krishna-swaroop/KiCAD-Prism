@@ -10,7 +10,7 @@ import { tidy } from "./formboard";
 import type { Point } from "./geometry";
 import { places } from "./layout-model";
 import { designator, items, pointName, removeItems, setItems } from "./model";
-import { guessed, halves, sum, together } from "./runs";
+import { allParts, guessed, halves, sum, together } from "./runs";
 import { endsOf, linkOf, sameStretch, stretch } from "./stretches";
 
 /** The least room in the layout from a half to what is next to it, so its bundle can be seen. */
@@ -294,7 +294,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const outward = (b: { a: string; b: string }, end: string) => (b.a === end ? b.b : b.a);
   const one = here.length === 1 && there.length === 1 ? bare({
     ...here[0], measured: undefined, estimated: guessed(here[0].estimated || there[0].estimated).estimated, path: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
-    lengthMm: sum(here[0].lengthMm, there[0].lengthMm), coverings: together(here[0], there[0]),
+    lengthMm: sum(here[0].lengthMm, there[0].lengthMm), coverings: together(here[0], there[0]), parts: allParts(here[0], there[0]),
   }) : null;
   for (const b of far?.h.bundles ?? []) {
     if (there.includes(b)) continue;

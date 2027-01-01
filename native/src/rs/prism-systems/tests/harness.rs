@@ -1814,3 +1814,106 @@ fn the_part_sets_of_what_an_end_mates_are_offered_until_it_has_parts() {
         assert!(offered(&chosen).is_null(), "{given}");
     }
 }
+
+#[test]
+fn a_fuse_joins_a_link_s_pins_and_parts_two_nets() {
+    let through = |kind: &str| {
+        done(
+            &wired(),
+            &json!([
+                add("nodes", &json!([{ "kind": kind }])),
+                set(
+                    "wires",
+                    &json!(["w1"]),
+                    &json!({ "b": cav(if kind == "fuse" { "f1" } else { "r1" }, "1") })
+                ),
+                add(
+                    "wires",
+                    &json!([{ "a": cav(if kind == "fuse" { "f1" } else { "r1" }, "2"), "b": cav("c2", "1") }])
+                )
+            ]),
+        )
+    };
+    assert_eq!(said(&through("resistor"), "harness.link-unwired").len(), 1);
+    let fused = through("fuse");
+    assert!(said(&fused, "harness.link-unwired").is_empty());
+    let harness = &view(&fused).harnesses[0];
+    let wire = |id: &str| {
+        harness
+            .wires
+            .iter()
+            .find(|w| w.item.id == id)
+            .expect("it is there")
+    };
+    assert_ne!(wire("w1").net, wire("w5").net);
+    assert_eq!(harness.continuity.parts.len(), 1);
+}
+
+#[test]
+fn fuses_and_other_parts_are_bought_and_change_nothing_else() {
+    let bare = done(
+        &wired(),
+        &json!([add(
+            "bundles",
+            &json!([{ "a": "c1", "b": "c2", "lengthMm": 50 }])
+        )]),
+    );
+    let doc = done(
+        &bare,
+        &json!([
+            add(
+                "nodes",
+                &json!([{ "kind": "fuse", "part": "HOLDER", "fuse": "FUSE", "value": "3 A" }, { "kind": "fuse" }])
+            ),
+            set(
+                "bundles",
+                &json!(["b1"]),
+                &json!({ "parts": [{ "part": "CLIP", "quantity": 3 }, { "part": "FERRITE" }] })
+            ),
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "parts": [{ "part": "CLIP" }, {}] })
+            )
+        ]),
+    );
+    let found = view(&doc);
+    let lines: Vec<(&str, Option<&str>, usize)> = found.harnesses[0]
+        .bom
+        .iter()
+        .filter(|l| ["fuse", "fuse holder", "other"].contains(&l.kind.as_str()))
+        .map(|l| (l.kind.as_str(), l.mpn.as_deref(), l.quantity))
+        .collect();
+    let mut sorted = lines.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        sorted,
+        [
+            ("fuse", None, 1),
+            ("fuse", Some("FUSE"), 1),
+            ("fuse holder", Some("HOLDER"), 1),
+            ("other", None, 1),
+            ("other", Some("CLIP"), 4),
+            ("other", Some("FERRITE"), 1)
+        ]
+    );
+    let unlisted = said(&doc, "harness.part-unresolved").join(" ");
+    for mpn in ["HOLDER", "FUSE", "CLIP", "FERRITE"] {
+        assert!(unlisted.contains(mpn), "{mpn} in {unlisted}");
+    }
+    let (was, now) = (view(&bare), view(&doc));
+    assert_eq!(was.harnesses[0].wires, now.harnesses[0].wires);
+    assert_eq!(
+        was.harnesses[0].bundles[0].diameter_mm,
+        now.harnesses[0].bundles[0].diameter_mm
+    );
+    let (reason, _) = refused(
+        &bare,
+        &json!([set(
+            "bundles",
+            &json!(["b1"]),
+            &json!({ "parts": [{ "part": "CLIP", "quantity": 0 }] })
+        )]),
+    );
+    assert_eq!(reason, "invalid");
+}

@@ -8,7 +8,6 @@ use super::HarnessOut;
 use super::findings::Findings;
 use super::{Context, node, pin_key};
 use crate::board::{Component, ComponentPin};
-use crate::harness::NodeKind;
 use crate::names::{Rail, about, active_low, control, leg, rail};
 use crate::out::{Net, Severity};
 use crate::sources::{Sources, Status, board_key};
@@ -230,18 +229,18 @@ struct Check<'c, 'a> {
     parts: &'c Parts<'a>,
     net: &'a Net,
     occs: &'c BTreeSet<&'a str>,
-    /// It meets a resistor or diode inside a harness.
+    /// It meets a resistor, diode or fuse inside a harness.
     at_a_part: bool,
 }
 
-/// The nets that meet a resistor or diode inside a harness.
+/// The nets that meet a resistor, diode or fuse inside a harness.
 fn at_a_part<'h>(cx: &Context<'_>, harnesses: &'h [HarnessOut]) -> HashSet<&'h str> {
     let mut found = HashSet::new();
     for (harness, out) in cx.document.harnesses.iter().zip(harnesses) {
         let parts: HashSet<&str> = harness
             .nodes
             .iter()
-            .filter(|n| matches!(n.kind, NodeKind::Resistor | NodeKind::Diode))
+            .filter(|n| !n.kind.sides().is_empty())
             .map(|n| n.id.as_str())
             .collect();
         let meets = out.wires.iter().filter(|w| {
