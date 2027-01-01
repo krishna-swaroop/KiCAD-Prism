@@ -25,7 +25,7 @@ it("adds a note about a connector, and changes, moves and deletes notes", () => 
   const notes = [{ text: "First" }, { text: "Second", at: ["b1"] }];
   const { onApply, onSelect } = open({ notes });
   const saved = () => onApply.mock.calls.at(-1)![0][0].notes;
-  fireEvent.click(screen.getByRole("button", { name: "Note" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
   const dialog = within(screen.getByRole("dialog"));
   expect((dialog.getByRole("button", { name: "Add note" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(dialog.getByLabelText("Note"), { target: { value: " Crimp it. " } });
@@ -43,7 +43,7 @@ it("adds a note about a connector, and changes, moves and deletes notes", () => 
 
 it("brings a picture in before it is added", async () => {
   const { onApply } = open({});
-  fireEvent.click(screen.getByRole("button", { name: "Picture" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add picture" }));
   fireEvent.change(screen.getByLabelText("Picture"), { target: { files: [new File(["x"], "latch.png", { type: "image/png" })] } });
   await vi.waitFor(() => expect((screen.getByRole("button", { name: "Add picture" }) as HTMLButtonElement).disabled).toBe(false));
   expect(vi.mocked(addPicture).mock.calls[0][0]).toBe("sys_1");
@@ -52,8 +52,19 @@ it("brings a picture in before it is added", async () => {
   expect(onApply.mock.calls[0][0]).toEqual([{ op: "set-harness", id: "h1", pictures: [{ file: "new.png", caption: "Latch side up" }] }]);
 });
 
+it("says in the dialog why a picture cannot be used", async () => {
+  vi.mocked(addPicture).mockRejectedValueOnce(new Error("That is not a picture"));
+  open({});
+  fireEvent.click(screen.getByRole("button", { name: "Add picture" }));
+  fireEvent.change(screen.getByLabelText("Picture"), { target: { files: [new File(["x"], "latch.png", { type: "image/png" })] } });
+  expect((await screen.findByRole("alert")).textContent).toBe("That is not a picture");
+  expect((screen.getByRole("button", { name: "Add picture" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
 it("only shows them to someone who cannot edit", () => {
   open({ notes: [{ text: "First" }], pictures: [{ file: "a.png", caption: "Latch" }] }, false);
-  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["First"]);
+  fireEvent.click(screen.getByRole("button", { name: "First", expanded: false }));
+  expect(screen.getByRole("button", { name: "First", expanded: true })).toBeTruthy();
   expect(screen.getByRole("img", { name: "Latch" }).getAttribute("src")).toBe("/api/systems/sys_1/pictures/a.png");
 });

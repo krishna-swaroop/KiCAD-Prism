@@ -1,7 +1,7 @@
 import { useId, useState, type ReactNode } from "react";
-import { ChevronDown, ImagePlus, MoreHorizontal, NotebookPen, Plus, X } from "lucide-react";
-import { toast } from "sonner";
+import { ChevronDown, Image, Loader2, MoreHorizontal, NotebookPen, Plus, X } from "lucide-react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -9,6 +9,8 @@ import { FileInput } from "@/components/ui/file-input";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+
+import { cn } from "@/lib/utils";
 
 import { addPicture, pictureUrl, type HarnessNote, type HarnessPicture, type Op, type ViewHarness } from "../api";
 import type { Option } from "./destinations";
@@ -51,20 +53,20 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
   ));
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <Heading name="Notes" count={notes.length}>{canEdit ? <Button size="sm" variant="outline" onClick={() => setEditing({ list: "notes", at: notes.length })}><Plus /> Note</Button> : null}</Heading>
+      <Heading name="Notes" count={notes.length}>{canEdit ? <Button size="sm" variant="outline" onClick={() => setEditing({ list: "notes", at: notes.length })}><Plus /> Add note</Button> : null}</Heading>
       {notes.length ? (
         <ol aria-label="Notes">
           {notes.map((note, at) => (
-            <li key={`${at} ${note.text}`} className="flex min-h-11 items-start gap-3 border-b px-4 py-2 text-sm">
-              <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-foreground/60 text-xs font-semibold tabular-nums">{at + 1}</span>
-              <p className="min-w-0 flex-1 whitespace-pre-line break-words py-0.5">{note.text}</p>
-              <span className="flex max-w-[40%] flex-wrap justify-end gap-1 py-1">{about(note.at)}</span>
+            <li key={`${at} ${note.text}`} className="flex items-start gap-3 [&>button:last-child]:mt-0.5 border-b px-4 py-1.5 text-sm">
+              <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border border-foreground/60 text-xs font-semibold tabular-nums">{at + 1}</span>
+              <NoteText text={note.text} />
+              <span className="flex max-w-[40%] flex-wrap justify-end gap-1 py-1.5">{about(note.at)}</span>
               {menu(notes, at, `Note ${at + 1}`, () => setEditing({ list: "notes", at }), (next) => save({ notes: next }))}
             </li>
           ))}
         </ol>
       ) : <Empty icon={<NotebookPen className="size-6" aria-hidden />} text="No notes yet" />}
-      <Heading name="Pictures" count={pictures.length}>{canEdit ? <Button size="sm" variant="outline" onClick={() => setEditing({ list: "pictures", at: pictures.length })}><Plus /> Picture</Button> : null}</Heading>
+      <Heading name="Pictures" count={pictures.length}>{canEdit ? <Button size="sm" variant="outline" onClick={() => setEditing({ list: "pictures", at: pictures.length })}><Plus /> Add picture</Button> : null}</Heading>
       {pictures.length ? (
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4 p-4" aria-label="Pictures">
           {pictures.map((picture, at) => (
@@ -80,15 +82,24 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
             </li>
           ))}
         </ul>
-      ) : <Empty icon={<ImagePlus className="size-6" aria-hidden />} text="No pictures yet" />}
+      ) : <Empty icon={<Image className="size-6" aria-hidden />} text="No pictures yet" />}
       {editing?.list === "notes" ? <NoteDialog harness={harness} note={notes[editing.at]} onClose={() => setEditing(null)} onSave={(note) => save({ notes: put(notes, editing.at, note) })} /> : null}
       {editing?.list === "pictures" ? <PictureDialog systemId={systemId} harness={harness} picture={pictures[editing.at]} onClose={() => setEditing(null)} onSave={(picture) => save({ pictures: put(pictures, editing.at, picture) })} /> : null}
     </div>
   );
 }
 
+/** One line of a note, and all of it once clicked. */
+function NoteText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      className={cn("min-w-0 flex-1 rounded-md py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring", open ? "whitespace-pre-line break-words" : "truncate")}>{text}</button>
+  );
+}
+
 const Heading = ({ name, count, children }: { name: string; count: number; children: ReactNode }) => (
-  <div className="sticky top-0 z-10 flex h-11 items-center justify-between border-b bg-card px-4">
+  <div className="sticky top-0 z-sticky flex h-11 items-center justify-between border-b bg-card px-4">
     <h3 className="text-sm font-semibold">{name}{count ? <span className="ml-2 font-normal tabular-nums text-muted-foreground">{count}</span> : null}</h3>
     {children}
   </div>
@@ -106,13 +117,14 @@ function itemsOf(h: ViewHarness): Map<string, Option> {
 }
 
 function AboutField({ harness, value, onChange }: { harness: ViewHarness; value: string[]; onChange: (ids: string[]) => void }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const here = itemsOf(harness);
   const options = [...here.values()].filter((o) => !value.includes(o.value));
   const add = <Button type="button" size="sm" variant="outline" disabled={!options.length} onClick={() => setOpen(true)}>Add <ChevronDown /></Button>;
   return (
-    <div className="space-y-1.5" role="group" aria-label="Where">
-      <span className="block text-xs font-medium leading-none">Where</span>
+    <div className="space-y-1.5" role="group" aria-labelledby={id}>
+      <Label id={id} asChild><span className="block">Applies to</span></Label>
       <div className="flex flex-wrap items-center gap-1.5">
         {value.filter((id) => here.has(id)).map((id) => (
           <span key={id} className="inline-flex h-8 items-center gap-1.5 rounded-md border pl-2.5 text-xs">
@@ -120,7 +132,7 @@ function AboutField({ harness, value, onChange }: { harness: ViewHarness; value:
             <Button type="button" size="icon-xs" variant="ghost" className="mr-1" title={`Remove ${designator(id)}`} aria-label={`Remove ${designator(id)}`} onClick={() => onChange(value.filter((x) => x !== id))}><X /></Button>
           </span>
         ))}
-        {open ? <PickList modal label="Where" options={options} onClose={() => setOpen(false)} onPick={(id) => { setOpen(false); onChange([...value, id]); }}>{add}</PickList> : add}
+        {open ? <PickList modal label="Applies to" options={options} onClose={() => setOpen(false)} onPick={(id) => { setOpen(false); onChange([...value, id]); }}>{add}</PickList> : add}
       </div>
     </div>
   );
@@ -155,22 +167,26 @@ function PictureDialog({ systemId, harness, picture, onClose, onSave }: { system
   const [caption, setCaption] = useState(picture?.caption ?? "");
   const [at, setAt] = useState(picture?.at ?? []);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const choose = async (next: File | null) => {
     setChosen(next);
+    setError(null);
     if (!next) { setFile(picture?.file); return; }
     setBusy(true);
-    try { setFile((await addPicture(systemId, next)).file); } catch (error) { setChosen(null); toast.error((error as Error).message); } finally { setBusy(false); }
+    try { setFile((await addPicture(systemId, next)).file); } catch (problem) { setChosen(null); setFile(picture?.file); setError((problem as Error).message); } finally { setBusy(false); }
   };
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent className="max-h-[100dvh] overflow-y-auto outline-none" aria-describedby={undefined}>
         <DialogHeader className="text-left"><DialogTitle>{picture ? "Edit picture" : "New picture"}</DialogTitle></DialogHeader>
         <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); onSave({ file: file!, ...(caption.trim() ? { caption: caption.trim() } : {}), ...(at.length ? { at } : {}) }); onClose(); }}>
-          {file ? <img src={pictureUrl(systemId, file)} alt="" className="max-h-64 w-full rounded-md border bg-muted object-contain" /> : null}
+          {busy ? <div className="flex h-32 items-center justify-center rounded-md border bg-muted text-muted-foreground"><Loader2 className="size-6 animate-spin" role="status" aria-label="Uploading" /></div>
+            : file ? <img src={pictureUrl(systemId, file)} alt="" className="max-h-64 w-full rounded-md border bg-muted object-contain" /> : null}
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-file`}>{picture ? "Replace with" : "Picture"}</Label>
             <FileInput id={`${id}-file`} className="overflow-hidden rounded-md" accept="image/png,image/jpeg,image/webp" placeholder="PNG, JPEG or WebP" value={chosen} disabled={busy} onValueChange={(next) => void choose(next)} />
           </div>
+          {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-caption`}>Caption</Label>
             <Input id={`${id}-caption`} maxLength={MOST_CAPTION} value={caption} onChange={(event) => setCaption(event.target.value)} />

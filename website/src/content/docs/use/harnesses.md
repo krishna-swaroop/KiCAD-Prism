@@ -150,6 +150,19 @@ If a bundle passes through a board or a tall part on it, Prism adds a warning th
 the part, such as "B4 passes through J801 on Carrier". Each part counts as the box round
 its 3D model, so check a warning in 3D before you move anything.
 
+## Add notes and pictures
+
+Open **Notes** for what the layout cannot show, such as "Crimp C2 after the boot is on".
+
+- **Add note:** write it, and under **Applies to** choose the connectors, bundles or branches it is
+  about. The drawing shows the note's number beside each of them.
+- **Add picture:** choose a PNG, JPEG or WebP, such as a photo of a finished connector, and give it a
+  caption. Prism scales large pictures down and removes what the camera stored, such as the place.
+
+The **Drawing** (PDF) lists the notes and shows the pictures after its tables. To change the order, use
+**Move up** and **Move down** in the menu of a note or picture. Notes and pictures are part of the
+revision, like wires.
+
 ## Build it
 
 Open **Download** and choose what you need:
