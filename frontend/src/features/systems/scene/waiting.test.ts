@@ -19,12 +19,14 @@ it("names the connector with no position once, however many bundles wait for it"
 });
 
 it("does not ask for a point on a device with no model", () => {
-  expect(notRouted([harness(null, [null])], document, new Set())[0]).not.toHaveProperty("point");
+  const [row] = notRouted([harness(null, [null])], document, new Set());
+  expect(row.why).toBe("No 3D model");
+  expect(row).not.toHaveProperty("point");
 });
 
 it("lists estimated bundles and leaves out those from CAD", () => {
   const rows = notRouted([harness(seat, ["estimated", "cad"])], document, new Set());
-  expect(rows).toEqual([{ key: "h1/b1", name: "Fan loom B1", why: "Estimated, not from CAD", select: "h1/b1", frame: ["main", "fan"] }]);
+  expect(rows).toEqual([{ key: "h1/b1", name: "Fan loom B1", why: "Not from CAD", select: "h1/b1", frame: ["main", "fan"], estimated: true }]);
 });
 
 it("lists the system's own things that have no place, not what is inside them", () => {

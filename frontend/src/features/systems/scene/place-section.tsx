@@ -19,7 +19,7 @@ export function PlaceSection({ id, document, item, pose, live, canEdit, onApply 
   const put = (next: Pose | null) => onApply([{ op: "set-poses", items: { [id]: next } }]);
   const via = own?.measured?.design ?? (own ? "Set by hand" : item?.source === "mate" ? "Mate" : "Not placed");
   return (
-    <Section title="Position" action={!canEdit ? null : live ? <Button size="xs" variant="outline" onClick={() => put({ ...pose, measured: live } as Pose)}>Accept</Button> : own ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : null}>
+    <Section title="Position" action={!canEdit ? null : live ? <Button size="xs" variant="outline" onClick={() => put({ ...pose, measured: live } as Pose)}>Accept</Button> : own ? <Button size="xs" variant="ghost" onClick={() => put(null)}>Reset</Button> : item?.source === "unplaced" ? <Button size="xs" variant="outline" onClick={() => put(pose)}>Place here</Button> : null}>
       <Fact label="From">{live ? `${live.design}, not accepted` : via}</Fact>
       {AXES.map((axis, i) => (
         <NumberField key={axis} label={axis} unit="mm" min={-LIMIT} max={LIMIT} disabled={!canEdit} value={Math.round(pose.translationMm[i] * 1000) / 1000}
