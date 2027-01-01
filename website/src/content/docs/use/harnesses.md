@@ -52,7 +52,8 @@ Then set the details:
   lists. You can also search the catalog or enter a part number.
 - **Wires with no housing.** Where wires go straight to a board or device, such as to studs
   or a screw terminal block, select the connector and set its **Finish** to ring terminals,
-  spade terminals, ferrules or soldered. To finish one pin differently, select the pin.
+  spade terminals, ferrules or soldered. To finish one pin differently, select the pin or
+  its wire.
 - **Size and wire part.** Set them once under **Wire defaults**. A wire can have its
   own. Type a size in either unit, such as `22 AWG` or `0.5 mm²`.
 - **Color.** Select **Table** (<kbd>D</kbd>) to edit wires in rows.
@@ -156,12 +157,13 @@ A wire's panel shows what its **Cut length** is made of:
   then **Extra per end**.
 
 To change one, type over it. In a wire's panel the new value is for that wire end only. In a
-connector's panel, under **Wire ends**, it is for every wire there without its own. Clear it
-to go back to the value shown in gray. A length typed in **Cut to** replaces the whole sum.
+connector's panel, under **Wire ends**, it is for every wire there without its own. Select
+**Reset** to go back to the value from the catalog or the harness. A length typed in **Cut to** replaces the whole sum.
 
 **Not in the catalog** means that a part has no insertion depth or entry length. Prism counts
-it as zero, so check those wires before you cut them. They are marked * on the drawing and
-listed under `not_in_catalog` in the wire list.
+it as zero, so check those wires before you cut them. They do not count as done in the
+harness's **Lengths** bar. They are marked * on the drawing and listed under
+`not_in_catalog` in the wire list.
 
 **Strip** is how much insulation to remove. It is printed but not added to the cut length,
 because it is part of the insertion depth.

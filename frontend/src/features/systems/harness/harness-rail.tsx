@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
-import type { Finish, HarnessCad, Op, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
+import type { HarnessCad, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
 import { CrossSection, Face, Figure, Progress, Reading, Way } from "../rail-figures";
 import { faceOf, sectionOf } from "../rail-geometry";
 import { NetName } from "../net-name";
@@ -15,8 +15,9 @@ import { cadProblem, shapedIn } from "./cad";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
+import { PinFinish, cavityOp } from "./finish";
 import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./lengths";
-import { COVERINGS, FINISHES, NODE_NAMES, SIDES, common, designator, endOf, endTitle, finishAt, gripOf, items, mm, nodeOf, pinOf, pinText, pinTitle, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
+import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, finishAt, gripOf, items, mm, nodeOf, pinOf, pinText, pinTitle, pointKey, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
 import { PatchPanel } from "./patch-panel";
@@ -155,6 +156,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
         ) : null}
         {one?.label !== undefined ? <TextField label="Label" value={one.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         {one && has("note") ? <TextField label="Note" value={one.note} disabled={!canEdit} onSave={(note) => set({ note })} /> : null}
+        {one ? [one.a, one.b].map((e) => { const end = endOf(harness, e.at); return end && e.cavity ? <PinFinish key={pointKey(e)} label={`At ${pointName(e)}`} harness={harness} end={end} number={e.cavity} canEdit={canEdit} onApply={onApply} /> : null; }) : null}
         {(["twist", "cable"] as const).filter((key) => wires.some((w) => w[key])).map((key) => {
           const { value, mixed } = field(key);
           return (
@@ -214,10 +216,7 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
       <Section>
         <Row label={unit ? "Name" : "Net"}><span className="pl-2.5"><NetName>{unit || !unconnected(point.net) ? pinTitle(point) : ""}</NetName></span></Row>
         {point.reserved ? <Fact label="Reserved"><Badge variant="warning">Do not connect</Badge></Fact> : null}
-        {end.finish || end.cavities?.[number]?.finish ? (
-          <ChoiceField label="Finish" value={finish ?? "housing"} choices={{ ...(end.finish ? {} : { housing: "Housing" }), ...FINISHES } as Record<Finish | "housing", string>} disabled={!canEdit}
-            onSave={(next) => onApply([cavityOp(harness, end, number, { finish: next === (end.finish ?? "housing") ? null : next, contact: null, seal: null })])} />
-        ) : null}
+        <PinFinish label="Finish" harness={harness} end={end} number={number} canEdit={canEdit} onApply={onApply} />
         {finish !== "solder" && (point.contact !== null || end.cavities?.[number]?.contact || wires.length) ? <Cavity harness={harness} end={end} number={number} what="contact" inherited={point.contact} canEdit={canEdit} onApply={onApply} /> : null}
         {!finish && (end.seals?.length || end.cavities?.[number]?.seal) ? <Cavity harness={harness} end={end} number={number} what="seal" inherited={point.seal} canEdit={canEdit} onApply={onApply} /> : null}
         {point.unchecked?.length ? <Fact label="Not checked"><span className="text-warning-text">{`${point.unchecked.map((what) => (what === "contact" ? "Contact" : "Seal")).join(", ")} for this wire`}</span></Fact> : null}
@@ -243,13 +242,6 @@ function PinPanel({ document, pins, missing, harness, end, number, canEdit, onSe
       ) : null}
     </>
   );
-}
-
-/** Changes what one cavity takes instead of the connector's. */
-function cavityOp(harness: RailProps["harness"], end: ViewEnd, number: string, patch: object): Op {
-  const own = Object.fromEntries(Object.entries({ ...end.cavities?.[number], ...patch }).filter(([, v]) => v !== null));
-  const all = Object.fromEntries(Object.entries({ ...end.cavities, [number]: own }).filter(([, v]) => Object.keys(v).length));
-  return setItems(harness, "ends", [end.id], { cavities: Object.keys(all).length ? all : null });
 }
 
 /** The contact or seal of one cavity, when it is not the one chosen by wire size. */

@@ -1442,6 +1442,12 @@ fn a_length_the_catalog_lacks_counts_as_nothing_and_is_named() {
         w.lengths.a.entry.and_then(|t| t.missing).as_deref(),
         Some("HSG")
     );
+    let said = said(&doc, "harness.length-unlisted");
+    assert_eq!(said.len(), 2);
+    assert!(
+        said[0].starts_with("HSG has no entry length in the catalog"),
+        "{said:?}"
+    );
     // No contact is chosen there, which is said elsewhere.
     assert_eq!(w.lengths.b.insertion.and_then(|t| t.missing), None);
 }
