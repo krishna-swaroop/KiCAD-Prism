@@ -18,6 +18,8 @@ import { factsOf, HARNESS_TYPES, readRow, rowsOf, editText, type HarnessType } f
 
 const EXAMPLES: Record<string, string> = { "Wire size": "28–22 AWG", "Insulation diameter": "0.8–1.4", "Fits diameter": "3–6", Temperature: "−40 to 105", "Shrink ratio": "3" };
 
+const IDENTITY = { manufacturer: "Manufacturer", mpn: "Part number", description: "Description", datasheet_url: "Datasheet URL" } as const;
+
 /**
  * A new harness part, or a new revision of `part`. Its type decides which fields there are; what is in
  * the fields of another type stays as it was stored.
@@ -46,7 +48,10 @@ export function HarnessPartDialog({ part, wired = false, onOpenChange, onSaved }
   const shown = (label: string) => typed[label];
   const read = rows.map((row) => ({ row, fields: shown(row.label) === undefined ? {} : readRow(shown(row.label), row) }));
   // The summary says what was changed until someone writes their own.
-  const changed = [...(part && type !== part.harness_type ? ["Type"] : []), ...rows.flatMap((row) => (typed[row.label] === undefined || typed[row.label] === editText(stored, row) ? [] : [row.label]))];
+  const changed = [...(part && type !== part.harness_type ? ["Type"] : []),
+    ...(Object.keys(IDENTITY) as (keyof typeof IDENTITY)[]).flatMap((key) => (part && identity[key].trim() !== (part[key] ?? "") ? [IDENTITY[key]] : [])),
+    ...asked.flatMap((f) => (customValue(f.storage_key).trim() !== String(part?.extra_fields[f.storage_key] ?? "") ? [f.label] : [])),
+    ...rows.flatMap((row) => (typed[row.label] === undefined || typed[row.label] === editText(stored, row) ? [] : [row.label]))];
   const said = summary ?? (changed.length ? `Change ${changed.join(", ").toLowerCase()}` : "Edit harness part");
   const ready = Boolean(identity.manufacturer.trim() && identity.mpn.trim() && identity.description.trim() && (!part || said.trim()))
     && read.every((r) => r.fields) && asked.every((f) => customValue(f.storage_key).trim());

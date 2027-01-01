@@ -69,11 +69,12 @@ describe("harness parts", () => {
   it("keeps a part's other fields when one is changed", async () => {
     render(<HarnessPartDialog part={PART} onOpenChange={vi.fn()} onSaved={vi.fn()} />);
     expect(screen.getByLabelText<HTMLInputElement>("Wire size").value).toBe("32–28 AWG");
-    type("Strip length (mm)", "1.5"); type("Wire size", "30");
+    type("Strip length (mm)", "1.5"); type("Wire size", "30"); type("Part number *", "PIN-2");
     fireEvent.click(screen.getByRole("button", { name: "Save new revision" }));
     await waitFor(() => expect(client.patchComponent).toHaveBeenCalled());
     const [id, patch, revision] = client.patchComponent.mock.calls[0];
     expect([id, revision]).toEqual(["pin", "r2"]);
+    expect([patch.mpn, patch.change_summary]).toEqual(["PIN-2", "Change part number, wire size, strip length"]);
     expect(patch.extra_fields).toEqual({
       harness_role: "contact", harness_contact_family: "SH", harness_gauge_min_awg: "30", harness_gauge_max_awg: "30", harness_area_min_mm2: "", harness_area_max_mm2: "",
       harness_strip_mm: "1.5", rohs: "yes",
