@@ -3963,6 +3963,13 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///        "$ref": "#/$defs/SystemPartRef"
 ///      }
 ///    },
+///    "proposedSets": {
+///      "description": "The part sets the catalog has for the connector it mates, in the author's order but for the default, which is first; absent without one, or once a housing or contact is chosen.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPartSet"
+///      }
+///    },
 ///    "saver": {
 ///      "description": "The connector saver on what it mates; null without one.",
 ///      "oneOf": [
@@ -4065,6 +4072,13 @@ pub struct SystemHarnessEnd {
     ///The backshell the device's maker lists for its mating part; null without one, or once one is fitted.
     #[serde(rename = "proposedBackshell")]
     pub proposed_backshell: ::std::option::Option<SystemPartRef>,
+    ///The part sets the catalog has for the connector it mates, in the author's order but for the default, which is first; absent without one, or once a housing or contact is chosen.
+    #[serde(
+        rename = "proposedSets",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub proposed_sets: ::std::option::Option<::std::vec::Vec<SystemPartSet>>,
     ///The lengths its wires take unless they say otherwise.
     #[serde(rename = "wireLengths")]
     pub wire_lengths: SystemEndLengths,
@@ -6149,6 +6163,81 @@ pub struct SystemPartRef {
     pub name: ::std::option::Option<::std::string::String>,
     ///Its manufacturer; null when it has none.
     pub manufacturer: ::std::option::Option<::std::string::String>,
+}
+///Parts that finish a harness on a connector together, by MPN.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Parts that finish a harness on a connector together, by MPN.",
+///  "type": "object",
+///  "required": [
+///    "name"
+///  ],
+///  "properties": {
+///    "backshell": {
+///      "description": "The backshell; absent without one.",
+///      "type": "string"
+///    },
+///    "contacts": {
+///      "description": "Contacts to choose from by wire size, in the author's order; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "default": {
+///      "description": "Whether it is the connector's usual one; absent when not.",
+///      "type": "boolean"
+///    },
+///    "housing": {
+///      "description": "The housing; absent without one.",
+///      "type": "string"
+///    },
+///    "name": {
+///      "description": "What it is called in the catalog.",
+///      "type": "string"
+///    },
+///    "plug": {
+///      "description": "What closes an empty cavity; absent without one.",
+///      "type": "string"
+///    },
+///    "seals": {
+///      "description": "Seals to choose from by wire diameter, in the author's order; absent when none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPartSet {
+    ///What it is called in the catalog.
+    pub name: ::std::string::String,
+    ///Whether it is the connector's usual one; absent when not.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub default: ::std::option::Option<bool>,
+    ///The housing; absent without one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub housing: ::std::option::Option<::std::string::String>,
+    ///Contacts to choose from by wire size, in the author's order; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub contacts: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///Seals to choose from by wire diameter, in the author's order; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub seals: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+    ///What closes an empty cavity; absent without one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub plug: ::std::option::Option<::std::string::String>,
+    ///The backshell; absent without one.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub backshell: ::std::option::Option<::std::string::String>,
 }
 ///Where harnesses plug into each other.
 ///

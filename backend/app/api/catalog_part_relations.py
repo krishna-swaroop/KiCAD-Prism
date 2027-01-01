@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.api._helpers import accel_file_response, etag_matches
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_catalog_browser, require_catalog_writer
-from app.services.catalog import models as catalog_models
+from app.services.catalog import harness_parts, models as catalog_models
 from app.services.catalog_job_service import catalog_jobs
 from app.services.component_catalog_service import catalog_service
 
@@ -237,6 +237,51 @@ def set_pair_data(component_id: str, other_id: str, body: PairDataRequest,
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     return _mates_call(lambda: catalog_service.part_relations.set_pair_data(
         component_id, other_id, changes, actor=user.email))
+
+
+class PartSet(BaseModel):
+    """Parts that finish a harness on this connector, by MPN. At least one is needed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    default: bool = Field(default=False, description="Offered first. One set at most")
+    housing: str | None = None
+    contacts: list[str] = Field(default_factory=list, description="To choose from by wire size")
+    seals: list[str] = Field(default_factory=list, description="To choose from by wire diameter")
+    plug: str | None = Field(default=None, description="What closes an empty cavity")
+    backshell: str | None = None
+
+
+class PartSetPage(BaseModel):
+    items: list[PartSet]
+    updatedBy: str | None
+    updatedAt: str | None = Field(description="Send it back with a change")
+
+
+class PartSetsRequest(BaseModel):
+    """All of the part's sets, in order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PartSet]
+    updatedAt: str | None = Field(default=None, description="As read. Refused if someone has changed the sets since")
+
+
+@router.get("/components/{component_id}/part-sets", response_model=PartSetPage, summary="List a connector's part sets for harnesses")
+def list_part_sets(component_id: str, user: AuthenticatedUser = Depends(require_catalog_browser)):
+    """Housings, contacts, seals, plugs and backshells that belong together. System Builder offers them where a harness mates this part."""
+    with caller_errors((LookupError, 404), (ValueError, 422)):
+        return catalog_service.part_relations.list_part_sets(component_id)
+
+
+@router.put("/components/{component_id}/part-sets", response_model=PartSetPage, summary="Replace a connector's part sets for harnesses",
+            responses={409: {"description": "Someone else changed the sets since `updatedAt`."}})
+def set_part_sets(component_id: str, body: PartSetsRequest, user: AuthenticatedUser = Depends(require_catalog_writer)):
+    """Harnesses that used a set keep the parts they have."""
+    with caller_errors((LookupError, 404), (ValueError, 422), (harness_parts.Changed, 409)):
+        return catalog_service.part_relations.set_part_sets(
+            component_id, [s.model_dump() for s in body.items], seen=body.updatedAt, actor=user.email)
 
 
 class FootprintDatumOut(BaseModel):

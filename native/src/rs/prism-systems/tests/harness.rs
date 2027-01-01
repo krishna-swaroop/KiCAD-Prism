@@ -1792,3 +1792,25 @@ fn a_harness_has_a_part_number_of_its_own() {
         assert!(apply(&numbered, &set(bad)).is_err());
     }
 }
+
+#[test]
+fn the_part_sets_of_what_an_end_mates_are_offered_until_it_has_parts() {
+    let kit = json!({ "name": "Shielded", "default": true, "housing": "HSG", "contacts": ["PIN"], "backshell": "SHELL" });
+    let mut sources = sources();
+    let mated = sources.catalog.parts.get_mut("ja-mpn").expect("the part");
+    mated.part_sets = vec![serde_json::from_value(kit.clone()).expect("a set")];
+    let offered = |doc: &Value| {
+        let doc: Document = serde_json::from_value(doc.clone()).expect("the document reads");
+        let harness = prism_systems::view(&doc, &sources).harnesses.swap_remove(0);
+        json!(harness.ends)[0]["proposedSets"].clone()
+    };
+    assert_eq!(offered(&wired()), json!([kit]));
+    for given in [
+        json!({ "part": "HSG" }),
+        json!({ "contacts": ["PIN"] }),
+        json!({ "finish": "ring" }),
+    ] {
+        let chosen = done(&wired(), &json!([set("ends", &json!(["c1"]), &given)]));
+        assert!(offered(&chosen).is_null(), "{given}");
+    }
+}

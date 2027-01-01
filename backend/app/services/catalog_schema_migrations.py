@@ -783,6 +783,20 @@ def _device_kind(conn: Any) -> None:
     conn.execute("ALTER TABLE components ADD CONSTRAINT components_kind_check CHECK (kind IN ('part', 'device'))")
 
 
+def _harness_parts(conn: Any) -> None:
+    """The part sets a connector is finished with on a harness (``catalog/harness_parts.py``)."""
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS catalog_harness_parts (
+            component_id TEXT PRIMARY KEY REFERENCES components(id) ON DELETE CASCADE,
+            part_sets    JSONB NOT NULL DEFAULT '[]'::jsonb,
+            updated_by   TEXT NOT NULL DEFAULT '',
+            updated_at   TEXT NOT NULL
+        )
+        """
+    )
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -814,6 +828,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (27, "harness_wire_and_seal_roles", _harness_wire_and_seal_roles),
     (28, "device_kind", _device_kind),
     (29, "harness_manufacturing_fields", _harness_manufacturing_fields),
+    (30, "harness_parts", _harness_parts),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

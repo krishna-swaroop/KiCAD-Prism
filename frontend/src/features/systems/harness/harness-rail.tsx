@@ -20,6 +20,7 @@ import { CutLengthSection, EndLengthsSection, PinLengthsSection } from "./length
 import { COVERINGS, NODE_NAMES, SIDES, common, designator, endOf, endTitle, finishAt, gripOf, items, mm, nodeOf, pinOf, pinText, pinTitle, pointKey, pointName, setItems, sizeText, unconnected, ungroupOps } from "./model";
 import type { Missing } from "./missing";
 import { NetList } from "./net-list";
+import { PartSetsSection } from "./part-sets-section";
 import { PatchPanel } from "./patch-panel";
 import { PointPick } from "./point-pick";
 import { endsOf } from "./stretches";
@@ -305,6 +306,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
       <EndParts document={document} view={view} harness={harness} end={end} shapes={props.shapes} canEdit={canEdit} onApply={onApply} />
+      {canEdit ? <PartSetsSection harness={harness} end={end} onApply={onApply} /> : null}
       <EndLengthsSection harness={harness} end={end} canEdit={canEdit} onApply={onApply} />
       <EndWires document={document} pins={props.pins} harness={harness.id} end={end.id} wires={harness.wires} missing={props.missing} canEdit={canEdit} onPick={onSelect} onMissing={(m) => props.onPin(m.a.at === end.id ? m.a : m.b)} onApply={onApply} />
     </>

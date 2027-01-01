@@ -5513,6 +5513,29 @@ class PartReadOnView(TypedDict, total=True):
     read: int
 
 
+class PartSet(TypedDict, total=False):
+    """Parts that finish a harness on this connector, by MPN. At least one is needed."""
+    backshell: str | None
+    contacts: list[str]
+    default: bool
+    housing: str | None
+    name: str
+    plug: str | None
+    seals: list[str]
+
+
+class PartSetPage(TypedDict, total=True):
+    items: list[PartSet]
+    updatedAt: str | None
+    updatedBy: str | None
+
+
+class PartSetsRequest(TypedDict, total=False):
+    """All of the part's sets, in order."""
+    items: list[PartSet]
+    updatedAt: str | None
+
+
 class PartTracking(TypedDict, total=True):
     """How Prism follows a part: tier 1 is read daily, tier 2 weekly or monthly. Tier 3 (not followed) is null."""
     rate: str
@@ -12269,6 +12292,14 @@ class GeneratedClient:
             "/api/v1/auth/sessions",
         )
 
+    def list_part_sets(self, component_id: str) -> PartSetPage:
+        """List a connector's part sets for harnesses"""
+        return self._request(
+            "GET",
+            "/api/v1/catalog/components/{component_id}/part-sets",
+            path_params={"component_id": component_id},
+        )
+
     def list_parts(self, *, scope: str = 'watched', only: str = '', q: str = '', limit: int = 100, offset: int = 0, project_id: str = '', vendor: str = '', sort: str = '') -> SupplyPartsPage:
         """List Parts"""
         return self._request(
@@ -13668,6 +13699,15 @@ class GeneratedClient:
             "PATCH",
             "/api/v1/catalog/components/{component_id}/mates-with/{other_id}",
             path_params={"component_id": component_id, "other_id": other_id},
+            body=body,
+        )
+
+    def set_part_sets(self, component_id: str, *, body: dict[str, Any] | None = None) -> PartSetPage:
+        """Replace a connector's part sets for harnesses"""
+        return self._request(
+            "PUT",
+            "/api/v1/catalog/components/{component_id}/part-sets",
+            path_params={"component_id": component_id},
             body=body,
         )
 

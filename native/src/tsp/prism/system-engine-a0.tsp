@@ -1457,6 +1457,30 @@ model SystemHarnessPin {
   unchecked?: string[];
 }
 
+/** Parts that finish a harness on a connector together, by MPN. */
+model SystemPartSet {
+  /** What it is called in the catalog. */
+  name: string;
+
+  /** Whether it is the connector's usual one; absent when not. */
+  default?: boolean;
+
+  /** The housing; absent without one. */
+  housing?: string;
+
+  /** Contacts to choose from by wire size, in the author's order; absent when none. */
+  contacts?: string[];
+
+  /** Seals to choose from by wire diameter, in the author's order; absent when none. */
+  seals?: string[];
+
+  /** What closes an empty cavity; absent without one. */
+  plug?: string;
+
+  /** The backshell; absent without one. */
+  backshell?: string;
+}
+
 /** A feed-through on a connector that wears in its place. */
 model SystemSaver {
   /** Its MPN; absent when not chosen. */
@@ -1543,6 +1567,9 @@ model SystemHarnessEnd {
 
   /** The backshell the device's maker lists for its mating part; null without one, or once one is fitted. */
   proposedBackshell: SystemPartRef | null;
+
+  /** The part sets the catalog has for the connector it mates, in the author's order but for the default, which is first; absent without one, or once a housing or contact is chosen. */
+  proposedSets?: SystemPartSet[];
 
   /** The lengths its wires take unless they say otherwise. */
   wireLengths: SystemEndLengths;

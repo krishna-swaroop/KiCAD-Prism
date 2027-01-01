@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from app.services.catalog import connector_datum, device_interface as di, device_store, footprint_datums, harness_fields, mates
+from app.services.catalog import connector_datum, device_interface as di, device_store, footprint_datums, harness_fields, harness_parts, mates
 from app.services.catalog.normalization import json_loads
 
 #: A part whose category starts with this (casefolded) files as a connector.
@@ -157,6 +157,11 @@ def gather(conn: Any, *, mpns: Iterable[str], device_sources: Iterable[tuple[str
     for part in parts.values():
         if part["componentId"] in by_footprint:
             part["footprintDatums"] = by_footprint[part["componentId"]]
+    if harness_mpns is not None:
+        sets = harness_parts.engine_sets(conn, ids)
+        for part in parts.values():
+            if part["componentId"] in sets:
+                part["partSets"] = sets[part["componentId"]]
     pairs = mates.pair_data_among(conn, ids)
     return {"parts": parts, "devices": devices, "pairs": pairs}
 

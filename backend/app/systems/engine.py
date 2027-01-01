@@ -79,7 +79,7 @@ def _retry_after(status: str) -> int | None:
 
 
 def _part(part: Mapping[str, Any]) -> dict[str, Any]:
-    kept = ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError", "footprintDatums")
+    kept = ("componentId", "mpn", "name", "manufacturer", "mount", "datum", "datumError", "footprintDatums", "partSets")
     slim = {**_present(part, kept), "connector": bool(part.get("connector"))}
     if part.get("harness"):
         slim["harness"] = _present(part["harness"], ("role", "contactFamily", "gaugeMinAwg", "gaugeMaxAwg", "areaMinMm2", "areaMaxMm2",
