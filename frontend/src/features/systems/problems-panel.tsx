@@ -49,7 +49,7 @@ export function ProblemsPanel({ of, findings, canEdit, onShow, onApply }: {
   };
   return (
     <section aria-label="Problems" className="shrink-0 border-t bg-card">
-      <div className="flex h-9 items-center gap-1 px-2 text-xs">
+      <div className="flex min-h-9 flex-wrap items-center gap-1 px-2 text-xs">
         {of ? <span className="max-w-48 truncate px-1 font-medium" title={of}>{of}</span> : null}
         {GROUPS.map(({ severity, one, many, variant }) => {
           const count = open.filter((f) => f.severity === severity).length;

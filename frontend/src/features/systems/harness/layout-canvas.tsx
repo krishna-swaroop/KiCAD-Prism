@@ -12,6 +12,7 @@ import { fitHarness } from "../use-system";
 import { BoxMark } from "../box-mark";
 import { adds, boxOf, takesBody, takesLine } from "../select-box";
 import { useSvgViewport } from "../use-svg-viewport";
+import { ROOMY } from "./harness-bar";
 import { seatLabels } from "./run-labels";
 import { ZoomButtons } from "../zoom-buttons";
 import { preview } from "../working-copy";
@@ -449,9 +450,9 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       ) : null}
       {grid ? <ScaleRulers {...grid} /> : null}
       {canEdit ? (
-        <div data-overlay role="toolbar" aria-label="Tools" className={cn("absolute flex max-w-[calc(100%-2.75rem)] overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0", grid ? "left-8 top-8" : "left-3 top-3", "items-center gap-1 rounded-lg border bg-card p-1 shadow-sm")}>
+        <div data-overlay role="toolbar" aria-label="Tools" className={cn("absolute flex max-w-[calc(100%-2.75rem)] flex-wrap [&>*]:shrink-0", grid ? "left-8 top-8" : "left-3 top-3", "items-center gap-1 rounded-lg border bg-card p-1 shadow-sm")}>
           {TOOLS.map(({ tool: t, label, key, icon: Icon }) => (
-            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={key} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> {label}</Button>
+            <Button key={t} size="sm" variant={tool === t ? "default" : "ghost"} title={`${label} (${key})`} aria-pressed={tool === t} onClick={() => { set(null); onTool(t); }}><Icon /> <span className={ROOMY}>{label}</span></Button>
           ))}
           <Separator orientation="vertical" className="mx-1 h-5!" />
           {actions}

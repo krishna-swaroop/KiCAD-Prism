@@ -30,7 +30,7 @@ export function NewHarnessDialog({ document, occurrences, onOpenChange, onCreate
   };
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent className="max-h-[100dvh] overflow-y-auto" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>New harness</DialogTitle></DialogHeader>
         <form id="new-harness" className="space-y-4" onSubmit={(event) => { event.preventDefault(); create(); }}>
           <div className="space-y-1.5">

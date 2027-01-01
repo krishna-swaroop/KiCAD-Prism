@@ -12,6 +12,8 @@ import { designator } from "./model";
 export type HarnessTab = "wiring" | "layout" | "parts";
 /** For a button's label that a narrow bar has no room for; its icon and title stay. */
 export const WIDE = "[@container(max-width:1200px)]:sr-only";
+/** The same for the tools that lie on the drawing, which a small window has less room for. */
+export const ROOMY = "max-[640px]:sr-only";
 export const harnessTab = (value: string | null): HarnessTab => (value === "formboard" ? "layout" : value === "layout" || value === "parts" ? value : "wiring");
 
 const Named = ({ harness }: { harness: ViewHarness }) => <><span className="font-mono font-normal text-muted-foreground">{designator(harness.id)}</span><span className="max-w-48 truncate">{harness.name}</span></>;
@@ -31,7 +33,7 @@ export function HarnessBar({ harness, harnesses, tab, canEdit, onOpen, onAll, on
 }) {
   return (
     <div className="shrink-0 [container-type:inline-size]">
-      <div className="flex h-11 items-center gap-1.5 overflow-x-auto border-b px-3 [scrollbar-width:none] [&>*]:shrink-0">
+      <div className="flex min-h-11 flex-wrap items-center gap-1.5 border-b px-3 py-1 [&>*]:shrink-0">
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="font-semibold">{harness ? <Named harness={harness} /> : "All harnesses"}<ChevronDown /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start">

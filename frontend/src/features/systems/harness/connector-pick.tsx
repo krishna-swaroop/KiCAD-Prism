@@ -76,7 +76,7 @@ export function AddConnectorDialog({ document, occurrences, harness, onOpenChang
   const ready = added !== null && to !== null;
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent className="max-h-[100dvh] overflow-y-auto" aria-describedby={undefined}>
         <DialogHeader><DialogTitle>Add connector</DialogTitle></DialogHeader>
         <form id="add-connector" className="space-y-3" onSubmit={(event) => {
           event.preventDefault();
