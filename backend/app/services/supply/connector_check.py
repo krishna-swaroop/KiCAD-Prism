@@ -17,7 +17,7 @@ from app.services.supply import clock, ledger
 from app.services.supply.audit import actor_text, write_audit
 from app.services.supply.connectors import ConnectorService
 from app.services.supply.providers import registry
-from app.services.supply.providers.base import ConnectionCheck, ProviderError
+from app.services.supply.providers.base import ConnectionCheck, ProviderError, SupplyProvider
 
 # A part number every distributor carries, for providers with no cheaper way to check.
 SAMPLE_MPN = "LM358DR"
@@ -40,6 +40,15 @@ def _result(ok: bool, code: str, message: str, started: float) -> dict[str, Any]
         "took_ms": round((time.monotonic() - started) * 1000),
         "checked_at": clock.now().isoformat(),
     }
+
+
+def ask_sample(provider: SupplyProvider) -> None:
+    """One call any working connector answers. Raises the ``ProviderError`` of one that does not."""
+
+    if isinstance(provider, ConnectionCheck):
+        provider.check_connection()
+    else:
+        provider.lookup_mpn(SAMPLE_MPN)
 
 
 def check_connector(
@@ -65,10 +74,7 @@ def check_connector(
 
     provider = service.load_provider(connector_id)
     try:
-        if isinstance(provider, ConnectionCheck):
-            provider.check_connection()
-        else:
-            provider.lookup_mpn(SAMPLE_MPN)
+        ask_sample(provider)
     except ProviderError as exc:
         service.record_result(connector_id, exc.code)
         result = _result(False, exc.code, MESSAGES.get(exc.code, MESSAGES["provider_error"]), started)
