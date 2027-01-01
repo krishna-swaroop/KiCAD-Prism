@@ -42,6 +42,7 @@ import itertools
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -401,14 +402,29 @@ def compose_command(root: Path, files: list[str], env_file: str) -> list[str]:
     return command
 
 
-def run(command: list[str], root: Path, *, capture: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        command,
-        cwd=root,
-        check=False,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None,
-    )
+def run(
+    command: list[str], root: Path, *, capture: bool = False, shielded: bool = False
+) -> subprocess.CompletedProcess:
+    """Run ``command``. ``shielded`` keeps Ctrl-C from ending it or this process meanwhile."""
+    own_group: dict = {}
+    if shielded:
+        # Ignoring the signal here is not enough: Docker installs its own handler.
+        own_group = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        )
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        return subprocess.run(
+            command,
+            cwd=root,
+            check=False,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+            **own_group,
+        )
+    finally:
+        if shielded:
+            signal.signal(signal.SIGINT, previous)
 
 
 def compose_config(compose: list[str], root: Path) -> dict:
@@ -649,6 +665,30 @@ def schema_versions(compose: list[str], root: Path, env: dict[str, str]) -> dict
     return {"workspace_schema": parts[0], "catalog_schema": parts[1]}
 
 
+def database_size(compose: list[str], root: Path, env: dict[str, str]) -> int:
+    """Bytes the database takes, which a compressed dump stays below; 0 if unknown."""
+    user = env.get("POSTGRES_USER", "kicad_prism")
+    database = env.get("POSTGRES_DB", "kicad_prism")
+    result = run(
+        compose + ["exec", "-T", "postgres", "psql", "-U", user, "-d", database, "-tAc",
+                   "SELECT pg_database_size(current_database())"],
+        root,
+        capture=True,
+    )
+    answer = (result.stdout or b"").decode("utf-8", "replace").strip()
+    return int(answer) if result.returncode == 0 and answer.isdigit() else 0
+
+
+def require_free_space(folder: Path, needed: int) -> None:
+    """Prism may run from the same disk, so a backup must not be what fills it."""
+    needed, free = needed + SPARE_BYTES, shutil.disk_usage(folder).free
+    if free < needed:
+        raise BackupError(
+            f"{folder} has {free / 1e9:.1f} GB free and the backup may still need {needed / 1e9:.1f} GB. "
+            "Use --output to write to another disk."
+        )
+
+
 def dump_database(compose: list[str], root: Path, env: dict[str, str], target: Path) -> None:
     user = env.get("POSTGRES_USER", "kicad_prism")
     database = env.get("POSTGRES_DB", "kicad_prism")
@@ -829,9 +869,13 @@ def _open_shared(path: Path) -> BinaryIO:
     share_read_write_delete, open_existing, attribute_normal = 0x7, 3, 0x80
 
     def opener(name: str, _flags: int) -> int:
-        handle = _winapi.CreateFile(
-            name, _winapi.GENERIC_READ, share_read_write_delete, 0, open_existing, attribute_normal, 0
-        )
+        try:
+            handle = _winapi.CreateFile(
+                name, _winapi.GENERIC_READ, share_read_write_delete, 0, open_existing, attribute_normal, 0
+            )
+        except OSError as error:
+            error.filename = name  # which it leaves out
+            raise
         return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY | os.O_NOINHERIT)
 
     return open(path, "rb", opener=opener)
@@ -860,6 +904,7 @@ class ProjectCopy:
 
     def __init__(self, projects: Path, spool: Path) -> None:
         self.projects = projects
+        self.staging = self._identity(spool.parent, os.lstat(spool.parent))
         self.spool = spool.open("w+b")
         self.spooled = 0
         # Member name -> version, tar header, place in the spool, SHA-256.
@@ -872,25 +917,41 @@ class ProjectCopy:
     def _gone(error: OSError, path: Path) -> bool:
         return isinstance(error, FileNotFoundError) and not _still_listed(str(path))
 
+    @staticmethod
+    def _identity(path: Path, found: os.stat_result) -> tuple[int, int]:
+        """Which folder this is, whatever it is called here. A junction is the folder it leads to."""
+        if getattr(found, "st_reparse_tag", 0):
+            found = os.stat(path)
+        return found.st_dev, found.st_ino
+
     def _walk(self, final: bool) -> Iterator[tuple[str, os.stat_result]]:
         """Everything to archive, each folder before what is in it.
 
         Not ``os.walk``: whether that enters a Windows junction depends on the
         Python version, and one it skips would be archived empty.
         """
-        pending = ["."]
+        pending: list[tuple[str, tuple[tuple[int, int], ...]]] = [(".", ())]
         while pending:
-            name = pending.pop()
+            name, parents = pending.pop()
             path = self.projects / name
             try:
                 found = os.lstat(path)
-                inside = sorted(os.listdir(path), reverse=True) if stat.S_ISDIR(found.st_mode) else []
+                inside: list[str] = []
+                if stat.S_ISDIR(found.st_mode):
+                    identity = self._identity(path, found)
+                    if identity == self.staging:
+                        raise BackupError(f"{path} is where this backup is being written. Use --output to write it elsewhere.")
+                    if identity in parents:
+                        raise BackupError(f"{path} leads back to a folder it is in. Remove that link first.")
+                    parents += (identity,)
+                    inside = sorted(os.listdir(path), reverse=True)
             except OSError as error:
                 if final and not self._gone(error, path):
                     raise
                 continue
             yield name, found
-            pending += [child for child in (f"{name}/{entry}" for entry in inside) if not is_regenerable(child)]
+            children = (f"{name}/{entry}" for entry in inside)
+            pending += [(child, parents) for child in children if not is_regenerable(child)]
 
     def size(self) -> int:
         return sum(found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode))
@@ -983,8 +1044,13 @@ class ProjectCopy:
                 escaped = header.name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
                 listing.write(f"{'' if escaped == header.name else chr(92)}{digest}  {escaped}\n")
 
+    def kept_bytes(self) -> int:
+        return sum(header.size for _, header, _, _ in self.copied.values())
+
     def close(self) -> None:
-        self.spool.close()
+        # It flushes, which fails again after the full disk that ended the copy.
+        with contextlib.suppress(OSError):
+            self.spool.close()
 
 
 def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
@@ -1167,7 +1233,7 @@ def create(args: argparse.Namespace) -> int:
         tui.warn("No application services found; capturing without pausing anything.")
 
     for name, relative in [] if quick else payloads:
-        if (root / relative).resolve() in output.parents:
+        if any(folder.exists() and folder.samefile(root / relative) for folder in output.parents):
             raise BackupError(f"{output} is inside {relative} ({name} storage), which is being backed up. Write it elsewhere.")
     partial = output.with_name(output.name + ".partial")
     restart_failed = False
@@ -1184,14 +1250,10 @@ def create(args: argparse.Namespace) -> int:
         if copy is not None:
             # Windows cannot remove the staging folder while the spool is open.
             cleanup.callback(copy.close)
-            # Prism is running, perhaps from this disk, and must not run out of space:
-            # the spool, then the packed files, then the archive beside those.
-            needed, free = 2 * copy.size() + SPARE_BYTES, shutil.disk_usage(staging).free
-            if free < needed:
-                raise BackupError(
-                    f"{output.parent} has {free / 1e9:.1f} GB free and a backup may need {needed / 1e9:.1f} GB. "
-                    "Nothing was stopped or changed. Use --output to write to another disk."
-                )
+            # The spool and the packed files; then, without the spool, the packed files
+            # and the archive. The dump is there beside the archive's copy of it.
+            dumps = 2 * database_size(compose, root, env)
+            require_free_space(output.parent, 2 * copy.size() + dumps)
         paused_at = 0.0
         try:
             tui.write()
@@ -1204,6 +1266,8 @@ def create(args: argparse.Namespace) -> int:
                 # leaves the pause only the last moments.
                 tui.ok("first pass", f"{copy.update()} files")
                 tui.ok("second pass", f"{copy.update()} new or changed")
+                # Again: files read twice take their place twice, and Prism writes too.
+                require_free_space(output.parent, copy.kept_bytes() + dumps)
                 if not args.hot and services:
                     tui.note("Stopping the application so the dump and the files agree")
                     tui.hint("PostgreSQL stays up. Use --hot to skip, without the guarantee.")
@@ -1219,24 +1283,26 @@ def create(args: argparse.Namespace) -> int:
             versions = schema_versions(compose, root, env)
         finally:
             if stopped:
-                # Before any output: that fails when the reader of a pipe is gone, as
-                # after Ctrl-C on `... | tee`, and would end this block. For the same
-                # reason Docker does not write to the terminal itself.
-                started = run(compose + ["start", *stopped], root, capture=True)
-                tui.write()
-                tui.note("Restarted the application")
+                # Printing fails when the reader of a pipe is gone, as after Ctrl-C on
+                # `... | tee`. Nothing may keep the start below from running.
+                with contextlib.suppress(OSError):
+                    tui.write()
+                    tui.note("Restarting the application, please wait")
+                started = run(compose + ["start", *stopped], root, capture=True, shielded=True)
                 if started.returncode != 0:
                     restart_failed = True
                     tui.write((started.stderr or b"").decode("utf-8", "replace").strip())
                     tui.fail(
                         "Could not restart the application services.",
-                        "Inspect the service logs and start them by hand.",
+                        "Inspect the service logs and start them by hand:",
                     )
+                    tui.hint(f"{' '.join(compose)} start {' '.join(stopped)}")
                 else:
                     tui.ok("Application started", f"stopped for {time.monotonic() - paused_at:.0f} s")
                 tui.write()
 
         if copy is not None:
+            require_free_space(output.parent, copy.kept_bytes() + (staging / DUMP_NAME).stat().st_size)
             tui.note("Packing project storage")
             for name in copy.unsettled[:20]:
                 tui.warn(f"{name} kept changing while it was read, so its copy may be half old and half new.")

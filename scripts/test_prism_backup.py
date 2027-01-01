@@ -838,7 +838,7 @@ def make_deployment(tmp: str) -> Path:
 
 class CreateTests(unittest.TestCase):
     def _create(self, root: Path, output: Path, *, failing: set[str] | None = None, quick: bool = False,
-                during_dump=lambda: None, before_stop=lambda: None, hot: bool = False):
+                during_dump=lambda: None, before_stop=lambda: None, hot: bool = False, database: int = 0):
         failing_verbs = failing or set()
         calls: list[list[str]] = []
         staging_dirs: list[str] = []
@@ -848,10 +848,12 @@ class CreateTests(unittest.TestCase):
             staging_dirs.append(kwargs.get("dir"))
             return real_temporary_directory(*args, **kwargs)
 
-        def fake_run(command, cwd, *, capture=False):
+        def fake_run(command, cwd, *, capture=False, shielded=False):
             calls.append(command)
             verb = compose_verb(command)
             stdout = b""
+            if verb == "start":
+                self.assertTrue(capture and shielded, "nothing may end the start")
             if verb == "stop":
                 before_stop()
             if verb == "config" and "--format" in command:
@@ -863,9 +865,10 @@ class CreateTests(unittest.TestCase):
             elif verb == "inspect":
                 stdout = json.dumps(INSPECTED).encode("utf-8")
             elif verb == "exec":
-                stdout = b"7 2\n"
+                stdout = b"%d\n" % database if "pg_database_size" in command[-1] else b"7 2\n"
             return subprocess.CompletedProcess(
-                command, 1 if verb in failing_verbs else 0, stdout=stdout, stderr=b""
+                command, 1 if verb in failing_verbs else 0, stdout=stdout,
+                stderr=b"docker says why" if verb in failing_verbs else b""
             )
 
         def fake_subprocess_run(command, **kwargs):
@@ -931,6 +934,8 @@ class CreateTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertTrue(output.is_file(), "archive must still be written when restart fails")
             self.assertIn("did not restart", out)
+            self.assertIn("docker says why", out)
+            self.assertIn("start frontend backend", out)
             self.assertTrue(any(compose_verb(call) == "start" for call in calls))
 
             verify_args = argparse.Namespace(archive=output)
@@ -1117,7 +1122,7 @@ class ShortPauseTests(unittest.TestCase):
 
                 # Buffered, so small files only meet the full disk when it is flushed.
                 copy.spool.close()
-                copy.spool = unittest.mock.Mock(wraps=io.BufferedWriter(Full()), close=lambda: None)
+                copy.spool = io.BufferedWriter(Full())
 
             with patch.object(prism_backup.ProjectCopy, "__init__", init), \
                     self.assertRaisesRegex(prism_backup.BackupError, "No space left"):
@@ -1139,6 +1144,80 @@ class ShortPauseTests(unittest.TestCase):
             for folder in ("data/projects", "data/projects/Board", "data/ssh"):
                 with self.subTest(folder=folder), self.assertRaisesRegex(prism_backup.BackupError, "elsewhere"):
                     self._create(root, root / folder / "out.tar.gz", before_stop=self.fail)
+            if (root / "DATA").exists():  # a disk that ignores case
+                with self.assertRaisesRegex(prism_backup.BackupError, "elsewhere"):
+                    self._create(root, root / "DATA/Projects/out.tar.gz", before_stop=self.fail)
+
+    def test_the_staging_folder_met_under_another_name_ends_the_copy(self) -> None:
+        """As through a bind mount or a junction, which no comparison of paths can see."""
+        with self._folder() as tmp:
+            root, _ = self._copy(tmp)
+            staging = root / "staging"
+            staging.mkdir()
+            copy = prism_backup.ProjectCopy(root, staging / "spool")
+            self.addCleanup(copy.close)
+            with self.assertRaisesRegex(prism_backup.BackupError, "being written"):
+                copy.update()
+
+    def test_a_folder_that_leads_back_to_its_parent_is_refused_by_the_first_pass(self) -> None:
+        with self._folder() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "a/b").mkdir(parents=True)
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "a/b/loop"), str(root / "a")],
+                               check=True, capture_output=True)
+                with self.assertRaisesRegex(prism_backup.BackupError, "leads back"):
+                    copy.update()
+                return
+            identity = prism_backup.ProjectCopy._identity
+            above = identity(root / "a", os.lstat(root / "a"))
+            fake = staticmethod(lambda path, found: above if path.name == "b" else identity(path, found))
+            with patch.object(prism_backup.ProjectCopy, "_identity", fake), \
+                    self.assertRaisesRegex(prism_backup.BackupError, "leads back"):
+                copy.update()
+
+    def test_free_space_covers_the_dump_and_is_checked_again_before_the_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_deployment(tmp)
+            plenty, little = unittest.mock.Mock(free=10**15), unittest.mock.Mock(free=prism_backup.SPARE_BYTES + 5000)
+            for name, sizes, database in (("dump", [little], 3000), ("later", [plenty, unittest.mock.Mock(free=0)], 0)):
+                with self.subTest(name=name), patch.object(prism_backup.shutil, "disk_usage", side_effect=sizes), \
+                        self.assertRaisesRegex(prism_backup.BackupError, "--output"):
+                    self._create(root, Path(tmp) / "out.tar.gz", before_stop=self.fail, database=database)
+
+    def test_only_files_count_towards_the_space_needed(self) -> None:
+        with self._folder() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "folder").mkdir()
+            (root / "folder/a").write_text("four", encoding="utf-8")
+            self.assertEqual(copy.size(), 4)
+
+    @unittest.skipIf(os.name == "nt", "sends a POSIX signal")
+    def test_ctrl_c_does_not_end_a_shielded_command(self) -> None:
+        script = "import os,signal,time; os.killpg(os.getpgid(os.getppid()), signal.SIGINT); time.sleep(.3); print('done')"
+        outer = (
+            "import sys,prism_backup,pathlib\n"
+            f"r=prism_backup.run([sys.executable,'-c',{script!r}],pathlib.Path('.'),capture=True,shielded=True)\n"
+            "print(r.stdout.decode().strip(), r.returncode)\n"
+            "try:\n  import os,signal,time; os.kill(os.getpid(),signal.SIGINT); time.sleep(5)\n"
+            "except KeyboardInterrupt: print('ctrl-c works again')"
+        )
+        result = subprocess.run([sys.executable, "-c", outer], cwd=Path(prism_backup.__file__).parent,
+                                capture_output=True, text=True, start_new_session=True, check=False)
+        self.assertEqual(result.stdout.splitlines(), ["done 0", "ctrl-c works again"], result.stderr)
+
+    def test_a_file_that_cannot_be_opened_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(FileNotFoundError) as caught:
+            prism_backup._open_shared(Path(tmp) / "missing")
+        self.assertIn("missing", str(caught.exception))
+
+    @unittest.skipIf(os.name == "nt", "Windows reports no change time")
+    def test_a_recent_change_with_an_old_date_is_read_again(self) -> None:
+        with self._folder() as tmp:
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("x", encoding="utf-8")
+            os.utime(root / "a", (1, 1))
+            self.assertEqual((copy.update(), copy.update()), (1, 1))
 
     def test_prism_is_started_even_when_nothing_can_be_printed(self) -> None:
         """Ctrl-C on ``create | tee log`` ends tee as well."""
