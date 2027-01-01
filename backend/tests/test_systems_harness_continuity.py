@@ -45,6 +45,10 @@ class ContinuityTests(unittest.TestCase):
                           (4, "Empty pins", "Open")])
         self.assertEqual(found[-1]["from_pin"], "3–9")
 
+    def test_a_fuse_reads_closed(self) -> None:
+        reads = [continuity.rows(parted(("r1", "fuse", value)))[0]["expect"] for value in ("3 A", None)]
+        self.assertEqual(reads, ["R1: closed, 3 A", "R1: closed"])
+
     def test_parts_side_by_side_name_each_other(self) -> None:
         first, second, *_ = continuity.rows(parted(("r1", "resistor", None), ("d1", "diode", None)))
         self.assertEqual(first["expect"], "R1: value not set, with D1 across it")

@@ -873,7 +873,7 @@ Where a wire finishes.
 | Field | Required | What it is |
 | --- | --- | --- |
 | `at` | Yes | An end or node of the harness, such as `c1` or `s1`. A branch takes none. |
-| `cavity` |  | At a connector, the pin number. At a resistor, `1` or `2`; at a diode, `a` or `k`. A splice, terminal or lead takes none. |
+| `cavity` |  | At a connector, the pin number. At a resistor or fuse, `1` or `2`; at a diode, `a` or `k`. A splice, terminal or lead takes none. |
 | `land` |  | At a connector, instead of a cavity: `backshell` or `open`. |
 | `lengths` |  | [`ownLengths`](#ownlengths) of this wire here. |
 
@@ -892,6 +892,7 @@ A run between two ends or nodes. Bundles never form a loop.
 | `estimated` |  | `true` when nobody has measured or typed the length. |
 | `path` |  | Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`. |
 | `coverings` |  | A list of [`fitting`](#fitting): `braid`, `heat-shrink`, `sleeve`, `tape` or `boot`. |
+| `parts` |  | Other parts to buy for it: a list of `{part, quantity}`. |
 
 ### node
 
@@ -899,11 +900,12 @@ A point inside a harness.
 
 | Field | Required | What it is |
 | --- | --- | --- |
-| `id` |  | `bp1`, `s1`, `r1` or `d1`, by its kind. |
-| `kind` | Yes | `branch`, `splice`, `resistor` or `diode`. |
+| `id` |  | `bp1`, `s1`, `r1`, `d1` or `f1`, by its kind. |
+| `kind` | Yes | `branch`, `splice`, `resistor`, `diode` or `fuse`. |
 | `label` |  | Its own name. |
 | `part` |  | Part number. |
-| `value` |  | Such as `120R`. |
+| `fuse` |  | For a fuse: its part number, where `part` is the holder. |
+| `value` |  | Such as `120R` or `3 A`. |
 | `coverings` |  | A list of [`fitting`](#fitting). |
 
 ### cable
@@ -938,6 +940,7 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `seals` |  | The same for seals. |
 | `plug` |  | What closes an empty cavity. |
 | `accessories` |  | A list of [`fitting`](#fitting): `backshell`, `boot`, `strain relief` or `label`. |
+| `parts` |  | Other parts to buy for it: a list of `{part, quantity}`. |
 | `cavities` |  | Cavity to `{finish, contact, seal}`, instead of the connector's. |
 | `lengths` |  | [`ownLengths`](#ownlengths) for all its wires. |
 

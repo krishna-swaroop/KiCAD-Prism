@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { PartField, PartList, SizeField } from "./fields";
+import { OtherParts, PartField, PartList, SizeField } from "./fields";
 
 vi.mock("@/components/workspace/catalog-client", () => ({ listComponents: vi.fn(() => Promise.resolve({ items: [], total: 0 })) }));
 afterEach(cleanup);
@@ -41,4 +41,17 @@ it("says why it refuses once the press that left it has ended", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.pointerUp(document.body);
   expect((await screen.findByRole("alert")).textContent).toBe("Not a wire size");
+});
+
+it("counts other parts, and keeps one that is not chosen yet", () => {
+  const onSave = vi.fn();
+  render(<OtherParts values={[{ part: "CLIP", quantity: 3 }, {}]} disabled={false} onSave={onSave} />);
+  const quantity = screen.getByRole("textbox", { name: "Quantity of CLIP" });
+  fireEvent.change(quantity, { target: { value: "1" } });
+  fireEvent.keyDown(quantity, { key: "Enter" });
+  expect(onSave).toHaveBeenLastCalledWith([{ part: "CLIP" }, {}]);
+  fireEvent.click(screen.getByRole("button", { name: "Add a part" }));
+  expect(onSave).toHaveBeenLastCalledWith([{ part: "CLIP", quantity: 3 }, {}, {}]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove CLIP" }));
+  expect(onSave).toHaveBeenLastCalledWith([{}]);
 });

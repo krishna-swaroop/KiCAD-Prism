@@ -160,6 +160,15 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertEqual([outputs.place_name(p) for p in ({"name": "OBC J4", "label": "Main"}, {"label": "Main"}, {"name": "OBC J4"}, {})],
                          ["OBC J4 (Main)", "Main", "OBC J4", ""])
 
+    def test_a_fuse_and_other_parts_are_on_the_drawing(self) -> None:
+        h = harness()
+        h["nodes"].append({"id": "f1", "designator": "F1", "kind": "fuse", "assembly": 1, "part": "HOLDER", "fuse": "FUSE", "value": "3 A"})
+        h["bundles"][1]["parts"] = [{"part": "CLIP", "quantity": 3}, {"part": "FERRITE"}, {}]
+        h["ends"][1]["parts"] = [{"part": "TIE"}]
+        words = " | ".join(w for sheet in printed(h, {"h1/f1": {"lx": 40, "ly": 40}}) for w in sheet)
+        for said in ("HOLDER FUSE", "3 × CLIP, FERRITE", "TIE"):
+            self.assertIn(said, words)
+
     def test_the_systems_bom_says_which_harness_takes_what(self) -> None:
         def use(of: str | None, *names: str) -> dict:
             return {"harness": of, "quantity": len(names), "lengthMm": None, "unknownLengths": 0, "items": [{"id": n.lower(), "name": n} for n in names]}
