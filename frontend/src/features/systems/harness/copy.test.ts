@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { Op, SystemDocument, ViewOccurrence } from "../api";
 import { changesBetween, preview, undoOps } from "../working-copy";
-import { copyOps, notCopied } from "./copy";
+import { copyOps, notCopied, otherNets } from "./copy";
 
 const cav = (at: string, cavity: string) => ({ at, cavity });
 const end = (occ: string, subport?: string) => ({ occ, conn: "J1", ...(subport ? { subport } : {}) });
@@ -59,4 +59,12 @@ it("refuses the connectors a harness already joins, and a harness on a patch con
   expect(copy([["c1", "a/J1"], ["c2", "b/J1"]])).toEqual({ error: "Fan already joins these connectors" });
   expect(notCopied(source)).toBeNull();
   expect(notCopied({ ...source, ends: [{ id: "c1", kind: "patch", patch: "pc1", half: "a" }] })).toContain("patch connector");
+});
+
+it("says which wired pins are on another net, whatever sheet names them", () => {
+  const on = (id: string, nets: (string | null)[]) => ({ id, name: id, connectors: [{ name: "J1", pins: nets.map((net, i) => ({ number: String(i + 1), name: null, type: null, net })) }] }) as unknown as ViewOccurrence;
+  const boards = [on("a", ["/FAN/GND", "+5V", "TACH"]), on("x", ["/gnd", "+3V3", "SCL"])];
+  // Pin 3 has no wire.
+  expect(otherNets(boards, source, source.ends![0], "x/J1")).toEqual([{ number: "2", nets: ["+5V", "+3V3"] }]);
+  expect(otherNets([boards[0], on("x", ["GND", null])], source, source.ends![0], "x/J1")).toEqual([]);
 });

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Eye, EyeOff, Focus } from "lucide-react";
 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
 import type { PrismSemanticContextMenuDetail, PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
 import { hiddenCount, hidePart, hideThings, NOTHING_HIDDEN, type Hidden } from "./scene";
@@ -11,17 +12,21 @@ export function SceneMenu({ viewer, names, hidden, onHide }: {
   viewer: PrismSemanticViewerElement | null; /** What can be hidden, by id. */ names: ReadonlyMap<string, string>; hidden: Hidden; onHide: (hidden: Hidden) => void;
 }) {
   const [at, setAt] = useState<PrismSemanticContextMenuDetail | null>(null);
+  const some = hiddenCount(hidden) > 0;
+  const latest = useCommittedRef({ names, some });
   useEffect(() => {
     if (!viewer) return undefined;
-    const open = (event: Event) => setAt((event as CustomEvent<PrismSemanticContextMenuDetail>).detail);
+    const open = (event: Event) => {
+      const { detail } = event as CustomEvent<PrismSemanticContextMenuDetail>;
+      if (latest.current.some || latest.current.names.has(detail.occurrence?.split("/")[0] ?? "")) setAt(detail);
+    };
     viewer.addEventListener("prism-semantic-viewer:contextmenu", open);
     return () => viewer.removeEventListener("prism-semantic-viewer:contextmenu", open);
-  }, [viewer]);
+  }, [viewer, latest]);
   const path = at?.occurrence;
   const id = path?.split("/")[0];
   const name = id === undefined ? undefined : names.get(id);
   const part = at?.reference;
-  const some = hiddenCount(hidden) > 0;
   return (
     <DropdownMenu open={at !== null} onOpenChange={(open) => { if (!open) setAt(null); }}>
       <DropdownMenuTrigger asChild>
@@ -34,7 +39,7 @@ export function SceneMenu({ viewer, names, hidden, onHide }: {
             <DropdownMenuItem onSelect={() => onHide(hideThings(hidden, [id!]))}><EyeOff /> Hide {name}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onHide({ ...hidden, things: new Set([...names.keys()].filter((other) => other !== id)) })}><Focus /> Show only {name}</DropdownMenuItem>
           </>
-        ) : some ? null : <DropdownMenuItem disabled>Nothing here</DropdownMenuItem>}
+        ) : null}
         {name && some ? <DropdownMenuSeparator /> : null}
         {some ? <DropdownMenuItem onSelect={() => onHide(NOTHING_HIDDEN)}><Eye /> Show all</DropdownMenuItem> : null}
       </DropdownMenuContent>

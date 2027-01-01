@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Pose, SceneItem, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 import { placeConnector } from "./connector-marks";
 import type { Drawn } from "./harness";
-import { cadChanges, changeCount, hiddenCount, hidePart, hideThings, matePlaces, matrixOf, NO_CHANGES, NOTHING_HIDDEN, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
+import { cadChanges, changeCount, harnessesShown, hiddenCount, hidePart, hideThings, matePlaces, matrixOf, NO_CHANGES, NOTHING_HIDDEN, ownPoses, quarterTurn, samePose, sceneDescriptor, spotIn, takeChanges, viewerPoint } from "./scene";
 
 const at = (x: number, y = 0, z = 0): Pose => ({ translationMm: [x, y, z], rotation: [0, 0, 0, 1] });
 const model = (key: string): SystemModel => ({ key, name: "fan.glb", kind: "glb", up: "y", boundsMm: { minMm: [0, 0, 0], maxMm: [1, 1, 1] }, url: `/m/${key}.glb` });
@@ -153,4 +153,13 @@ it("leaves out what is hidden, and keeps its board loaded", () => {
   expect(hiddenCount(hidden)).toBe(2);
   // A part of something hidden whole is not counted again.
   expect(hiddenCount(hidePart(hidden, "a", "U1"))).toBe(2);
+});
+
+it("takes a harness away with what it joins, and the connectors of what is hidden off the others", () => {
+  const body = { atMm: [0, 0, 0], key: [0, 1, 0], normal: [1, 0, 0], sizeMm: [8, 4, 6] };
+  const loom = (key: string, on: string[], inside: string | null = null) => ({ key, inside, holders: new Map(on.map((id, i) => [`c${i}`, id])), housings: new Map(on.map((_, i) => [`c${i}`, body])) }) as unknown as Drawn;
+  const all = [loom("h1", ["a", "b"]), loom("h2", ["a", "b", "c"]), loom("h3", ["b", "c"]), loom("h4", ["b", "b"]), loom("p/h5", [], "a")];
+  expect(harnessesShown(all, NOTHING_HIDDEN)).toBe(all);
+  const left = harnessesShown(all, hideThings(NOTHING_HIDDEN, ["a"]));
+  expect(left.map((h) => [h.key, [...h.housings.keys()]])).toEqual([["h2", ["c1", "c2"]], ["h3", ["c0", "c1"]], ["h4", ["c0", "c1"]]]);
 });

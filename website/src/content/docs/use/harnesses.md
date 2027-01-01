@@ -30,7 +30,8 @@ or choose the connectors to join.
 
 To make the same harness again between other connectors, select **Copy harness** at the
 top of its side panel and choose a connector in place of each one. The copy has its own
-links, wires, parts, lengths and layout, and changing it leaves the first one alone. Prism
+links, wires, parts, lengths and layout, and changing it leaves the first one alone. Wires
+keep their pin numbers, so check the pins listed as being on other nets before you copy. Prism
 names any wire it left out because the new connector has no such pin, or its board keeps
 the pin unconnected. A harness that ends on a patch connector cannot be copied.
 

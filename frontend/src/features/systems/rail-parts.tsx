@@ -1,6 +1,6 @@
 /** What the side panel is made of. Each panel opens with a `Head` that says what is shown and what it is part of, then draws
  *  it (`rail-figures.tsx`), then says what is wrong, what it joins, what can be set and what is in it. */
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowRightFromLine, Box, Boxes, Cable, Check, ChevronRight, CircleAlert, CircleDot, CircuitBoard, Component, Cpu, FileBox, GitFork, Group, Layers, Link2, Merge, Network, Plug, Plus, Spline, Trash2,
   TriangleAlert, Unplug, type LucideIcon,
@@ -163,11 +163,6 @@ export function Item({ type, code, children, detail, wrap, onClick }: { /** What
       {detail === undefined || detail === null ? null : <span className="max-w-[45%] shrink-0 truncate text-muted-foreground">{detail}</span>}
     </button>
   );
-}
-
-/** A net's name in full: it only breaks after a separator, so its end is never lost. */
-export function NetName({ children }: { children: string }) {
-  return <span className="[overflow-wrap:anywhere]">{(children || "—").split(/(?<=[_\-/ ])/).map((part, i) => <Fragment key={i}>{i ? <wbr /> : null}{part}</Fragment>)}</span>;
 }
 
 /** Two connectors, on two lines when they do not fit on one. */

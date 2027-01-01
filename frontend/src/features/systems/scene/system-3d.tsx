@@ -76,7 +76,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const homes = useMemo(() => new Map(view.places.map(({ id, translationMm, rotation }) => [id, { translationMm, rotation }])), [view]);
   const harnesses = useMemo(() => (scene ? [...ownHarnesses(view.harnesses, shaping), ...packagedHarnesses(scene, homes)] : []), [scene, view, shaping, homes]);
   const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes, hidden) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes, hidden]);
-  const unrouted = harnesses.flatMap((h) => (h.inside ? [] : h.bundles.filter((b) => b.run?.source !== "cad"))).length;
+  const held = view.harnesses.reduce((n, h) => n + h.bundles.filter((b) => !b.run).length, 0);
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
   // Where what is missing is put right: in view, selected, and with the tool for it on.
   const goTo = (row: Waiting) => {
@@ -198,6 +198,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
 
   const count = changeCount(changes);
   const live = Boolean(cad?.link?.live) && !state.offline;
+  const unrouted = notRouted(view.harnesses, document, new Set(models.keys()));
+  const estimated = unrouted.filter((row) => row.estimated);
   const loose = scene ? notPlaced(scene, names) : [];
   const away = hiddenCount(hidden);
   const failed = scene?.assets.filter((a) => a.status === "failed").length ?? 0;
@@ -207,7 +209,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={prismViewerThemeStyle(inset)}>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1">
         {tool("Select", "", !moving && !pointing, <MousePointer2 />, () => { setMoving(false); onPointing(null); })}
         {canEdit ? tool("Move", "M", moving, <Move3d />, () => { setMoving(true); onPointing(null); }) : null}
         {canEdit ? tool("Connector", "", pointing !== null, <Plug />, () => { setMoving(false); onPointing(pointing ? null : { device: null, name: null }); }) : null}
@@ -223,10 +225,11 @@ export function System3d({ systemId, document, view, state, below, selected, tra
             <input ref={file} type="file" accept={MODELS} multiple hidden aria-label="Model files" onChange={(event) => void bringIn(event.target.files)} />
           </>
         ) : null}
-        <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {away ? <Button size="xs" variant="ghost" title="Show all" onClick={() => setHidden(NOTHING_HIDDEN)}><Eye /> {`${away} hidden`}</Button> : null}
-          {unrouted ? <WaitingMenu label={`${unrouted} ${unrouted === 1 ? "bundle" : "bundles"} not routed`} rows={notRouted(view.harnesses, document, new Set(models.keys()))} onGo={goTo} /> : null}
-          {loose.length ? <WaitingMenu label={`${loose.length} not placed`} rows={loose} onGo={goTo} /> : null}
+        <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+          {away ? <Button size="xs" variant="outline" className="text-foreground" onClick={() => setHidden(NOTHING_HIDDEN)}><Eye /> {`Show all (${away} hidden)`}</Button> : null}
+          <WaitingMenu label={`${held} ${held === 1 ? "bundle" : "bundles"} not routed`} rows={unrouted.filter((row) => !row.estimated)} onGo={goTo} />
+          <WaitingMenu quiet label={`${estimated.length} estimated`} rows={estimated} onGo={goTo} />
+          <WaitingMenu label={`${loose.length} not placed`} rows={loose} onGo={goTo} />
           {failed ? <span className="shrink-0 text-destructive-text">{`${failed} ${failed === 1 ? "board" : "boards"} failed`}</span> : null}
           {scene && state.error ? <span role="alert" className="flex min-w-0 items-center gap-1.5 text-destructive-text"><span className="truncate" title={state.error}>Out of date</span><Button size="xs" variant="outline" onClick={() => void state.again()}>Retry</Button></span> : null}
           {building ? <span className="flex items-center gap-1.5"><Loader2 className="size-3 animate-spin" />{`${building} ${building === 1 ? "board" : "boards"}`}</span> : null}

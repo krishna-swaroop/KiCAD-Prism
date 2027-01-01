@@ -15,9 +15,11 @@ export interface Waiting {
   point?: Pointing;
   /** It has to be moved to where it belongs. */
   move?: boolean;
+  /** Drawn where it may run: nothing holds it up. */
+  estimated?: boolean;
 }
 
-/** Bundles with no path from CAD. Connectors with no position hold bundles up: each is one line, ahead of the rest.
+/** Bundles with no path, then those with an estimated one. Connectors with no position hold bundles up: each is one line.
  *  `shaped` has what has a 3D model to point at. */
 export function notRouted(harnesses: readonly ViewHarness[], document: SystemDocument, shaped: ReadonlySet<string>): Waiting[] {
   const names = new Map([...(document.occurrences ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name]));
@@ -30,8 +32,8 @@ export function notRouted(harnesses: readonly ViewHarness[], document: SystemDoc
       if (b.run || !nowhere.length) {
         const near = h.ends.filter((e) => e.id === b.a || e.id === b.b).flatMap((e) => e.occ ?? e.patch ?? []);
         rest.push({
-          key: `${h.id}/${b.id}`, name: `${h.name} ${b.designator}`, why: b.run ? "Estimated, not from CAD" : `Nothing joins ${designator(b.a)} to a connector`,
-          select: `${h.id}/${b.id}`, frame: [...new Set(near)],
+          key: `${h.id}/${b.id}`, name: `${h.name} ${b.designator}`, why: b.run ? "Not from CAD" : `Nothing joins ${designator(b.a)} to a connector`,
+          select: `${h.id}/${b.id}`, frame: [...new Set(near)], ...(b.run ? { estimated: true } : {}),
         });
         continue;
       }
@@ -39,10 +41,10 @@ export function notRouted(harnesses: readonly ViewHarness[], document: SystemDoc
         const on = (e.occ ?? e.patch)!;
         const key = `${on}/${e.conn ?? ""}`;
         const name = names.get(on) ?? on;
-        // Only a device with connectors of its own, or a patch connector, has its place pointed at.
+        // Only a device with connectors of its own, or a patch connector, has its place pointed at: on its shape.
         const typed = e.patch || document.occurrences?.find((o) => o.id === on)?.connectors;
         lost.set(key, {
-          key, name: e.conn ? `${name} ${e.conn}` : name, why: "No position for the connector", select: on, frame: [on],
+          key, name: e.conn ? `${name} ${e.conn}` : name, why: typed && !shaped.has(on) ? "No 3D model" : "No position for the connector", select: on, frame: [on],
           ...(typed && shaped.has(on) ? { point: { device: on, name: e.conn ?? name } } : {}),
         });
       }

@@ -1,14 +1,16 @@
 import { useState } from "react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { freeName, type DocumentHarness, type Op, type SystemDocument, type ViewOccurrence } from "../api";
+import { NetsTable } from "../pin-nets";
 import { endName } from "../sheet/rules";
 import { ConnectorPick } from "./connector-pick";
-import { copyOps, endsToPlace } from "./copy";
+import { copyOps, endsToPlace, otherNets } from "./copy";
 import { designator } from "./model";
 
 /** Where each connector of a harness goes in its copy. */
@@ -37,15 +39,23 @@ export function CopyHarnessDialog({ document, occurrences, harness, onOpenChange
           </div>
           {ends.map((e) => {
             const was = endName(document, { occ: e.occ!, conn: e.conn! });
+            const key = to.get(e.id);
+            const other = key ? otherNets(occurrences, harness, e, key) : [];
             return (
               <div key={e.id} className="space-y-1.5">
                 <Label>{designator(e.id)} <span className="font-normal text-muted-foreground">{`in place of ${was}`}</span></Label>
-                <ConnectorPick label={`In place of ${was}`} document={document} occurrences={occurrences} value={to.get(e.id) ?? null}
-                  without={[...to].flatMap(([id, key]) => (id === e.id ? [] : [key]))} onPick={(key) => setTo(new Map(to).set(e.id, key))} />
+                <ConnectorPick label={`In place of ${was}`} document={document} occurrences={occurrences} value={key ?? null}
+                  without={[...to].flatMap(([id, taken]) => (id === e.id ? [] : [taken]))} onPick={(next) => setTo(new Map(to).set(e.id, next))} />
+                {other.length ? (
+                  <>
+                    <p className="text-xs text-warning-text">{other.length === 1 ? "1 pin is on another net" : `${other.length} pins are on other nets`}</p>
+                    <NetsTable className="max-h-36" heads={[was, endName(document, { occ: key!.slice(0, key!.indexOf("/")), conn: key!.slice(key!.indexOf("/") + 1) })]} rows={other} />
+                  </>
+                ) : null}
               </div>
             );
           })}
-          {error ? <p role="alert" className="text-xs text-destructive-text">{error}</p> : null}
+          {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
         </form>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
