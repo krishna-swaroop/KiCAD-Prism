@@ -130,7 +130,7 @@ export function rowText(facts: Facts, { kind, facts: names, unit }: FactRow): st
 const NUMBER = String.raw`[-−]?\d+(?:\.\d+)?`;
 const plain = (number: string) => number.replace("−", "-");
 /** A decimal comma is a point. A comma between two sizes has a space or a unit before it. */
-const pointed = (typed: string) => typed.replace(/(\d),(\d{1,2})(?!\d)/g, "$1.$2");
+const pointed = (typed: string) => typed.replace(/(\d),(?=\d)/g, "$1.");
 
 /** Two ends typed as `a–b`, `a to b`, `≤ b`, `≥ a` or one value; null for anything else. */
 function readSpan(typed: string, unit: string): [string, string] | null {

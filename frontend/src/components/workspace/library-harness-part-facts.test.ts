@@ -13,7 +13,8 @@ describe("harness part facts", () => {
     for (const [type, label, typed, shown] of [
       ["contact", "Wire size", "28-32", "32–28 AWG"], ["contact", "Wire size", "2/0–4 AWG", "4–2/0 AWG"], ["contact", "Wire size", "0.5 to 1.5mm2", "0.5–1.5 mm²"],
       ["contact", "Wire size", "24–20 AWG, 0.2–0.5 mm²", "24–20 AWG, 0.2–0.5 mm²"], ["contact", "Wire size", "≤ 1.5 mm²", "≤ 1.5 mm²"], ["wire", "Wire size", "22", "22 AWG"],
-      ["contact", "Wire size", "0,5 mm²", "0.5 mm²"], ["contact", "Wire size", "28–22 AWG, 0,08–0,33 mm²", "28–22 AWG, 0.08–0.33 mm²"], ["contact", "Strip length", "1,5", "1.5 mm"],
+      ["contact", "Wire size", "0,5 mm²", "0.5 mm²"], ["contact", "Wire size", "0,128 mm²", "0.128 mm²"], ["contact", "Wire size", "0,125–0,5 mm²", "0.125–0.5 mm²"],
+      ["contact", "Wire size", "28–22 AWG,0.08–0.33 mm²", "28–22 AWG, 0.08–0.33 mm²"], ["contact", "Wire size", "28–22 AWG, 0,08–0,33 mm²", "28–22 AWG, 0.08–0.33 mm²"], ["contact", "Strip length", "1,5", "1.5 mm"],
       ["contact", "Insulation diameter", "1.4-0.8 mm", "0.8–1.4 mm"], ["sleeve", "Temperature", "-40 to 105", "−40 to 105 °C"], ["sleeve", "Temperature", "-65 – -10", "−65 to −10 °C"],
       ["contact", "Strip length", "2.5 mm", "2.5 mm"], ["housing", "Cavities", "4", "4"], ["cable", "Shielded", "Yes", "Yes"], ["housing", "Contact family", " SH 1.0 ", "SH 1.0"],
     ] as const) {

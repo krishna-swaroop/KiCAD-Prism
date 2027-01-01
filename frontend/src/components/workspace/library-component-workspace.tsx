@@ -187,6 +187,8 @@ const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
  * It checks the fields the header commits to, not the whole shape, because
  * those are what the crash was about.
  */
+/** What no connector plugs into. Any other category may hold connectors, under whatever name a library gives them. */
+const matesNothing = (category: string) => /resist|capacit|induct|ferrite|diode|transistor|fet\b|crystal|oscillator|\bled\b|\bics?\b|microcontroller|memory|regulator/i.test(category);
 const isConnector = (category: string) => /connector|header|socket|plug|receptacle/i.test(category);
 
 function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogComponent; canMutate: boolean; onEdit: () => void }) {
@@ -276,7 +278,7 @@ function OverviewPanel({ component, canMutate, onEdit }: { component: CatalogCom
         </PanelCard>
       ) : null}
 
-      <MatesWithPanel componentId={component.id} canMutate={canMutate} offered={!component.category || isConnector(component.category)} />
+      <MatesWithPanel componentId={component.id} canMutate={canMutate} offered={isConnector(component.category) || !matesNothing(component.category)} />
       <PartSetsPanel componentId={component.id} canMutate={canMutate} offered={isConnector(component.category)} />
       {component.harness_type ? <PinoutPanel componentId={component.id} canMutate={canMutate} /> : null}
       <ModelsPanel componentId={component.id} canMutate={canMutate} />
