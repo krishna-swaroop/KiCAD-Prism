@@ -291,6 +291,16 @@ pub struct Acceptance {
     pub at: String,
 }
 
+/// A pin whose net the schematic and the board do not agree on.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PinNets {
+    pub number: String,
+    /// None when the schematic leaves it unconnected.
+    pub schematic: Option<String>,
+    /// The nets its pads are on; empty when they are on none.
+    pub pcb: Vec<String>,
+}
+
 /// A finding with its stable key.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Finding {
@@ -299,6 +309,9 @@ pub struct Finding {
     pub severity: Severity,
     pub message: String,
     pub items: Vec<String>,
+    /// The pins it counts, for a net the schematic and the board do not agree on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<PinNets>,
     /// What resolves it, when Prism can do it for the user.
     pub action: Option<Action>,
     pub accepted: Option<Acceptance>,

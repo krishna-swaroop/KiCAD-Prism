@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { spelt, type Mapping, type ViewConnection, type ViewPin } from "./api";
 import { leaf } from "./harness/model";
 import { NetList } from "./harness/net-list";
-import { NetName } from "./rail-parts";
+import { NetName } from "./net-name";
 
 const unconnected = (pin: ViewPin) => !pin.net || pin.net.toLowerCase().startsWith("unconnected-");
 const label = (pin: ViewPin) => (unconnected(pin) ? (pin.name === pin.number ? "" : pin.name ?? "") : leaf(pin.net));

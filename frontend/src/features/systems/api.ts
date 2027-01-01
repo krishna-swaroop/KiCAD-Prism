@@ -337,12 +337,17 @@ export interface ViewHarness {
   bom: BomLine[];
 }
 
+/** A pin whose net the schematic and the PCB do not agree on; null and empty are unconnected. */
+export interface PinNets { number: string; schematic: string | null; pcb: string[] }
+
 export interface ViewFinding {
   key: string;
   code: string;
   severity: "error" | "warning" | "info";
   message: string;
   items: string[];
+  /** The pins it counts, when they can be listed. */
+  pins?: PinNets[];
   accepted: unknown;
   fingerprint?: string | null;
   /** What resolves it, when one step does. */

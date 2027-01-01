@@ -23,9 +23,9 @@ pub mod suggestions;
 
 use crate::connector::{Connector, Datum, Owner, Pin};
 use crate::document::{Document, Source};
-use crate::out::{ConnectorOut, OccurrenceOut, PartRef, Severity, View};
+use crate::out::{ConnectorOut, OccurrenceOut, PartRef, PinNets, Severity, View};
 use crate::sources::{Catalog, Interface, Interfaces, Part, Sources, Status};
-use crate::text::{connected, prefix, py_str, token};
+use crate::text::{connected, prefix, py_str, spelt, token};
 use findings::Findings;
 pub(crate) use harness::point;
 pub use harness::{
@@ -285,7 +285,9 @@ fn listed(items: &[String]) -> String {
     text
 }
 
-fn pin_pcb_mismatch(p: &crate::connector::Pin) -> Option<String> {
+/// The nets of a pin the schematic and the board do not agree on, and how the finding's
+/// fingerprint has them: changed text there would reopen what people have accepted.
+fn pin_pcb_mismatch(p: &crate::connector::Pin) -> Option<(PinNets, String)> {
     let pcb_nets = p.pcb_nets.as_ref()?;
     let sch = p.net.as_deref().filter(|n| connected(Some(n)));
     let pcb: Vec<&str> = pcb_nets
@@ -300,13 +302,23 @@ fn pin_pcb_mismatch(p: &crate::connector::Pin) -> Option<String> {
     if agrees {
         return None;
     }
-    let sch_name = sch.unwrap_or("unconnected");
     let pcb_name = if pcb.is_empty() {
         "unconnected".to_owned()
     } else {
         pcb.join(",")
     };
-    Some(format!("pin {} ({sch_name} vs PCB {pcb_name})", p.number))
+    let mark = format!(
+        "pin {} ({} vs PCB {pcb_name})",
+        p.number,
+        sch.unwrap_or("unconnected")
+    );
+    let shown = |net: &str| spelt(net).into_owned();
+    let nets = PinNets {
+        number: p.number.clone(),
+        schematic: sch.map(shown),
+        pcb: pcb.into_iter().map(shown).collect(),
+    };
+    Some((nets, mark))
 }
 
 /// A connector as the page selects it.
@@ -356,18 +368,22 @@ fn check_board_connector(
             &ambiguous,
         );
     }
-    let mismatched: Vec<String> = conn.pins.iter().filter_map(pin_pcb_mismatch).collect();
+    let (mismatched, marks): (Vec<PinNets>, Vec<String>) =
+        conn.pins.iter().filter_map(pin_pcb_mismatch).unzip();
     if !mismatched.is_empty() {
+        let count = match mismatched.len() {
+            1 => "1 pin has".to_owned(),
+            n => format!("{n} pins have"),
+        };
+        let code = "board.pcb-net-mismatch";
         findings.add_grouped(
-            ("board.pcb-net-mismatch", Severity::Error),
+            (code, Severity::Error),
             &subject,
-            format!(
-                "{label}: schematic and PCB nets disagree on {}",
-                listed(&mismatched)
-            ),
+            format!("{label}: {count} different nets in schematic and PCB"),
             [occ, &place],
-            &mismatched,
+            &marks,
         );
+        findings.detail(&format!("{code}:{subject}"), mismatched);
     }
 }
 

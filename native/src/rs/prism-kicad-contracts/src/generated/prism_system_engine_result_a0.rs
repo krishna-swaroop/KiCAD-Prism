@@ -3097,6 +3097,13 @@ pub struct SystemExported {
 ///      "description": "What is wrong.",
 ///      "type": "string"
 ///    },
+///    "pins": {
+///      "description": "The pins it counts, in the connector's order, where the schematic and the board do not agree on the net; absent on others.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemPinNets"
+///      }
+///    },
 ///    "severity": {
 ///      "description": "Its severity.",
 ///      "$ref": "#/$defs/SystemSeverity"
@@ -3119,6 +3126,9 @@ pub struct SystemFinding {
     pub message: ::std::string::String,
     ///The ids it concerns, sorted; about a net, also one pin on it as `occurrence/connector/pin`.
     pub items: ::std::vec::Vec<::std::string::String>,
+    ///The pins it counts, in the connector's order, where the schematic and the board do not agree on the net; absent on others.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pins: ::std::option::Option<::std::vec::Vec<SystemPinNets>>,
     ///What resolves it; null when only the user can.
     pub action: ::std::option::Option<SystemAction>,
     ///Its acceptance; null when open.
@@ -6269,6 +6279,57 @@ pub struct SystemPinChange {
     pub from: ::std::option::Option<::std::string::String>,
     ///After; null when it has none.
     pub to: ::std::option::Option<::std::string::String>,
+}
+///A pin whose net the schematic and the board do not agree on.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A pin whose net the schematic and the board do not agree on.",
+///  "type": "object",
+///  "required": [
+///    "number",
+///    "pcb",
+///    "schematic"
+///  ],
+///  "properties": {
+///    "number": {
+///      "description": "The pin's number.",
+///      "type": "string"
+///    },
+///    "pcb": {
+///      "description": "The nets its pads are on, in the board's order; empty when they are on none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "schematic": {
+///      "description": "Its net in the schematic; null when unconnected there.",
+///      "oneOf": [
+///        {
+///          "type": "string"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemPinNets {
+    ///The pin's number.
+    pub number: ::std::string::String,
+    ///Its net in the schematic; null when unconnected there.
+    pub schematic: ::std::option::Option<::std::string::String>,
+    ///The nets its pads are on, in the board's order; empty when they are on none.
+    pub pcb: ::std::vec::Vec<::std::string::String>,
 }
 ///One mapped pin pair.
 ///
