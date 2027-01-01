@@ -211,10 +211,15 @@ function noted(h: DocumentHarness, takes: (at: string[]) => boolean): Pick<Docum
 const renamed = <T extends { at?: string[] }>(list: T[] | undefined, names: ReadonlyMap<string, string>): T[] =>
   (list ?? []).map((x) => (x.at ? { ...x, at: x.at.flatMap((id) => names.get(id) ?? []) } : x));
 
-/** What both halves say, once. */
-function both<T>(mine: T[] | undefined, theirs: T[], what: (x: T) => string): T[] {
-  const said = new Set(mine?.map(what));
-  return [...(mine ?? []), ...theirs.filter((x) => !said.has(what(x)))];
+/** What both halves say, once, about the items of both. What one says of the whole harness stays apart. `live` are the near half's items. */
+function both<T extends { at?: string[] }>(mine: T[] | undefined, theirs: T[], live: ReadonlySet<string>, what: (x: T) => string): T[] {
+  const out = [...(mine ?? [])];
+  for (const x of theirs) {
+    const at = out.findIndex((y) => what(y) === what(x) && !y.at?.length === !x.at?.length);
+    if (at < 0) out.push(x);
+    else if (x.at?.length) out[at] = { ...out[at], at: [...new Set([...out[at].at!.filter((id) => live.has(id)), ...x.at])] };
+  }
+  return out;
 }
 
 /** A patch connector for `wires`: in the bundle that has just those, else in the wires alone. */
@@ -338,6 +343,10 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const layout = far ? layoutOf(document, far.h.id, own.id, [...names.keys()].filter((id) => !kept.has(names.get(id)!)), (id) => names.get(id)!) : {};
   const turn = one ? document.layout?.[`${own.id}/${one.id}`]?.turn : undefined;
   if (one && turn !== undefined) layout[`${own.id}/${one.id}`] = { turn: here[0].b === near.end.id ? turn : tidy(turn + 180) };
+  // The bundle that was cut is the near half's again.
+  const noteNames = new Map([...names, ...(one ? [[there[0].id, one.id!] as const] : [])]);
+  const live = new Set([...names.values(), ...HARNESS_LISTS.flatMap((list) => (own[list] ?? []).map((x) => x.id))]);
+  const papers = <T extends { at?: string[] }>(near: T[] | undefined, other: T[] | undefined, what: (x: T) => string) => both(near, renamed(other, noteNames), live, what);
   ops.push(
     ...sets,
     ...[...more].map(([id, parts]) => setItems(ref, "ends", [id], { parts })),
@@ -347,7 +356,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
     ...(add.wires.length ? [items(ref, "wires", add.wires)] : []),
     ...(orphaned.length ? [removeItems(ref, "cables", orphaned.map((c) => c.id))] : []),
     ...free,
-    ...(far?.h.notes || far?.h.pictures ? [{ op: "set-harness", id: own.id, notes: both(own.notes, renamed(far.h.notes, names), (n) => n.text), pictures: both(own.pictures, renamed(far.h.pictures, names), (p1) => `${p1.file} ${p1.caption}`) }] : []),
+    ...(far?.h.notes || far?.h.pictures ? [{ op: "set-harness", id: own.id, notes: papers(own.notes, far.h.notes, (n) => n.text), pictures: papers(own.pictures, far.h.pictures, (p1) => `${p1.file} ${p1.caption ?? ""}`) }] : []),
     ...(Object.keys(layout).length ? [{ op: "set-layout", items: layout }] : []),
   );
   return { ops, harness: own.id, lost };

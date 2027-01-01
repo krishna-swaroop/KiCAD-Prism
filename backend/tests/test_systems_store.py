@@ -311,6 +311,10 @@ class SystemStoreTests(StoreCase):
                 done = self.apply(system, {"op": "set-harness", "id": "h1", "pictures": shown, "notes": [{"text": "Tie it."}]})
                 self.assertEqual(done["document"]["harnesses"][0]["pictures"], shown)
                 self.assertEqual(client.get(f"/api/systems/{system['id']}/harnesses/h1/drawing.pdf").status_code, 200)
+                # One lost from storage can still be edited.
+                pictures.SystemPictures().file(system["id"], sent["file"]).unlink()
+                done = self.apply(done, {"op": "set-harness", "id": "h1", "pictures": [{**shown[0], "caption": "Lost"}]})
+                self.assertEqual(done["document"]["harnesses"][0]["pictures"][0]["caption"], "Lost")
             for op in ({**made, "content": {"pictures": shown}}, {**made, "content": {"pictures": [{"file": "../x"}]}}):
                 with self.assertRaises(pictures.PictureNotFound):
                     self.apply(other, op)

@@ -170,6 +170,11 @@ export function addedHarness(document: SystemDocument, given: Fields): SystemDoc
     const next = numberer(stored(document, harness), id);
     return () => next("ends", "connector");
   })());
+  // Another item may get the number of one it does not have.
+  const here = new Set(HARNESS_LISTS.flatMap((list) => (harness[list] ?? []).map((x) => x.id)));
+  const about = <T extends { at?: string[] }>(list: T[]) => list.map((x) => (x.at ? { ...x, at: x.at.filter((id) => here.has(id)) } : x));
+  if (harness.notes) harness.notes = about(harness.notes);
+  if (harness.pictures) harness.pictures = about(harness.pictures);
   return stored(document, harness);
 }
 
@@ -290,6 +295,9 @@ export function renumbered(edits: Op[][], document: SystemDocument): Op[][] {
       return { ...op, items: Object.fromEntries(Object.entries(op.items as Fields).map(([k, v]) => [rename(null, k, "layout") as string, v])) };
     }
     const harness = op.harness as string | undefined;
+    if (op.op === "set-harness") {
+      return { ...op, ...Object.fromEntries(LISTED.filter((k) => Array.isArray(op[k])).map((k) => [k, (op[k] as Fields[]).map((x) => (x.at ? { ...x, at: rename(op.id, x.at, "at") } : x))])) } as Op;
+    }
     if (!harness) return op;
     if (op.op === "add-harness-items" && !op.restore) {
       const counts = last[harness] ??= {};

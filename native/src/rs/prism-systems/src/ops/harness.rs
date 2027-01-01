@@ -189,6 +189,7 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     };
     (harness.id, harness.name, harness.links) = (id, name, links);
     harness.follow_links(&b.doc);
+    harness.forget_missing();
     harness.check(&b.doc.patches).map_err(refused)?;
     b.reserved(&harness, |_| true)?;
     b.doc.harnesses.push(harness);
@@ -242,6 +243,7 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     if let Some(pictures) = listed(op, "pictures")? {
         harness.pictures = pictures;
     }
+    harness.say_once();
     harness.check(&b.doc.patches).map_err(refused)?;
     if op.get("links").is_some() {
         harness.links = links(b, op.get("links"), &harness.id)?;

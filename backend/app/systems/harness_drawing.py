@@ -382,10 +382,29 @@ def _number(builder: SheetBuilder, at: Point, value: int) -> None:
     builder.text(at[0], at[1] + 0.85, str(value), size=2.4 if value < 10 else 2.1, bold=True, anchor="middle", colour=INK)
 
 
-def _numbers(builder: SheetBuilder, at: Point, values: Sequence[int]) -> None:
-    """The notes on one thing, side by side with their middle ``at`` a point."""
-    for i, value in enumerate(values):
-        _number(builder, (at[0] + (i - (len(values) - 1) / 2) * (2 * _ROUND + 0.8), at[1]), value)
+#: The notes side by side on one thing.
+_IN_ROW = 8
+
+
+def _numbers(builder: SheetBuilder, at: Point, values: Sequence[int], on: Point) -> None:
+    """The notes on one thing, side by side with their middle ``at`` a point, and more rows ``on`` from there."""
+    step = 2 * _ROUND + 0.8
+    for first in range(0, len(values), _IN_ROW):
+        row, n = values[first:first + _IN_ROW], first // _IN_ROW
+        for i, value in enumerate(row):
+            _number(builder, (at[0] + (i - (len(row) - 1) / 2) * step + on[0] * n * step, at[1] + on[1] * n * step), value)
+
+
+def _lines(text: str, width: float, size: float) -> list[str]:
+    """``text`` in lines of at most ``width``; a word longer than one, such as a link, goes on in the next."""
+    words = []
+    for word in text.split():
+        while text_width(word, size) > width:
+            cut = next(n for n in range(len(word) - 1, 0, -1) if n == 1 or text_width(word[:n], size) <= width)
+            words.append(word[:cut])
+            word = word[cut:]
+        words.append(word)
+    return _wrap(" ".join(words), width, size) or [""]
 
 
 def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[str, _Place], at: Mapping[str, Point], symbol: float,
@@ -439,7 +458,8 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
             turn = math.atan2(z[1] - a[1], z[0] - a[0])
             side = 1 if math.cos(turn) > 1e-9 or (abs(math.cos(turn)) <= 1e-9 and math.sin(turn) > 0) else -1
             off = (grown * symbol + 2.8 + _ROUND + 1.6) * side
-            _numbers(builder, ((a[0] + z[0]) / 2 - math.sin(turn) * off, (a[1] + z[1]) / 2 + math.cos(turn) * off), noted[b["id"]])
+            _numbers(builder, ((a[0] + z[0]) / 2 - math.sin(turn) * off, (a[1] + z[1]) / 2 + math.cos(turn) * off), noted[b["id"]],
+                     (-math.sin(turn) * side, math.cos(turn) * side))
     names = outputs.place_names(h)
     for key, place in places.items():
         item = place.end or place.node or {}
@@ -470,7 +490,7 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
         _write(builder, spot, lines, up=up)
         if key in noted:
             # Across from its name.
-            _numbers(builder, (spot[0], y + (out * symbol + _ROUND + 1) * (1 if up else -1)), noted[key])
+            _numbers(builder, (spot[0], y + (out * symbol + _ROUND + 1) * (1 if up else -1)), noted[key], (0, 1 if up else -1))
 
 
 def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) -> SheetBuilder:
@@ -523,7 +543,7 @@ def _note_sheets(h: Mapping[str, Any], picture: Callable[[str], bytes] | None) -
     y = sheet("BUILD NOTES" if notes else "PICTURES")
     size, left = 3.0, area.x + 2 * _ROUND + 4
     for i, note in enumerate(notes, 1):
-        lines = [line for part in note["text"].splitlines() for line in (_wrap(_text(part, "sans"), 230.0, size) or [""])]
+        lines = [line for part in note["text"].splitlines() for line in _lines(_text(part, "sans"), 230.0, size)]
         about = ", ".join(called[item] for item in note.get("at") or [] if item in called)
         for first in range(0, len(lines), 50):
             some = lines[first:first + 50]
@@ -532,7 +552,8 @@ def _note_sheets(h: Mapping[str, Any], picture: Callable[[str], bytes] | None) -
                 y = sheet("BUILD NOTES, CONTINUED")
             if first == 0:
                 _number(sheets[-1], (area.x + _ROUND, y + _ROUND), i)
-                sheets[-1].text(left + text_width(some[0], size) + 4, y + _ROUND + 1, _text(about), size=2.4, colour=MUTED)
+                x = left + text_width(some[0], size) + 4
+                sheets[-1].text(x, y + _ROUND + 1, fit_text(_text(about), area.right - x, 2.4), size=2.4, colour=MUTED)
             for n, line in enumerate(some):
                 sheets[-1].text(left, y + _ROUND + 1 + n * size * 1.45, line, size=size, colour=INK)
             y += tall
@@ -551,15 +572,16 @@ def _note_sheets(h: Mapping[str, Any], picture: Callable[[str], bytes] | None) -
 
 
 def _raster(one: Mapping[str, Any], read: Callable[[str], bytes]) -> Image | None:
-    """The picture, placed later; None when its file is gone."""
+    """The picture, placed later; None when its file is gone or damaged."""
     from PIL import Image as Opened
 
     try:
         data = read(one["file"])
-    except errors.NotFound:
+        with Opened.open(io.BytesIO(data)) as source:
+            source.load()
+            width, height = source.size
+    except (errors.NotFound, OSError, SyntaxError):
         return None
-    with Opened.open(io.BytesIO(data)) as source:
-        width, height = source.size
     return Image(Rect(0, 0, 0, 0), data, width, height, source_digest=one["file"], label=one.get("caption") or "")
 
 
@@ -572,7 +594,7 @@ def _picture(builder: SheetBuilder, box: Rect, one: Mapping[str, Any], image: Im
     else:
         builder.text(box.x + box.width / 2, box.y + box.height / 2, "This picture is missing from storage", size=2.6, anchor="middle", colour=_WARN)
     builder.rect(box, colour=MUTED, width=0.18)
-    about = _text(", ".join(called[item] for item in one.get("at") or [] if item in called))
+    about = fit_text(_text(", ".join(called[item] for item in one.get("at") or [] if item in called)), box.width / 2, 2.4)
     room = box.width - (text_width(about, 2.4) + 4 if about else 0)
     builder.text(box.x, box.bottom + 4.2, fit_text(_text(one.get("caption") or "", "sans"), room, 2.6), size=2.6, colour=INK)
     if about:

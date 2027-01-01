@@ -19,8 +19,10 @@ from app.core.config import settings
 MAX_BYTES = 15 * 2**20
 #: As wide or high as one is kept: over 200 dots per inch where it is printed largest.
 _MOST_SIDE = 1600
-#: What a small file may unpack into.
-_MOST_PIXELS = 80_000_000
+#: What a small file may unpack into. A JPEG is read at a fraction of its size.
+_MOST_PIXELS = {"JPEG": 120_000_000, "PNG": 40_000_000, "WEBP": 40_000_000}
+#: A PNG over this is a photograph, which a JPEG holds in a tenth.
+_MOST_PNG = 1_500_000
 NAME = re.compile(r"[0-9a-f]{64}\.(png|jpg)")
 MEDIA = {"png": "image/png", "jpg": "image/jpeg"}
 
@@ -38,22 +40,36 @@ class NotAPicture(errors.Invalid):
 def _made(data: bytes) -> tuple[bytes, str]:
     from PIL import Image, ImageOps
 
+    side = (_MOST_SIDE, _MOST_SIDE)
     try:
         with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as sent:
-            if sent.width * sent.height > _MOST_PIXELS:
-                raise NotAPicture(f"This picture has over {_MOST_PIXELS // 10**6} million pixels")
+            most = _MOST_PIXELS[sent.format or ""]
+            if sent.width * sent.height > most:
+                raise NotAPicture(f"This picture has over {most // 10**6} million pixels")
             photo = sent.format != "PNG"
-            upright = ImageOps.exif_transpose(sent).convert("RGBA")
+            small: Image.Image = sent
+            if sent.mode.startswith("I"):
+                # 16 bits of grey.
+                small = sent.convert("I").point(lambda grey: grey * (1 / 256)).convert("L")
+            elif sent.mode in ("1", "P", "PA"):
+                small = sent.convert("RGBA")
+            # Made smaller before anything that holds it twice.
+            small.thumbnail(side, Image.Resampling.LANCZOS)
+            upright = ImageOps.exif_transpose(small).convert("RGBA")
     except errors.DomainError:
         raise
     except Exception as error:  # noqa: BLE001 - whatever the library raised, the file is not a picture it can read
         raise NotAPicture() from error
-    upright.thumbnail((_MOST_SIDE, _MOST_SIDE), Image.Resampling.LANCZOS)
     # Sheets are white.
     flat = Image.new("RGB", upright.size, "white")
     flat.paste(upright, mask=upright.getchannel("A"))
     out = io.BytesIO()
-    flat.save(out, **({"format": "JPEG", "quality": 88} if photo else {"format": "PNG", "optimize": True}))
+    if not photo:
+        flat.save(out, format="PNG", optimize=True)
+        photo = out.tell() > _MOST_PNG
+    if photo:
+        out = io.BytesIO()
+        flat.save(out, format="JPEG", quality=88)
     return out.getvalue(), "jpg" if photo else "png"
 
 

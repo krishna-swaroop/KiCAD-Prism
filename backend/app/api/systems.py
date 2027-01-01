@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.api._blocking import run_large_read
+from app.api._blocking import run_large_read, run_picture
 from app.api.mcp_base_url import base_url
 from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_files, harness_outputs, masking, models as system_models, ops_reference, pictures
 from app.systems import scene as system_scene, store as system_store
@@ -594,7 +594,7 @@ async def add_system_picture(system_id: str, request: Request, user: Authenticat
         held += chunk
         if len(held) > pictures.MAX_BYTES:
             raise errors.BadRequest(f"The file is over {pictures.MAX_BYTES // 2**20} MiB", status_code=413)
-    name = await run_large_read(lambda: pictures.SystemPictures().add(system_id, bytes(held)))
+    name = await run_picture(lambda: pictures.SystemPictures().add(system_id, bytes(held)))
     return {"file": name, "url": f"/api/systems/{system_id}/pictures/{name}"}
 
 

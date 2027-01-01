@@ -50,8 +50,26 @@ class PictureTests(unittest.TestCase):
         for bad in (b"", b"<svg/>", photo()[:60], photo(kind="GIF")):
             with self.subTest(bad=bad[:5]), self.assertRaises(pictures.NotAPicture):
                 self.pictures.add("sys_1", bad)
-        with patch.object(pictures, "_MOST_PIXELS", 100), self.assertRaisesRegex(pictures.NotAPicture, "million pixels"):
+        with patch.dict(pictures._MOST_PIXELS, JPEG=100), self.assertRaisesRegex(pictures.NotAPicture, "million pixels"):
             self.pictures.add("sys_1", photo())
+
+    def test_sixteen_bits_of_grey_stay_grey(self) -> None:
+        sent = io.BytesIO()
+        Image.new("I;16", (40, 20), 20000).save(sent, format="PNG")
+        self.assertEqual(self.kept(sent.getvalue())[1].getpixel((5, 5)), (78, 78, 78))
+
+    def test_every_kind_of_png_is_read(self) -> None:
+        for mode in ("1", "L", "LA", "P"):
+            sent = io.BytesIO()
+            Image.new(mode, (3200, 1600), 0).save(sent, format="PNG")
+            with self.subTest(mode=mode):
+                self.assertEqual(self.kept(sent.getvalue())[1].size, (1600, 800))
+
+    def test_a_photograph_sent_as_a_png_is_kept_as_a_jpeg(self) -> None:
+        sent = io.BytesIO()
+        Image.effect_noise((1000, 1000), 90).convert("RGB").save(sent, format="PNG")
+        with patch.object(pictures, "_MOST_PNG", 100_000):
+            self.assertTrue(self.kept(sent.getvalue())[0].endswith(".jpg"))
 
     def test_a_system_has_only_its_own(self) -> None:
         name = self.pictures.add("sys_1", photo())

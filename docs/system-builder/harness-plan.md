@@ -60,8 +60,6 @@ Harness parts.
 
 ## Package 4: documents and shop output
 
-Before it, approving a catalog part was closed to anyone who changed the part since its last release.
-
 | Id | What changes |
 | --- | --- |
 | H4.1 | Notes and pictures on the harness drawing. |

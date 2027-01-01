@@ -68,3 +68,28 @@ it("only shows them to someone who cannot edit", () => {
   expect(screen.getByRole("button", { name: "First", expanded: true })).toBeTruthy();
   expect(screen.getByRole("img", { name: "Latch" }).getAttribute("src")).toBe("/api/systems/sys_1/pictures/a.png");
 });
+
+it("does not write over a note someone else has changed meanwhile", () => {
+  const harness = (notes: HarnessAbout["notes"]) => ({ id: "h1", name: "Main", nodes: [], wires: [], cables: [], bundles: [], ends: [], notes }) as unknown as ViewHarness;
+  const onApply = vi.fn<(ops: Op[]) => void>();
+  const tab = (notes: HarnessAbout["notes"]) => <NotesTab systemId="sys_1" harness={harness(notes)} canEdit onApply={onApply} onSelect={vi.fn()} />;
+  const { rerender } = render(tab([{ text: "A" }, { text: "B" }]));
+  choose("Note 1", "Edit");
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: "A edited" } });
+  rerender(tab([{ text: "B" }]));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("alert").textContent).toBe("Someone else changed this while it was open");
+  expect(onApply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  choose("Note 1", "Edit");
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: "B edited" } });
+  rerender(tab([{ text: "Theirs" }, { text: "B" }]));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(onApply.mock.calls[0][0][0].notes).toEqual([{ text: "Theirs" }, { text: "B edited" }]);
+});
+
+it("says a picture is missing", () => {
+  open({ pictures: [{ file: "a.png", caption: "Latch" }] });
+  fireEvent.error(screen.getByRole("img", { name: "Latch" }));
+  expect(screen.getByText("Picture missing")).toBeTruthy();
+});

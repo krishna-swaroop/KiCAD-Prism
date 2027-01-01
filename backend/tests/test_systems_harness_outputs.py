@@ -262,6 +262,22 @@ class HarnessOutputTests(unittest.TestCase):
         self.assertEqual([(e.width_px, round(e.rect.width / e.rect.height, 2)) for e in placed], [(30, 1.5)])
         self.assertNotIn("BUILD NOTES", [w for sheet in printed(harness()) for w in sheet])
 
+    def test_notes_stay_on_their_sheets_however_long(self) -> None:
+        notes = [{"text": "https://example.com/" + "x" * 400, "at": ["c1"] * 1 + [f"w{i}" for i in range(1, 90)]}, *[{"text": "Short", "at": ["c1", "b1"]}] * 40]
+        wires = [_wire(f"w{i}", {"at": "c1", "cavity": "1"}, {"at": "c2", "cavity": "1"}) for i in range(1, 90)]
+        h = harness(notes=notes, pictures=[{"file": "bad.png", "caption": "C", "at": [f"w{i}" for i in range(1, 90)]}], wires=wires)
+        title = drawing.Title(system="Sat", revision=3, date="2026-12-22", file="x.pdf")
+        with (patch("app.release_studio.documents.worksheet._drawing_sheet_elements", _elements),
+              patch("app.release_studio.documents.worksheet.prism_kicad_generator_digest", lambda: "")):
+            board, *sheets = drawing.sheets(h, {}, title, picture=lambda name: b"")
+        for sheet in (board, sheets[0]):
+            for e in sheet.elements:
+                if isinstance(e, Text) and e.value not in ("x",):
+                    wide = drawing.text_width(e.value, e.size)
+                    left = e.x - (wide / 2 if e.anchor == "middle" else wide if e.anchor == "end" else 0)
+                    self.assertTrue(-1 <= left and left + wide <= sheet.width + 1, (e.value[:40], left, wide))
+        self.assertTrue(any(isinstance(e, Text) and e.value.startswith("This picture is missing") for s in sheets for e in s.elements))
+
     def patched(self) -> dict:
         """H1 from C1 to PC1, whose other half is on H2."""
         first = {**harness()["ends"][0], "pins": [_pin("1", "+3V3", wires=["w1"])], "saver": {"part": "SAVE-1"}}

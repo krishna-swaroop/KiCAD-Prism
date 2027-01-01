@@ -2396,6 +2396,21 @@ fn a_harness_carries_notes_and_pictures_for_the_workshop() {
         (seen.notes.len(), seen.pictures[0].file.as_str()),
         (2, "a.png")
     );
+    // A new harness does not take along what it has not got: its next splice may be that one.
+    let text = json!([{ "text": "Crimp it.", "at": ["s1", "s1"] }]);
+    let added = done(
+        &noted,
+        &json!([
+            { "op": "remove-harness", "id": "h1" },
+            { "op": "add-harness", "id": "h2", "name": "Main", "links": [], "content": { "notes": text } },
+        ]),
+    );
+    assert_eq!(
+        added["harnesses"][0]["notes"],
+        json!([{ "text": "Crimp it." }])
+    );
+    let twice = done(&noted, &set(json!({ "notes": text })));
+    assert_eq!(twice["harnesses"][0]["notes"][0]["at"], json!(["s1"]));
     let cleared = done(&noted, &set(json!({ "notes": [] })));
     let seen = view(&cleared).harnesses.swap_remove(0);
     assert_eq!((seen.notes.len(), seen.pictures.len()), (0, 1));

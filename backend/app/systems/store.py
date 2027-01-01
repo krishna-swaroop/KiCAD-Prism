@@ -124,8 +124,9 @@ def _nesting(conn: Any, system_id: str) -> dict[str, Any]:
     return {"system": system_id, "containing": [f"{r['system_id']}@{int(r['number'])}" for r in rows]}
 
 
-def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
-    """Refuse a model, CAD assembly or picture that was never brought into this system."""
+def _check_models(conn: Any, system_id: str, document: Mapping[str, Any], ops: list[Any]) -> None:
+    """Refuse a model, CAD assembly or picture that was never brought into this system. A picture ``document`` has is not
+    looked for, so that one lost from storage can be edited and taken out."""
     given = [op for op in ops if isinstance(op, dict)]
     wanted = {str(op["model"]) for op in given if op.get("op") in ("add-body", "set-body") and op.get("model")}
     wanted |= {str(part["model"]) for op in given if op.get("op") == "set-assembly-parts" and isinstance(op.get("items"), dict)
@@ -137,8 +138,10 @@ def _check_models(conn: Any, system_id: str, ops: list[Any]) -> None:
         if known["n"] != len(files):
             raise errors.NotFound("This system has no such CAD assembly", code="system_assembly_not_found")
     harnesses = [body for op in given for body in (op, op.get("content")) if op.get("op") in ("set-harness", "add-harness") and isinstance(body, dict)]
+    held = {p["file"] for h in document.get("harnesses") or [] for p in h.get("pictures") or []}
     for shown in (p for body in harnesses if isinstance(body.get("pictures"), list) for p in body["pictures"] if isinstance(p, dict)):
-        pictures.SystemPictures().file(system_id, str(shown.get("file")))
+        if str(shown.get("file")) not in held:
+            pictures.SystemPictures().file(system_id, str(shown.get("file")))
     found = conn.execute("SELECT count(*) AS n FROM ws_system_models WHERE system_id = %s AND key = ANY(%s)",
                          (system_id, sorted(wanted))).fetchone() if wanted else {"n": 0}
     if found["n"] != len(wanted):
@@ -296,7 +299,7 @@ class SystemStore:
             edit = self._current(row, expected)
             stored_before = dict(row["document"])
             _check_sources(conn, role, stored_before, ops)
-            _check_models(conn, system_id, ops)
+            _check_models(conn, system_id, stored_before, ops)
             nesting = _nesting(conn, system_id)
         now = datetime.now(timezone.utc).isoformat()
         before = _shown(stored_before, system_id, role, engine)

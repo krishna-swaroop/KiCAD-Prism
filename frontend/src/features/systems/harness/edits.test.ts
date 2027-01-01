@@ -78,11 +78,13 @@ it("renumbers new items someone else's save has overtaken, with what refers to t
     add("nodes", [{ id: "s1", kind: "splice" }]),
     add("wires", [{ id: "w3", a: { at: "s1" }, b: cav("c2", "7") }]),
     { op: "set-layout", items: { "h1/s1": { x: 1, y: 2 } } },
+    { op: "set-harness", id: "h1", notes: [{ text: "Solder it", at: ["s1", "c1"] }] },
   ]], theirs);
   expect(mine).toEqual([
     add("nodes", [{ id: "s2", kind: "splice" }]),
     add("wires", [{ id: "w4", a: { at: "s2" }, b: cav("c2", "7") }]),
     { op: "set-layout", items: { "h1/s2": { x: 1, y: 2 } } },
+    { op: "set-harness", id: "h1", notes: [{ text: "Solder it", at: ["s2", "c1"] }] },
   ]);
 });
 
