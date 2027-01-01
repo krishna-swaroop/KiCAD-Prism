@@ -2,7 +2,9 @@
 //! A stored field that is absent was not set; what the item then takes is beside it.
 
 use super::size::Size;
-use crate::harness::{Bundle, Cable, Defaults, Fitting, HarnessEnd, Land, Node, Wire, WireEnd};
+use crate::harness::{
+    Bundle, Cable, Defaults, Fitting, HarnessEnd, Land, Node, Note, Picture, Wire, WireEnd,
+};
 use crate::out::{PartRef, Seat};
 use crate::patch::{Saver, Stretch};
 use crate::pose::Vec3;
@@ -29,6 +31,11 @@ pub struct HarnessOut {
     pub proposed: Vec<ProposedWire>,
     pub bom: Vec<BomLine>,
     pub continuity: Continuity,
+    /// What the workshop has to know, each with those of its items that are still there.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<Note>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Picture>,
 }
 
 /// What a tester should find while nothing is plugged in: each net joined, and open to every

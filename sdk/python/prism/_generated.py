@@ -8529,6 +8529,12 @@ class SystemParts(TypedDict, total=True):
     systemId: str
 
 
+class SystemPicture(TypedDict, total=True):
+    """A picture someone brought in. ``set-harness`` prints it with a harness's notes, by its ``file``."""
+    file: str
+    url: str
+
+
 class SystemPlacement(TypedDict, total=True):
     at: str
     commit: str
@@ -9598,6 +9604,15 @@ class GeneratedClient:
             "/api/v1/systems/{system_id}/models",
             path_params={"system_id": system_id},
             query={"name": name},
+            body=body,
+        )
+
+    def add_system_picture(self, system_id: str, *, body: bytes | None = None) -> SystemPicture:
+        """Bring in a picture"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/pictures",
+            path_params={"system_id": system_id},
             body=body,
         )
 
@@ -11814,6 +11829,14 @@ class GeneratedClient:
             "GET",
             "/api/v1/systems/ops",
             query={"op": op},
+        )
+
+    def get_system_picture(self, system_id: str, file: str) -> Any:
+        """Download a picture"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/pictures/{file}",
+            path_params={"system_id": system_id, "file": file},
         )
 
     def get_system_revision(self, system_id: str, number: int) -> SystemRevisionDetail:

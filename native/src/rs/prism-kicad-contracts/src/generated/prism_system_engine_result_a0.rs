@@ -3328,6 +3328,13 @@ pub struct SystemFindingsDelta {
 ///        "$ref": "#/$defs/SystemHarnessNode"
 ///      }
 ///    },
+///    "notes": {
+///      "description": "What whoever builds it has to know, in the order it is printed; absent without any.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessNote"
+///      }
+///    },
 ///    "partNumber": {
 ///      "description": "What the finished harness is ordered and filed under; absent when unset.",
 ///      "type": "string"
@@ -3335,6 +3342,13 @@ pub struct SystemFindingsDelta {
 ///    "partRevision": {
 ///      "description": "Its revision under that number, which is not the system's; absent when unset.",
 ///      "type": "string"
+///    },
+///    "pictures": {
+///      "description": "Pictures printed with the notes, in order; absent without any.",
+///      "type": "array",
+///      "items": {
+///        "$ref": "#/$defs/SystemHarnessPicture"
+///      }
 ///    },
 ///    "proposed": {
 ///      "description": "Wires that could be added, in link order; never stored until added.",
@@ -3396,6 +3410,12 @@ pub struct SystemHarness {
     pub bom: ::std::vec::Vec<SystemHarnessBomLine>,
     ///What a continuity tester should find on it by itself.
     pub continuity: SystemHarnessContinuity,
+    ///What whoever builds it has to know, in the order it is printed; absent without any.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub notes: ::std::option::Option<::std::vec::Vec<SystemHarnessNote>>,
+    ///Pictures printed with the notes, in order; absent without any.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub pictures: ::std::option::Option<::std::vec::Vec<SystemHarnessPicture>>,
 }
 ///One thing to buy or cut.
 ///
@@ -4682,6 +4702,87 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemHarnessNodeKind {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///An instruction for the workshop.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "An instruction for the workshop.",
+///  "type": "object",
+///  "required": [
+///    "text"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The ids of the items it is about, in the author's order; absent when it is about the whole harness.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "text": {
+///      "description": "What to do.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessNote {
+    ///What to do.
+    pub text: ::std::string::String,
+    ///The ids of the items it is about, in the author's order; absent when it is about the whole harness.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub at: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
+}
+///A picture someone brought into the system.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A picture someone brought into the system.",
+///  "type": "object",
+///  "required": [
+///    "file"
+///  ],
+///  "properties": {
+///    "at": {
+///      "description": "The ids of the items it shows, in the author's order; absent when it names none.",
+///      "type": "array",
+///      "items": {
+///        "type": "string"
+///      }
+///    },
+///    "caption": {
+///      "description": "What is under it; absent when unset.",
+///      "type": "string"
+///    },
+///    "file": {
+///      "description": "Its name among the system's pictures.",
+///      "type": "string"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemHarnessPicture {
+    ///Its name among the system's pictures.
+    pub file: ::std::string::String,
+    ///What is under it; absent when unset.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub caption: ::std::option::Option<::std::string::String>,
+    ///The ids of the items it shows, in the author's order; absent when it names none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub at: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
 }
 ///A cavity: the pin it meets, its wires, and what is fitted in it.
 ///

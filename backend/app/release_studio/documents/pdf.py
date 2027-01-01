@@ -256,6 +256,13 @@ def _image_object(image: Image) -> bytes:
     from PIL import Image as PILImage
 
     with PILImage.open(io.BytesIO(image.png_bytes)) as source:
+        if source.format == "JPEG" and source.mode == "RGB":
+            # A PDF holds a photograph as it is.
+            width, height = source.size
+            return _stream(image.png_bytes, extra=(
+                f"/Type /XObject /Subtype /Image /Width {width} /Height {height} "
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode"
+            ).encode("ascii"))
         rgb = source.convert("RGB")
         width, height = rgb.size
         payload = zlib.compress(rgb.tobytes(), 9)

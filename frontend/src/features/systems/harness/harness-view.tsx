@@ -21,6 +21,7 @@ import { layoutDraft, planned } from "./layout-edit";
 import { everything, places, startOps, unrouted } from "./layout-model";
 import { COVERINGS, INSERTS, NODE_NAMES, deleteOps, groupOps, insertOps, items, setItems } from "./model";
 import type { Missing } from "./missing";
+import { NotesTab } from "./notes-tab";
 import { OutputsMenu, PrintMenu, type OutputSource } from "./outputs-menu";
 import { patchWires } from "./patch";
 import { ownParts, PartsTable, shortCuts } from "./parts-table";
@@ -58,7 +59,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   onPin: (point: WireEnd | null) => void;
   onApply: (ops: Op[]) => void;
   onFit: () => void;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, items?: string[]) => void;
   /** Goes to the wiring of all harnesses. */
   onAll: () => void;
   /** Whether a tool is held, which Escape puts down first. */
@@ -79,7 +80,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
   const holding = tool !== "select" && tab === "layout";
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   const wiring = tab === "wiring";
-  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable(!table); } }, ...(tab === "parts" ? [] : [{ combo: "mod+a", handler: () => onSelect(wiring ? harness.wires.map((w) => w.id) : everything(harness)) }])]);
+  useHotkeys([{ combo: "d", handler: () => { if (wiring) setTable(!table); } }, ...(tab === "parts" || tab === "notes" ? [] : [{ combo: "mod+a", handler: () => onSelect(wiring ? harness.wires.map((w) => w.id) : everything(harness)) }])]);
 
   const moveTo = (id: string, patch: object) => onApply([{ op: "set-layout", items: { [`${harness.id}/${id}`]: { ...document.layout?.[`${harness.id}/${id}`], ...patch } } }]);
   const run = ({ ops, id }: { ops: Op[]; id: string }) => { onApply(ops); onSelect([id]); };
@@ -209,7 +210,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
               </DropdownMenu>
             </>
           )} />
-      ) : <PartsTable lines={ownParts(harness, document)} short={shortCuts([harness])} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
+      ) : tab === "notes" ? <NotesTab key={harness.id} systemId={source.systemId} harness={harness} canEdit={canEdit} onApply={onApply} onShow={(ids) => onOpen(harness.id, ids)} /> : <PartsTable lines={ownParts(harness, document)} short={shortCuts([harness])} selected={selected} reading={reading} onOpen={(_, ids) => onSelect(ids)} />}
       {wiring && table ? (
         <section aria-label="Wire table" className="h-2/5 shrink-0 border-t bg-card">
           <WireTable harness={harness} selected={selected} canEdit={canEdit} onSelect={onSelect} onApply={onApply} />

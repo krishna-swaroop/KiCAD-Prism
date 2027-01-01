@@ -31,7 +31,7 @@ use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
 use crate::harness::{
-    EndKind, Fitting, Harness, HarnessEnd, Land, NodeKind, Wire, WireEnd, designator,
+    EndKind, Fitting, Harness, HarnessEnd, Land, NodeKind, Note, Picture, Wire, WireEnd, designator,
 };
 use crate::out::Net;
 use crate::patch::Patch;
@@ -465,6 +465,7 @@ fn one(
     ratings::voltages(work, &wires, carried, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
+    let (notes, pictures) = papers(h);
     HarnessOut {
         id: h.id.clone(),
         name: h.name.clone(),
@@ -495,7 +496,29 @@ fn one(
         proposed,
         bom,
         continuity,
+        notes,
+        pictures,
     }
+}
+
+/// The notes and pictures, each about what the harness still has.
+fn papers(h: &Harness) -> (Vec<Note>, Vec<Picture>) {
+    let here: HashSet<&str> = h.ids().map(|(id, _)| id).collect();
+    let still = |at: &[String]| -> Vec<String> {
+        at.iter()
+            .filter(|id| here.contains(id.as_str()))
+            .cloned()
+            .collect()
+    };
+    let notes = h.notes.iter().map(|n| Note {
+        at: still(&n.at),
+        text: n.text.clone(),
+    });
+    let pictures = h.pictures.iter().map(|p| Picture {
+        at: still(&p.at),
+        ..p.clone()
+    });
+    (notes.collect(), pictures.collect())
 }
 
 /// What the wires go through at an end: its own fittings, and the backshell whichever harness brings it.

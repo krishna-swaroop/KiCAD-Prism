@@ -181,3 +181,27 @@ it("does not cut a cable that is bought finished", () => {
   const document = preview(BASE, [{ op: "set-harness-items", harness: "h1", list: "cables", ids: ["cb1"], set: { bought: true } }]);
   expect(patchOps(document, shown(document), shown(document).bundles[0], 0.5)).toEqual({ error: "CB1 is bought finished" });
 });
+
+it("joins what two halves say of the same kind, and leaves no number for a later item", () => {
+  const noted = preview(BASE, [{ op: "set-harness", id: "h1", notes: [{ text: "Both", at: ["c1", "c2"] }], pictures: [{ file: "a.png", at: ["c1", "c2"] }] }]);
+  const cut = made(noted, patchOps(noted, shown(noted), shown(noted).bundles[0], 0.5));
+  const far = all(cut)[1];
+  const idsOf = (h: typeof far) => [...h.ends, ...h.nodes, ...h.bundles].map((x) => x.id);
+  expect(far.notes![0].at!.length).toBeGreaterThan(0);
+  expect(far.notes![0].at!.every((id) => idsOf(far).includes(id))).toBe(true);
+  const [back] = all(made(cut, joinOps(cut, "pc1")));
+  const where = (at: string[]) => at.map((id) => { const e = back.ends.find((x) => x.id === id)!; return `${e.occ} ${e.conn}`; }).sort();
+  const was = noted.harnesses![0].ends!.filter((e) => ["c1", "c2"].includes(e.id)).map((e) => `${e.occ} ${e.conn}`).sort();
+  expect([back.notes!.length, where(back.notes![0].at!), where(back.pictures![0].at!)]).toEqual([1, was, was]);
+});
+
+it("takes each note to the half it is about, and back once", () => {
+  const notes = [{ text: "All of it" }, { text: "Near", at: ["c1"] }, { text: "Far", at: ["c2", "bp1"] }, { text: "Cut", at: ["b1"] }];
+  const noted = preview(BASE, [{ op: "set-harness", id: "h1", notes, pictures: [{ file: "a.png", at: ["c3"] }] }]);
+  const cut = made(noted, patchOps(noted, shown(noted), shown(noted).bundles[0], 0.5));
+  expect(all(cut).map((h) => [h.notes?.map((n) => n.text), h.pictures?.length ?? 0])).toEqual([[["All of it", "Near", "Cut"], 0], [["Far", "Cut"], 1]]);
+  const [back] = all(made(cut, joinOps(cut, "pc1")));
+  expect(back.notes?.map((n) => n.text)).toEqual(["All of it", "Near", "Cut", "Far"]);
+  const ids = [...back.ends, ...back.nodes].map((x) => x.id);
+  expect([...back.notes!.at(-1)!.at!, ...back.pictures![0].at!].every((id) => ids.includes(id))).toBe(true);
+});

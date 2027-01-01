@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.api import systems as systems_api, systems_assembly, systems_uploads
 from app.core import errors
@@ -21,7 +22,7 @@ from app.core.security import AuthenticatedUser, require_designer, require_viewe
 from app.services import event_log
 from app.services.design_bundle.errors import DesignDataPending
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
-from app.systems import addables, harness_files
+from app.systems import addables, harness_files, pictures
 from app.systems.cad_links import CadLinks
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
@@ -283,6 +284,40 @@ class SystemStoreTests(StoreCase):
             self.assertIn('filename="Sat-1_r1_bom.csv"', frozen.headers["content-disposition"])
             self.assertIn("Umbilical: C1 C2", frozen.text)
             self.assertEqual(client.get(f"{whole}?revision=9").status_code, 404)
+
+    @unittest.skipUnless(REAL, "needs the real engine")
+    def test_a_harness_prints_only_pictures_brought_into_its_system(self) -> None:
+        made = {"op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"]}
+        place = [board("u1", "open"), board("u2", "open"),
+                 {"op": "connect", "id": "l1", "kind": "link", "a": {"occ": "u1", "conn": "J1"}, "b": {"occ": "u2", "conn": "J1"}}]
+        out = io.BytesIO()
+        Image.new("RGB", (8, 4), "red").save(out, format="PNG")
+        with tempfile.TemporaryDirectory() as root, patch.object(pictures.settings, "KICAD_PROJECTS_ROOT", root):
+            system, other = self.make(ops=[*place, made]), self.make("Other", ops=place)
+            app = FastAPI()
+            app.include_router(systems_api.router)
+            errors.install_error_handlers(app)
+            user = AuthenticatedUser(email="d@example.com", name="D", role="admin")
+            app.dependency_overrides[require_viewer] = app.dependency_overrides[require_designer] = lambda: user
+            with patch.object(systems_api, "_store", self.store), patch.object(systems_api, "_engine", self.engine):
+                client = TestClient(app)
+                url = f"/api/systems/{system['id']}/pictures"
+                self.assertEqual(client.post(url, content=b"no picture").json()["code"], "picture_unsupported")
+                sent = client.post(url, content=out.getvalue()).json()
+                found = client.get(sent["url"])
+                self.assertEqual((found.status_code, found.headers["content-type"]), (200, "image/png"))
+                self.assertEqual(client.get(sent["url"].replace(system["id"], other["id"])).status_code, 404)
+                shown = [{"file": sent["file"], "at": ["c1"]}]
+                done = self.apply(system, {"op": "set-harness", "id": "h1", "pictures": shown, "notes": [{"text": "Tie it."}]})
+                self.assertEqual(done["document"]["harnesses"][0]["pictures"], shown)
+                self.assertEqual(client.get(f"/api/systems/{system['id']}/harnesses/h1/drawing.pdf").status_code, 200)
+                # One lost from storage can still be edited.
+                pictures.SystemPictures().file(system["id"], sent["file"]).unlink()
+                done = self.apply(done, {"op": "set-harness", "id": "h1", "pictures": [{**shown[0], "caption": "Lost"}]})
+                self.assertEqual(done["document"]["harnesses"][0]["pictures"][0]["caption"], "Lost")
+            for op in ({**made, "content": {"pictures": shown}}, {**made, "content": {"pictures": [{"file": "../x"}]}}):
+                with self.assertRaises(pictures.PictureNotFound):
+                    self.apply(other, op)
 
     @unittest.skipUnless(REAL, "needs the real engine")
     def test_a_problem_accepted_without_a_fingerprint_opens_again_when_it_changes(self) -> None:

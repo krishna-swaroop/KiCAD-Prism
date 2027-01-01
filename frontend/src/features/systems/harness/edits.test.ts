@@ -38,6 +38,7 @@ it.each<[string, Op[]]>([
   ]],
   ["a removed harness", [{ op: "remove-harness", id: "h1" }]],
   ["a part number", [{ op: "set-harness", id: "h1", partNumber: "CBL-100", partRevision: "B" }]],
+  ["notes and a picture", [{ op: "set-harness", id: "h1", notes: [{ text: "Tie it.", at: ["c1"] }], pictures: [{ file: "a.png" }] }]],
   ["a link more and a default", [{ op: "set-harness", id: "h1", links: ["l1", "l2"], defaults: { awg: 26 } }]],
 ])("undoes %s", (_what, ops) => {
   const back = undone(BASE, ops);
@@ -55,6 +56,14 @@ it("keeps a part number through a removal, and clears it", () => {
   expect(harness(undone(numbered, gone))).toEqual(harness(numbered));
 });
 
+it("keeps notes through a removal, and puts a cleared list back", () => {
+  const noted = preview(BASE, [{ op: "set-harness", id: "h1", notes: [{ text: "Tie it." }], pictures: [{ file: "a.png", at: ["c1"] }] }]);
+  expect(harness(undone(noted, [{ op: "remove-harness", id: "h1" }]))).toMatchObject({ notes: [{ text: "Tie it." }], pictures: [{ file: "a.png", at: ["c1"] }] });
+  const cleared: Op[] = [{ op: "set-harness", id: "h1", notes: [] }];
+  expect(harness(preview(noted, cleared)).notes).toBeUndefined();
+  expect(harness(undone(noted, cleared))).toEqual(harness(noted));
+});
+
 it("undoes a new harness, and brings an end back with its link", () => {
   expect(undone(LINKED, [{ op: "add-harness", id: "h1", name: "Main", links: ["l1"] }]).harnesses).toEqual([]);
   const both = preview(BASE, [
@@ -69,11 +78,13 @@ it("renumbers new items someone else's save has overtaken, with what refers to t
     add("nodes", [{ id: "s1", kind: "splice" }]),
     add("wires", [{ id: "w3", a: { at: "s1" }, b: cav("c2", "7") }]),
     { op: "set-layout", items: { "h1/s1": { x: 1, y: 2 } } },
+    { op: "set-harness", id: "h1", notes: [{ text: "Solder it", at: ["s1", "c1"] }] },
   ]], theirs);
   expect(mine).toEqual([
     add("nodes", [{ id: "s2", kind: "splice" }]),
     add("wires", [{ id: "w4", a: { at: "s2" }, b: cav("c2", "7") }]),
     { op: "set-layout", items: { "h1/s2": { x: 1, y: 2 } } },
+    { op: "set-harness", id: "h1", notes: [{ text: "Solder it", at: ["s2", "c1"] }] },
   ]);
 });
 

@@ -62,6 +62,7 @@ DEFAULT_CONCURRENT_SMALL_READS = 4
 _LARGE_READS = CapacityLimiter(MAX_CONCURRENT_LARGE_READS)
 _SMALL_READS = CapacityLimiter(DEFAULT_CONCURRENT_SMALL_READS)
 _IMPORTS = CapacityLimiter(1)
+_PICTURES = CapacityLimiter(1)
 
 
 def fit_to_thread_budget(budget: int) -> int:
@@ -82,6 +83,12 @@ async def run_import(func: Callable[..., T], /, *args: object, **kwargs: object)
     """``func(*args, **kwargs)`` in a worker thread, for a file that takes long to take in."""
 
     return await run_sync(functools.partial(func, *args, **kwargs), limiter=_IMPORTS)
+
+
+async def run_picture(func: Callable[..., T], /, *args: object, **kwargs: object) -> T:
+    """``func(*args, **kwargs)`` in a worker thread, one at a time: a picture of a few kilobytes can unpack into hundreds of megabytes."""
+
+    return await run_sync(functools.partial(func, *args, **kwargs), limiter=_PICTURES)
 
 
 async def run_small_read(func: Callable[..., T], /, *args: object, **kwargs: object) -> T:

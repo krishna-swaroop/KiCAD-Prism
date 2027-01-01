@@ -29,7 +29,7 @@ fn sane(field: &str, value: &Value) -> Step {
     match value {
         Value::String(text) => {
             let limit = match field {
-                "note" => MAX_NOTE,
+                "note" | "text" => MAX_NOTE,
                 "partRevision" => MAX_REVISION,
                 _ => MAX_NAME,
             };
@@ -189,6 +189,7 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     };
     (harness.id, harness.name, harness.links) = (id, name, links);
     harness.follow_links(&b.doc);
+    harness.forget_missing();
     harness.check(&b.doc.patches).map_err(refused)?;
     b.reserved(&harness, |_| true)?;
     b.doc.harnesses.push(harness);
@@ -197,7 +198,18 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Rename or number a harness, change its defaults, or change the links it carries. With `links`,
+/// The whole list an op gives in place of the harness's own; None when it names none.
+fn listed<T: DeserializeOwned>(op: &Op, field: &str) -> Step<Option<Vec<T>>> {
+    let Some(given) = op.get(field) else {
+        return Ok(None);
+    };
+    sane(field, given)?;
+    serde_json::from_value(given.clone())
+        .map(Some)
+        .map_err(|e| reject("invalid", format!("{field}: {e}")))
+}
+
+/// Rename or number a harness, or change its defaults, notes, pictures or links. With `links`,
 /// `ends` puts back ends a removed link took away.
 pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "id")?;
@@ -225,6 +237,14 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     if op.get("defaults").is_some() {
         harness.defaults = patched(&harness.defaults, object(op, "defaults")?, "defaults")?;
     }
+    if let Some(notes) = listed(op, "notes")? {
+        harness.notes = notes;
+    }
+    if let Some(pictures) = listed(op, "pictures")? {
+        harness.pictures = pictures;
+    }
+    harness.say_once();
+    harness.check(&b.doc.patches).map_err(refused)?;
     if op.get("links").is_some() {
         harness.links = links(b, op.get("links"), &harness.id)?;
         // Ends that went with a link come back as they were, under their own ids.

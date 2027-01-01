@@ -19,9 +19,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core import errors, policy, preconditions
 from app.core.security import AuthenticatedUser, require_designer, require_viewer
-from app.api._blocking import run_large_read
+from app.api._blocking import run_large_read, run_picture
 from app.api.mcp_base_url import base_url
-from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_files, harness_outputs, masking, models as system_models, ops_reference
+from app.systems import addables as system_addables, cad_links, engine as system_engine, harness_files, harness_outputs, masking, models as system_models, ops_reference, pictures
 from app.systems import scene as system_scene, store as system_store
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
@@ -574,6 +574,40 @@ def get_system_model(system_id: str, file: Annotated[str, PathParam(pattern=r"^[
                         headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
+class SystemPicture(BaseModel):
+    """A picture someone brought in. ``set-harness`` prints it with a harness's notes, by its ``file``."""
+
+    file: str
+    url: str
+
+
+@router.post("/{system_id}/pictures", response_model=SystemPicture, status_code=201, summary="Bring in a picture",
+             openapi_extra={"requestBody": {"required": True, "content": {
+                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+             responses={413: {"description": "The file is too large."},
+                        422: {"description": "Not a PNG, JPEG or WebP picture (`picture_unsupported`)."}})
+async def add_system_picture(system_id: str, request: Request, user: AuthenticatedUser = Depends(require_designer)):
+    """The body is the file. It is kept no larger than it prints, and without what a camera writes in it."""
+    await run_in_threadpool(_store.check, user.role, system_id)
+    held = bytearray()
+    async for chunk in request.stream():
+        held += chunk
+        if len(held) > pictures.MAX_BYTES:
+            raise errors.BadRequest(f"The file is over {pictures.MAX_BYTES // 2**20} MiB", status_code=413)
+    name = await run_picture(lambda: pictures.SystemPictures().add(system_id, bytes(held)))
+    return {"file": name, "url": f"/api/systems/{system_id}/pictures/{name}"}
+
+
+@router.get("/{system_id}/pictures/{file}", response_class=FileResponse, summary="Download a picture",
+            responses={200: {"content": {"image/png": {}, "image/jpeg": {}}, "description": "The file."},
+                       404: {"description": "No such picture."}})
+def get_system_picture(system_id: str, file: Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}\.(png|jpg)$")],
+                       user: AuthenticatedUser = Depends(require_viewer)):
+    _store.check_ever(user.role, system_id)
+    return FileResponse(pictures.SystemPictures().file(system_id, file), media_type=pictures.MEDIA[file.rsplit(".", 1)[1]],
+                        headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
 Coordinate = Annotated[float, Field(ge=-1e6, le=1e6, allow_inf_nan=False)]
 Unit = Annotated[float, Field(ge=-1.001, le=1.001, allow_inf_nan=False)]
 Millimetres = Annotated[float, Field(gt=0, le=1e6, allow_inf_nan=False)]
@@ -888,7 +922,8 @@ def get_harness_output(
             raise
         raise harness_outputs.HarnessNotFound(f"Revision {revision} does not have this harness") from None
     source = harness_files.Source(system_id=system_id, system=system["name"], harness=harness, layout=document.get("layout") or {}, revision=revision,
-                                  date=date, version=version, label=note, partial=partial, base_url=base_url(request))
+                                  date=date, version=version, label=note, partial=partial, base_url=base_url(request),
+                                  picture=lambda name: pictures.SystemPictures().file(system_id, name).read_bytes())
     options = harness_files.Options(paper=paper, label=label, label_size=label_size, to_scale=to_scale)
     name = harness_files.file_name(source, output, to_scale)
     if output == harness_files.ALL:

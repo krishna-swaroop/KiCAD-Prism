@@ -598,7 +598,7 @@ Start a harness for one or more links. It gets a connector for each end they rea
 | `id` | Yes | A new id. |
 | `name` | Yes | Up to 120 characters. |
 | `links` | Yes | A list of link ids, or of [`stretch`](#stretch) for part of a link. Each goes in one harness. |
-| `content` |  | A harness's `ends`, `nodes`, `bundles`, `wires`, `cables` and [`defaults`](#defaults), to put back one that was removed or copy one. See [`harnessEnd`](#harnessend), [`node`](#node), [`bundle`](#bundle), [`wire`](#wire), [`cable`](#cable). |
+| `content` |  | A harness's `ends`, `nodes`, `bundles`, `wires`, `cables`, [`defaults`](#defaults), `notes` and `pictures`, to put back one that was removed or copy one. See [`harnessEnd`](#harnessend), [`node`](#node), [`bundle`](#bundle), [`wire`](#wire), [`cable`](#cable). |
 
 ```json
 {"op": "add-harness", "id": "h2", "name": "Fan harness", "links": ["l2"]}
@@ -606,7 +606,7 @@ Start a harness for one or more links. It gets a connector for each end they rea
 
 ### set-harness
 
-Rename or number a harness, or change its defaults or links.
+Rename or number a harness, or change its defaults, notes, pictures or links.
 
 | Field | Required | What it is |
 | --- | --- | --- |
@@ -615,6 +615,8 @@ Rename or number a harness, or change its defaults or links.
 | `partNumber` |  | What it is ordered under. `null` clears it and its revision. |
 | `partRevision` |  | That number's revision, up to 40 characters. `null` clears it. |
 | `defaults` |  | Any of [`defaults`](#defaults); `null` clears one. |
+| `notes` |  | Every note for the workshop, in order: a list of [`note`](#note). |
+| `pictures` |  | Every picture printed with them: a list of [`picture`](#picture). |
 | `links` |  | Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go. See [`stretch`](#stretch). |
 | `ends` |  | With `links`: a list of [`harnessEnd`](#harnessend) to put back as they were. |
 
@@ -965,3 +967,22 @@ A covering or accessory.
 | `kind` | Yes | What it is. |
 | `part` |  | Part number. |
 | `lengthMm` |  | How much is cut. On a bundle, its whole length when left out. |
+
+### note
+
+An instruction for the workshop, printed with the drawing.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `text` | Yes | Up to 2000 characters. |
+| `at` |  | The ids of the harness's items it is about, such as `c1` or `b2`. |
+
+### picture
+
+A picture printed with the notes.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `file` | Yes | Its name, from `POST /api/systems/{id}/pictures`. |
+| `caption` |  | What is printed under it, up to 120 characters. |
+| `at` |  | As in `note`. |

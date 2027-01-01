@@ -49169,6 +49169,25 @@
         "title": "SystemParts",
         "type": "object"
       },
+      "SystemPicture": {
+        "description": "A picture someone brought in. ``set-harness`` prints it with a harness's notes, by its ``file``.",
+        "properties": {
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "url"
+        ],
+        "title": "SystemPicture",
+        "type": "object"
+      },
       "SystemPlacement": {
         "properties": {
           "at": {
@@ -84540,6 +84559,108 @@
           }
         },
         "summary": "Edit a system's working copy",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/pictures": {
+      "post": {
+        "description": "The body is the file. It is kept no larger than it prints, and without what a camera writes in it.",
+        "operationId": "add_system_picture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "description": "The file is too large."
+          },
+          "422": {
+            "description": "Not a PNG, JPEG or WebP picture (`picture_unsupported`)."
+          }
+        },
+        "summary": "Bring in a picture",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/pictures/{file}": {
+      "get": {
+        "operationId": "get_system_picture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}\\.(png|jpg)$",
+              "title": "File",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {},
+              "image/png": {}
+            },
+            "description": "The file."
+          },
+          "404": {
+            "description": "No such picture."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a picture",
         "tags": [
           "systems"
         ]
