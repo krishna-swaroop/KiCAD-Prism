@@ -930,7 +930,7 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `conn` |  | The connector it mates. |
 | `patch` |  | The patch connector it mates. |
 | `half` |  | Which half: `a` or `b`. |
-| `finish` |  | At a connector with no mating housing: `ring`, `spade`, `ferrule` or `solder`. `contacts` are then the terminals or ferrules, and it has no `part`, `seals` or `plug`. |
+| `finish` |  | For wires with no housing: `ring`, `spade`, `ferrule` or `solder`. Then `contacts` are the terminals; no `part`, `seals` or `plug`. |
 | `part` |  | The housing's or terminal's part number. |
 | `contacts` |  | A list of contact part numbers to choose from by wire size. |
 | `seals` |  | The same for seals. |
