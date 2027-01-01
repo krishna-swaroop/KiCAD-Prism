@@ -127,6 +127,22 @@ class HarnessOutputTests(unittest.TestCase):
         h["cables"][0]["bought"] = True
         self.assertNotIn("Cable", [r["kind"] for r in outputs.cut_rows(h)])
 
+    def test_a_cable_has_the_strip_lengths_its_cores_share(self) -> None:
+        def cut(*lengths: tuple[float | None, float | None]) -> dict:
+            h = harness()
+            # The second core runs the other way.
+            at = [{"at": "c1", "cavity": "1"}, {"at": "c2", "cavity": "1"}]
+            h["wires"] = [_wire(f"w{n}", *(at if n == 1 else at[::-1]), cable="cb1", core=str(n), cutMm=100.0, lengthBasis="typed",
+                                lengths={"a": {"strip": {"mm": a}}, "b": {"strip": {"mm": b}}}) for n, (a, b) in enumerate(lengths, 1)]
+            h["cables"] = [{**h["cables"][0], "wires": ["w1", "w2"]}]
+            return outputs.cut_rows(h)[0]
+
+        same = cut((4.0, 5.0), (5.0, 4.0))
+        self.assertEqual((same["strip_a_mm"], same["strip_b_mm"], same["unknown"]), (4.0, 5.0, []))
+        mixed = cut((4.0, 5.0), (6.0, 4.0))
+        self.assertEqual((mixed["strip_a_mm"], mixed.get("strip_b_mm"), mixed["unknown"]), (4.0, None, ["One strip length for all cores"]))
+        self.assertEqual(cut((4.0, None), (None, 4.0))["unknown"], ["C2-1 strip length"])
+
     def test_files_are_named_by_the_part_number_once_there_is_one(self) -> None:
         source = files.Source("sys_1", "Sat / 1", harness(), {}, 3, "2026-12-24", "r3")
         self.assertEqual(files.file_name(source, "wires.csv"), "Sat-1_Main_r3_wires.csv")
