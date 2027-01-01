@@ -93,6 +93,38 @@ it("keeps a new set whose save waits behind one that fails, and another begun me
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^Delete/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Delete Plain", "Delete Mine", "Delete Second", "Delete First"]));
 });
 
+it("loses nothing done while a refusal is read, and brings back nothing deleted or saved", async () => {
+  const store = stored([PLAIN]);
+  const begin = async (name: string) => { fireEvent.click(await screen.findByRole("button", { name: "Add a part set" })); type("Name", name); };
+  const names = () => screen.queryAllByRole("button", { name: /^Delete/ }).map((b) => b.getAttribute("aria-label"));
+  await begin("Mine");
+  // The read after the refusal is slow, and a contact is added meanwhile.
+  vi.mocked(client.listPartSets).mockImplementation(async () => { await new Promise((done) => setTimeout(done, 40)); return { items: store.now(), updatedBy: null, updatedAt: "0" }; });
+  store.failOnce();
+  type("Housing", "HSG-2");
+  await new Promise((done) => setTimeout(done, 30));
+  type("Add to Contacts", "P1");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add a part set" }).hasAttribute("disabled")).toBe(true));
+  expect(screen.getByText("HSG-2 · P1")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Delete Mine" }));
+
+  await begin("Gone");
+  store.failOnce();
+  type("Housing", "HSG-3");
+  fireEvent.click(screen.getByRole("button", { name: "Delete Gone" }));
+  await new Promise((done) => setTimeout(done, 120));
+  expect(names()).toEqual(["Delete Plain"]);
+});
+
+it("keeps an edit made behind a rename that is refused", async () => {
+  const store = stored([PLAIN]);
+  fireEvent.click(await screen.findByText("Plain"));
+  store.failOnce();
+  type("Name", "Crimp");
+  type("Housing", "HSG-9");
+  await waitFor(() => expect(store.now()[0]).toMatchObject({ name: "Plain", housing: "HSG-9" }));
+});
+
 it("shows what was saved when reading it again fails", async () => {
   const store = stored([PLAIN]);
   fireEvent.click(await screen.findByText("Plain"));

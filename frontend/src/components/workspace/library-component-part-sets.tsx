@@ -37,10 +37,21 @@ function SetFields({ set, taken, onChange }: { set: PartSet; /** The other sets'
 }
 
 type Change = (sets: PartSet[]) => PartSet[];
+type Renames = readonly (readonly [from: string, to: string])[];
+/** The set called `name`, or what it was called before or after a rename that `sets` may not have. */
+function named(sets: readonly PartSet[], name: string, renames: Renames): PartSet | undefined {
+  const names = [name];
+  for (const at of names) {
+    const found = sets.find((s) => s.name === at);
+    if (found) return found;
+    for (const pair of renames) if (pair.includes(at)) names.push(...pair.filter((n) => !names.includes(n)));
+  }
+  return undefined;
+}
 /** One set changed. A new default takes over from the one before. */
-const changed = (name: string, patch: Partial<PartSet>): Change => (sets) => sets.map((s) => (s.name === name ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s));
+const changed = (name: string, patch: Partial<PartSet>, renames: Renames): Change => (sets) => { const own = named(sets, name, renames); return own ? sets.map((s) => (s === own ? { ...s, ...patch } : patch.default ? { ...s, default: false } : s)) : sets; };
 
-interface Waiting { change: Change; /** Given the sets as they were shown. */ onRefused: (wanted: PartSet[]) => void }
+interface Waiting { change: Change; /** Given the sets as they were shown, and as they are. */ onRefused: (wanted: PartSet[], there: PartSet[]) => void }
 
 /** The part's sets with the changes still on their way, which are saved one after the other. */
 function usePartSets(componentId: string) {
@@ -67,11 +78,12 @@ function usePartSets(componentId: string) {
         // One made on a change that was refused has nothing left to change.
         if (JSON.stringify(wanted) !== JSON.stringify(from.items)) found(await savePartSets(componentId, wanted, from.updatedAt));
       } catch (refusal) {
-        const before = shown(now.current.page, now.current.waiting)!;
         // Someone else may have changed them, so the next change starts from what is there now.
         const there = await listPartSets(componentId).catch(() => null);
+        // After the read, which took a while: what was changed meanwhile counts too.
+        const before = shown(now.current.page, now.current.waiting)!;
         if (there) found(there);
-        onRefused(before);
+        onRefused(before, there?.items ?? now.current.page!.items);
         toast.error(refusal instanceof Error ? refusal.message : "Could not save the part sets");
       }
       queue(now.current.waiting.filter((w) => w !== own));
@@ -87,18 +99,24 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
   // A new set is kept here until it has a part, since one without any says nothing.
   const [drafts, setDrafts] = useState<readonly PartSet[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const renames = useRef<[string, string][]>([]);
 
   if (!sets || (!canMutate && !sets.length)) return null;
   const rows = [...sets, ...drafts];
   const change = (set: PartSet, patch: Partial<PartSet>) => {
     const name = patch.name ?? set.name;
     setOpen(name);
-    if (!drafts.includes(set)) { save(changed(set.name, patch), () => setOpen(set.name)); return; }
+    if (name !== set.name) renames.current.push([set.name, name]);
+    if (!drafts.includes(set)) { save(changed(set.name, patch, renames.current), () => setOpen(set.name)); return; }
     const next = { ...set, ...patch };
     if (!setParts(next).length) { setDrafts(drafts.map((d) => (d === set ? next : d))); return; }
     setDrafts(drafts.filter((d) => d !== set));
     // Refused, it is a draft again, with what was done to it since.
-    save((all) => [...(next.default ? all.map((s) => ({ ...s, default: false })) : all), next], (wanted) => setDrafts((all) => [...all, wanted.find((s) => s.name === name) ?? next]));
+    save((all) => [...(next.default ? all.map((s) => ({ ...s, default: false })) : all), next], (wanted, there) => {
+      const kept = named(wanted, name, renames.current);
+      // Deleted meanwhile, or saved after all though the answer was lost.
+      if (kept && !named(there, name, renames.current)) setDrafts((all) => [...all, kept]);
+    });
   };
   return (
     <PanelCard title="Part sets" action={canMutate ? (
@@ -116,7 +134,7 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
                 </button>
                 {canMutate ? (
                   <Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete ${set.name}`}
-                    onClick={() => { if (drafts.includes(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => all.filter((s) => s.name !== set.name), () => {}); }}><Trash2 /></Button>
+                    onClick={() => { if (drafts.includes(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {}); }}><Trash2 /></Button>
                 ) : null}
               </div>
               {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.filter((s) => s !== set).map((s) => s.name.toLowerCase()))} onChange={(patch) => change(set, patch)} /> : null}
