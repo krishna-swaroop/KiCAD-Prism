@@ -75,18 +75,28 @@ The backend and both workers share one image.
 
 ### 2. Back up
 
-Use the backup tool from the new release, or from the one you run. For a bundle,
-point it at the active installation:
+Use the backup tool from the new release, both here and if you have to restore.
+Older ones have faults that newer ones fix. For a bundle, point it at the active
+installation:
 
 ```bash
 python3 /path/to/staged-bundle/scripts/prism_backup.py --root /path/to/active-prism create
 ```
 
-For a source checkout, write the archive to a disk other than the one Prism runs
-from, if you have one:
+For a source checkout, take the new tool out of Git without checking the new
+release out yet. Use a Bash shell (Git Bash on Windows), and a disk other than the
+one Prism runs from if you have one:
 
 ```bash
-python3 scripts/prism_backup.py create --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
+git fetch origin --tags
+```
+
+```bash
+git show <new tag or commit>:scripts/prism_backup.py > /path/to/backup-disk/prism_backup.py
+```
+
+```bash
+python3 /path/to/backup-disk/prism_backup.py --root . create --output /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
 The tool pauses the application while it copies and starts it again on the
@@ -103,6 +113,12 @@ Run `verify` with the same copy of the tool that made the archive:
 
 ```bash
 python3 /path/to/staged-bundle/scripts/prism_backup.py verify /path/to/active-prism/prism-backup-<timestamp>.tar.gz
+```
+
+For a source checkout:
+
+```bash
+python3 /path/to/backup-disk/prism_backup.py verify /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
 
 Then test the packed project files inside it, from a Bash shell (Git Bash on
@@ -126,7 +142,7 @@ A commit between releases has no notes. Compare it with the one you run, and
 look for new schema migrations, Compose changes and settings:
 
 ```bash
-git diff <old commit> <new commit> -- docker-compose.yml docker-compose.proxy.yml .env.example backend/app/services/workspace_migrations backend/app/services/catalog_schema_migrations.py backend/app/services/comments_schema_migrations.py
+git diff <old commit> <new commit> -- docker-compose.yml docker-compose.proxy.yml .env.example backend/app/services/workspace_migrations 'backend/app/services/*_schema_migrations.py' backend/app/services/supply/schema
 ```
 
 ### 5. Get the new release
@@ -215,8 +231,20 @@ matters when it [serves other sites](/KiCAD-Prism/admin/deployment/#serve-other-
 docker compose up -d --no-build --wait postgres backend prism-worker catalog-worker frontend
 ```
 
-Don't run `docker compose down` to upgrade. It also removes the proxy, and
-nothing in an upgrade needs it.
+Don't run `docker compose down` to upgrade. It also removes the proxy.
+
+If the installer changed `generated/Caddyfile`, load it into the running proxy:
+
+```bash
+docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+If the proxy's own settings or image changed in the Compose files, recreate it.
+Every site it serves is offline for a few seconds:
+
+```bash
+docker compose up -d --no-build caddy
+```
 
 Watch the schema changes in the backend log. Each one logs an
 `Applying ... schema migration` line; a release without changes logs none:
@@ -279,11 +307,25 @@ docker tag kicad-prism-frontend:before-upgrade kicad-prism-frontend:latest
 docker compose up -d --no-build --wait postgres backend prism-worker catalog-worker frontend
 ```
 
-If the release did change data incompatibly, restore the backup:
+If the release did change data incompatibly, restore the backup. First put the
+previous deployment files back as above, and for a source checkout check out the
+old commit and give the old images their names back, but don't start anything:
+`restore` starts Prism itself, and the new version would migrate the restored
+database again. Then run the new release's tool:
 
 ```bash
-python3 scripts/prism_backup.py restore prism-backup-<timestamp>.tar.gz
+python3 /path/to/backup-disk/prism_backup.py --root . restore /path/to/backup-disk/prism-backup-before-upgrade.tar.gz
 ```
+
+For a bundle, that is `scripts/prism_backup.py` in the staged bundle.
+
+:::caution
+The tool in v5.4.0-alpha and older deletes Release Studio's released files when it
+restores over an existing installation. Don't use it to restore.
+:::
+
+If the archive holds Caddy's data, `restore` also stops the proxy, so every site
+it serves is offline until the restore ends.
 
 A restore also discards everything people did in Prism after the backup,
 including comments.

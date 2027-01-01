@@ -41,18 +41,19 @@ component files, every part in the catalog points at a file that is not there.
 | `derived/thumbnails` | Project thumbnails, including the ones people uploaded. |
 | `git` | Repositories that Prism hosts itself. |
 | `sim` | Simulation results and uploaded model files. |
+| `validation` | The report files of past library checks. |
 
-Design bundles, library exports, library check results and caches are rebuilt on
-demand.
+Design bundles, library exports and caches are rebuilt on demand.
 
 ## Back up
 
-`scripts/prism_backup.py` captures everything above except `artifacts` as one
-consistent set. It is in the release bundle and in the source checkout, and needs
+`scripts/prism_backup.py` captures everything above except `artifacts` and
+`validation` as one consistent set. It is in the release bundle and in the source checkout, and needs
 only Python 3 and Docker.
 
 :::caution
-The archive does not contain `data/projects/.kicad-prism/artifacts`. After a
+The archive does not contain `data/projects/.kicad-prism/artifacts`, and a
+restore over an existing installation deletes the folder that is there. After a
 restore without it, released Release Studio files can no longer be downloaded
 from Prism. If you use Release Studio, copy that folder beside the archive right
 after `create` finishes, and keep the two together.

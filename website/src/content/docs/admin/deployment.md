@@ -284,7 +284,9 @@ project name. Start Prism first, because the network must exist. Then:
 
 - Join only the service Caddy talks to, and don't call it `backend`, `frontend`
   or `postgres`. Prism finds its own services by those names on this network, so
-  a second one would receive some of Prism's requests.
+  a second one would receive some of Prism's requests. The application's own
+  database must not be called `postgres` either: the joined service sees both
+  networks, and could reach Prism's database instead. Use names such as `wiki-db`.
 - With DNS-01 or your own certificate, the site needs its own `tls` block. Copy
   the one in `generated/Caddyfile`.
 - The other site stays up while you back up or upgrade Prism, as long as the
