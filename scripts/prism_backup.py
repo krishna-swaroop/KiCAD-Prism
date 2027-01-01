@@ -10,9 +10,10 @@ on disk under ``data/projects/.kicad-prism/components``, and the database holds
 the rows that point at them. Restore one without the other and every component
 in the catalog exists with a broken reference to its files.
 
-So the two are captured together, by default with the application stopped and
-PostgreSQL still up, which is the only cheap way to get a pair that describes
-one moment. ``--hot`` skips that at the cost of the guarantee.
+So the two are captured together. ``create`` copies the files while Prism runs,
+then stops the application, with PostgreSQL still up, only to dump the database
+and to copy what changed meanwhile: the pair describes one moment. ``--hot``
+skips the stop at the cost of that guarantee.
 
 ``--quick`` is the archive to take just before an upgrade: the database and the
 files only Prism has, without the project repositories, while Prism keeps
@@ -34,11 +35,14 @@ Release Studio's released files live among them.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
+import io
 import itertools
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -47,6 +51,7 @@ import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import BinaryIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -92,6 +97,8 @@ except ImportError:
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = "prism.backup.a1"
 DUMP_NAME = "postgres.dump"
+# The SHA-256 of each file in projects.tar.gz, for `sha256sum -c` in the unpacked folder.
+FILE_LIST_NAME = "projects.sha256"
 
 # A rollback restores an older archive over a database a newer release has
 # migrated. `pg_restore --clean` drops only the objects the archive knows, so a
@@ -209,7 +216,7 @@ STORE_SETTINGS = {
     "COMMENT_ATTACHMENT_ROOT": "/app/projects/.kicad-prism/comment-attachments",
     "PRISM_JOB_ARTIFACT_ROOT": "/app/projects/.kicad-prism",
 }
-# A file changed this recently is read again by the second pass: a rewrite within
+# A file changed this recently is read again by the next pass: a rewrite within
 # the clock's resolution would otherwise look unchanged.
 SETTLED_SECONDS = 5
 SPOOL_BYTES = 64 * 1024 * 1024
@@ -672,16 +679,9 @@ def extract_all(handle: tarfile.TarFile, target: Path) -> None:
         handle.extractall(target)
 
 
-def archive_directory(source: Path, target: Path, *, prune_regenerable: bool) -> None:
-    def keep(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-        if prune_regenerable and is_regenerable(info.name):
-            return None
-        return info
-
-    # Level 6, not tarfile's 9: about half the CPU for a few percent more
-    # bytes, and on a cold backup this runs while Prism is stopped.
+def archive_directory(source: Path, target: Path) -> None:
     with tarfile.open(target, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive:
-        archive.add(source, arcname=".", filter=keep)
+        archive.add(source, arcname=".")
 
 
 def refuse_moved_stores(config: dict) -> None:
@@ -810,6 +810,132 @@ def add_missing_files(stores: Path, projects: Path, staging: Path) -> list[str]:
             if os.path.getsize(source) != os.path.getsize(target / name):
                 differing.append(os.path.relpath(source, unpacked).replace(os.sep, "/"))
     return sorted(differing)
+
+
+class _Hashed:
+    """A reader that hashes what passes through it."""
+
+    def __init__(self, source: BinaryIO) -> None:
+        self.source, self.digest = source, hashlib.sha256()
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self.source.read(size)
+        self.digest.update(chunk)
+        return chunk
+
+
+class ProjectCopy:
+    """Project storage, copied into one spool file while Prism runs.
+
+    Each pass reads only what changed since the one before. The last pass runs
+    with Prism stopped and alone decides what is archived, so a file that was
+    removed meanwhile, such as a Git lock, is not in the archive. Nothing is
+    compressed until ``write``, after Prism is back.
+    """
+
+    def __init__(self, projects: Path, spool: Path) -> None:
+        self.projects = projects
+        self.spool = spool.open("w+b")
+        # Member name -> version, tar header, place in the spool, SHA-256.
+        self.copied: dict[str, tuple[tuple[int, ...], tarfile.TarInfo, int, str]] = {}
+        self.members: list[tuple[tarfile.TarInfo, int, str]] = []
+        self.unsettled: list[str] = []
+        self._headers = tarfile.open(fileobj=io.BytesIO(), mode="w")
+
+    def _walk(self, final: bool) -> Iterator[str]:
+        def failed(error: OSError) -> None:
+            if final and (not isinstance(error, FileNotFoundError) or _still_listed(str(error.filename))):
+                raise error
+
+        yield "."
+        for folder, folders, names in os.walk(self.projects, onerror=failed):
+            inside = os.path.relpath(folder, self.projects).replace(os.sep, "/")
+            prefix = "./" if inside == "." else f"./{inside}/"
+            folders[:] = sorted(name for name in folders if not is_regenerable(prefix + name))
+            yield from (prefix + name for name in folders)
+            yield from (prefix + name for name in sorted(names) if not is_regenerable(prefix + name))
+
+    @staticmethod
+    def _version(found: os.stat_result) -> tuple[int, ...]:
+        # The change time and the file number catch a file swapped for another one
+        # of the same size whose modification time was kept.
+        return (found.st_size, found.st_mtime_ns, found.st_ctime_ns, found.st_ino, found.st_mode)
+
+    def _header(self, name: str) -> tarfile.TarInfo | None:
+        # Without this, tarfile records a second hard link to a file as a link to
+        # the first, which the last pass may have dropped.
+        self._headers.inodes.clear()
+        return self._headers.gettarinfo(str(self.projects / name), arcname=name)
+
+    def _read(self, name: str) -> bool:
+        """Copy one file; return whether it stayed the same meanwhile."""
+        path = self.projects / name
+        started = time.time()
+        version = self._version(os.lstat(path))
+        header = self._header(name)
+        place = self.spool.seek(0, os.SEEK_END)
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while chunk := source.read(1024 * 1024):
+                digest.update(chunk)
+                try:
+                    self.spool.write(chunk)
+                except OSError as error:
+                    raise BackupError(f"Could not write to the staging folder: {error}") from error
+        header.size = self.spool.tell() - place
+        settled = started - max(version[1], version[2]) / 1e9 > SETTLED_SECONDS
+        self.copied[name] = (version if settled else (), header, place, digest.hexdigest())
+        return self._version(os.lstat(path)) == version
+
+    def update(self, *, final: bool = False) -> int:
+        """Copy every new or changed file; return how many."""
+        self.members, self.unsettled, count = [], [], 0
+        for name in self._walk(final):
+            path = self.projects / name
+            try:
+                found = os.lstat(path)
+                if not stat.S_ISREG(found.st_mode):
+                    header = self._header(name) if final else None
+                    if header is not None:
+                        self.members.append((header, 0, ""))
+                    continue
+                known = self.copied.get(name)
+                if known is None or known[0] != self._version(found):
+                    count += 1
+                    if not self._read(name) and final and not self._read(name) and not self._read(name):
+                        self.unsettled.append(name)
+                if final:
+                    self.members.append(self.copied[name][1:])
+            except OSError as error:
+                # While Prism runs a file may be locked or half gone. The last
+                # pass meets it again, and there only a removed one is no error.
+                self.copied.pop(name, None)
+                if final and (not isinstance(error, FileNotFoundError) or _still_listed(str(path))):
+                    raise
+        return count
+
+    def write(self, target: Path, checksums: Path) -> None:
+        """Pack what the last pass found, and list each file's SHA-256 as ``sha256sum`` does."""
+        with tarfile.open(target, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive, checksums.open(
+            "w", encoding="utf-8", errors="surrogateescape", newline="\n"
+        ) as listing:
+            for header, place, digest in self.members:
+                if not digest:
+                    archive.addfile(header)
+                    continue
+                self.spool.seek(place)
+                content = _Hashed(self.spool)
+                archive.addfile(header, content)
+                if content.digest.hexdigest() != digest:
+                    raise BackupError(
+                        f"{header.name} came back from the staging folder different from what was written. "
+                        "Check this host's memory and disk."
+                    )
+                escaped = header.name.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+                listing.write(f"{'' if escaped == header.name else chr(92)}{digest}  {escaped}\n")
+
+    def close(self) -> None:
+        self.spool.close()
 
 
 def staging_directory(near: Path, purpose: str) -> tempfile.TemporaryDirectory:
@@ -990,36 +1116,45 @@ def create(args: argparse.Namespace) -> int:
         tui.warn("Hot backup: the database and the files may not describe one moment.")
     elif not services:
         tui.warn("No application services found; capturing without pausing anything.")
-    else:
-        tui.note("Stopping the application so the dump and the files agree")
-        tui.hint("PostgreSQL stays up. Use --hot to skip, without the guarantee.")
-        if run(compose + ["stop", *services], root).returncode != 0:
-            raise BackupError("Could not stop the application services.")
-        stopped = services
 
     partial = output.with_name(output.name + ".partial")
     restart_failed = False
-    with staging_directory(output.parent, "backup") as staging_name:
+    with staging_directory(output.parent, "backup") as staging_name, contextlib.ExitStack() as cleanup:
         staging = Path(staging_name)
-        # Only the dump and the payload directories need the pause. Hashing
-        # and writing the outer archive happen after the restart.
+
         def dump() -> None:
             tui.note("Dumping PostgreSQL")
             dump_database(compose, root, env, staging / DUMP_NAME)
             tui.ok(f"{DUMP_NAME}", f"{(staging / DUMP_NAME).stat().st_size / 1e6:.1f} MB")
 
+        spool = staging / "projects.spool"
+        copy = None if quick else ProjectCopy(projects, spool)
+        if copy is not None:
+            # Windows cannot remove the staging folder while the spool is open.
+            cleanup.callback(copy.close)
+        paused_at = 0.0
         try:
             tui.write()
             if quick:
                 capture_quick(projects, staging, dump)
             else:
+                if not args.hot and services:
+                    tui.note("Copying project storage while Prism runs")
+                # The first pass takes long enough for much to change; the second
+                # leaves the pause only the last moments.
+                tui.ok("first pass", f"{copy.update()} files")
+                tui.ok("second pass", f"{copy.update()} new or changed")
+                if not args.hot and services:
+                    tui.note("Stopping the application so the dump and the files agree")
+                    tui.hint("PostgreSQL stays up. Use --hot to skip, without the guarantee.")
+                    paused_at, stopped = time.monotonic(), services
+                    if run(compose + ["stop", *services], root).returncode != 0:
+                        raise BackupError("Could not stop the application services.")
                 dump()
-
-            for name, relative in payloads:
-                source = root / relative
-                target = staging / f"{name}.tar.gz"
-                archive_directory(source, target, prune_regenerable=(name == "projects"))
-                tui.ok(f"{name}.tar.gz", f"{target.stat().st_size / 1e6:.1f} MB from {relative}")
+                tui.ok("last pass", f"{copy.update(final=True)} new or changed")
+                for name, relative in payloads:
+                    if name != "projects":
+                        archive_directory(root / relative, staging / f"{name}.tar.gz")
 
             versions = schema_versions(compose, root, env)
         finally:
@@ -1032,7 +1167,19 @@ def create(args: argparse.Namespace) -> int:
                         "Could not restart the application services.",
                         "Inspect the service logs and start them by hand.",
                     )
+                else:
+                    tui.ok("Application started", f"stopped for {time.monotonic() - paused_at:.0f} s")
                 tui.write()
+
+        if copy is not None:
+            tui.note("Packing project storage")
+            for name in copy.unsettled[:20]:
+                tui.warn(f"{name} kept changing while it was read; something other than Prism writes to it.")
+            copy.write(staging / "projects.tar.gz", staging / FILE_LIST_NAME)
+            copy.close()
+            spool.unlink()
+            for name, relative in payloads:
+                tui.ok(f"{name}.tar.gz", f"{(staging / f'{name}.tar.gz').stat().st_size / 1e6:.1f} MB from {relative}")
 
         if versions:
             tui.ok(
@@ -1520,7 +1667,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.handler(args))
-    except BackupError as error:
+    except (BackupError, OSError) as error:
+        # A restore reports the failures it can explain itself; for any other the
+        # traceback says how far it got.
+        if isinstance(error, OSError) and args.command == "restore":
+            raise
         tui.write()
         tui.fail(str(error))
         return 1

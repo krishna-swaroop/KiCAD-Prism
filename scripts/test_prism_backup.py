@@ -88,13 +88,16 @@ class ArchiveShapeTests(unittest.TestCase):
                 path.write_text("x", encoding="utf-8")
 
             target = Path(tmp) / "projects.tar.gz"
-            prism_backup.archive_directory(root, target, prune_regenerable=True)
+            copy = prism_backup.ProjectCopy(root, Path(tmp) / "spool")
+            copy.update(final=True)
+            copy.write(target, Path(tmp) / "list")
+            copy.close()
 
             names = member_names(target)
             self.assertIn(".kicad-prism/components/symbols/a.kicad_sym", names)
             self.assertIn("Board/Board.kicad_pcb", names)
             self.assertIn(".kicad-prism/artifacts/objects/sha256/ab/cd/abcd", names)
-            self.assertNotIn(".kicad-prism/bundles/project/scene.glb", names)
+            self.assertFalse([name for name in names if name.startswith(".kicad-prism/bundles")])
 
     def test_ssh_payload_keeps_everything(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -103,7 +106,7 @@ class ArchiveShapeTests(unittest.TestCase):
             (root / "id_ed25519").write_text("key", encoding="utf-8")
             target = Path(tmp) / "ssh.tar.gz"
 
-            prism_backup.archive_directory(root, target, prune_regenerable=False)
+            prism_backup.archive_directory(root, target)
 
             self.assertIn("id_ed25519", member_names(target))
 
@@ -390,7 +393,7 @@ class RestoreStageTests(unittest.TestCase):
             source = Path(tmp) / f"src-{name}"
             source.mkdir()
             (source / "restored.txt").write_text("restored", encoding="utf-8")
-            prism_backup.archive_directory(source, staging / f"{name}.tar.gz", prune_regenerable=False)
+            prism_backup.archive_directory(source, staging / f"{name}.tar.gz")
         (staging / "env").write_text("POSTGRES_DB=kicad_prism\n", encoding="utf-8")
         checksums = {path.name: prism_backup.sha256_file(path) for path in staging.iterdir()}
         manifest = {"schema": prism_backup.MANIFEST_SCHEMA, "created_at": "now", "checksums": checksums}
@@ -834,7 +837,7 @@ def make_deployment(tmp: str) -> Path:
 
 class CreateTests(unittest.TestCase):
     def _create(self, root: Path, output: Path, *, failing: set[str] | None = None, quick: bool = False,
-                during_dump=lambda: None):
+                during_dump=lambda: None, before_stop=lambda: None, hot: bool = False):
         failing_verbs = failing or set()
         calls: list[list[str]] = []
         staging_dirs: list[str] = []
@@ -848,6 +851,8 @@ class CreateTests(unittest.TestCase):
             calls.append(command)
             verb = compose_verb(command)
             stdout = b""
+            if verb == "stop":
+                before_stop()
             if verb == "config" and "--format" in command:
                 stdout = full_config_json(root)
             elif verb == "config":
@@ -871,7 +876,7 @@ class CreateTests(unittest.TestCase):
                 kwargs["stdout"].write(b"caddy-volume")
             return subprocess.CompletedProcess(command, 0, stderr=b"")
 
-        args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=False, quick=quick)
+        args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=hot, quick=quick)
         out = io.StringIO()
         with patch.object(prism_backup, "run", fake_run), patch.object(
             prism_backup.subprocess, "run", fake_subprocess_run
@@ -930,6 +935,229 @@ class CreateTests(unittest.TestCase):
             verify_args = argparse.Namespace(archive=output)
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(prism_backup.verify(verify_args), 0)
+
+
+class ShortPauseTests(unittest.TestCase):
+    """Files are copied while Prism runs; the archive must still be what is there once it has stopped."""
+
+    _create = CreateTests._create
+
+    def _write(self, root: Path, relative: str, text: str, *, age: float = 3600) -> Path:
+        path = root / "data/projects" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        stamp = time.time() - age
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def _unpack(self, output: Path, tmp: str) -> Path:
+        unpacked = Path(tmp) / "unpacked"
+        with tarfile.open(output, "r:gz") as outer:
+            prism_backup.extract_all(outer, unpacked / "outer")
+        with tarfile.open(unpacked / "outer/projects.tar.gz", "r:gz") as inner:
+            names = inner.getnames()
+            self.assertEqual(len(names), len(set(names)), "each name is archived once")
+            prism_backup.extract_all(inner, unpacked / "projects")
+        return unpacked / "projects"
+
+    def _tree(self, folder: Path) -> dict[str, str | None]:
+        return {
+            path.relative_to(folder).as_posix(): (
+                f"-> {os.readlink(path)}" if path.is_symlink() else None if path.is_dir() else path.read_text()
+            )
+            for path in folder.rglob("*")
+            if not prism_backup.is_regenerable(path.relative_to(folder).as_posix())
+        }
+
+    def test_the_archive_is_what_is_there_once_prism_has_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            projects = root / "data/projects"
+            for name in ("same", "edited", "removed", "becomes-a-folder", "folder/inside", "gone/all/of/it"):
+                self._write(root, f"Board/{name}", "one")
+            self._write(root, "Board/.git/index.lock", "")
+            (projects / "Board/empty").mkdir()
+            (projects / "Board/link").symlink_to("same")
+
+            def prism_works() -> None:
+                self._write(root, "Board/edited", "a longer text", age=0)
+                self._write(root, "Board/added/deep", "new", age=0)
+                (projects / "Board/removed").unlink()
+                (projects / "Board/.git/index.lock").unlink()
+                shutil.rmtree(projects / "Board/gone")
+                (projects / "Board/becomes-a-folder").unlink()
+                self._write(root, "Board/becomes-a-folder/x", "x")
+                shutil.rmtree(projects / "Board/folder")
+                self._write(root, "Board/folder", "now a file")
+                (projects / "Board/link").unlink()
+                (projects / "Board/link").symlink_to("edited")
+
+            code, calls, _, _ = self._create(root, output, before_stop=prism_works)
+            self.assertEqual(code, 0)
+            expected = self._tree(projects)
+            self.assertIn("Board/added/deep", expected)
+            self.assertEqual(self._tree(self._unpack(output, tmp)), expected)
+            verbs = [compose_verb(call) for call in calls]
+            dumped = next(i for i, call in enumerate(calls) if "pg_dump" in call)
+            self.assertLess(verbs.index("stop"), dumped)
+            self.assertLess(dumped, verbs.index("start"))
+
+    def test_only_changes_are_read_during_the_pause(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            for path in [*(root / "data/projects").rglob("*")]:
+                os.utime(path, (1, 1))
+            for number in range(20):
+                self._write(root, f"Board/{number}", "x")
+            paused, read = [], []
+            real_read = prism_backup.ProjectCopy._read
+
+            def recording(copy, name):
+                if paused:
+                    read.append(name)
+                return real_read(copy, name)
+
+            def stopping() -> None:
+                paused.append(True)
+                self._write(root, "Board/7", "changed")
+
+            # A file's change time cannot be set back, so let these count as settled.
+            with patch.object(prism_backup, "SETTLED_SECONDS", -1), \
+                    patch.object(prism_backup.ProjectCopy, "_read", recording):
+                self._create(root, output, before_stop=stopping)
+            self.assertEqual(read, ["./Board/7"])
+
+    def test_a_swap_that_keeps_size_and_time_is_noticed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            path = self._write(root, "Board/a", "one")
+            stamp = path.stat().st_mtime_ns
+
+            def swap() -> None:
+                other = self._write(root, "Board/b", "two")
+                os.utime(other, ns=(stamp, stamp))
+                other.replace(path)
+
+            with patch.object(prism_backup, "SETTLED_SECONDS", -1):
+                self._create(root, output, before_stop=swap)
+            self.assertEqual((self._unpack(output, tmp) / "Board/a").read_text(), "two")
+
+    def test_a_rewrite_within_the_clocks_resolution_is_read_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            path = self._write(root, "Board/a", "one", age=0)
+            coarse = staticmethod(lambda found: (found.st_size, int(found.st_mtime) * 10**9, 0))
+
+            def rewrite() -> None:
+                stamp = path.stat().st_mtime_ns
+                path.write_text("two", encoding="utf-8")
+                os.utime(path, ns=(stamp, stamp))
+
+            with patch.object(prism_backup.ProjectCopy, "_version", coarse):
+                self._create(root, output, before_stop=rewrite)
+            self.assertEqual((self._unpack(output, tmp) / "Board/a").read_text(), "two")
+
+    def test_a_locked_file_waits_for_the_last_pass_and_is_an_error_only_there(self) -> None:
+        real_open = Path.open
+        for released in (True, False):
+            with self.subTest(released=released), tempfile.TemporaryDirectory() as tmp:
+                root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+                self._write(root, "Board/locked", "content")
+                stopped: list[bool] = []
+
+                def open_(path, *args, released=released, stopped=stopped, **kwargs):
+                    if path.name == "locked" and not (stopped and released):
+                        raise PermissionError(13, "in use", str(path))
+                    return real_open(path, *args, **kwargs)
+
+                with patch.object(Path, "open", open_):
+                    if released:
+                        self._create(root, output, before_stop=lambda s=stopped: s.append(True))
+                    else:
+                        with self.assertRaises(PermissionError):
+                            self._create(root, output)
+                        self.assertEqual([p.name for p in Path(tmp).iterdir()], ["deploy"], "nothing left over")
+                if released:
+                    self.assertEqual((self._unpack(output, tmp) / "Board/locked").read_text(), "content")
+
+    def test_prism_is_started_again_whatever_fails_during_the_pause(self) -> None:
+        def broken() -> None:
+            raise prism_backup.BackupError("dump failed")
+
+        for failing in ({"stop"}, set()):
+            with self.subTest(failing=failing), tempfile.TemporaryDirectory() as tmp:
+                seen: list[list[str]] = []
+                real = subprocess.CompletedProcess
+
+                def recording(command, *args, seen=seen, real=real, **kwargs):
+                    seen.append(command)
+                    return real(command, *args, **kwargs)
+
+                with patch.object(subprocess, "CompletedProcess", recording), \
+                        self.assertRaises(prism_backup.BackupError):
+                    self._create(make_deployment(tmp), Path(tmp) / "out.tar.gz", failing=failing, during_dump=broken)
+                self.assertEqual(compose_verb(seen[-1]), "start")
+
+    def test_a_full_staging_disk_fails_before_prism_is_stopped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_deployment(tmp)
+            stopped: list[bool] = []
+            real_init = prism_backup.ProjectCopy.__init__
+
+            def init(copy, *args):
+                real_init(copy, *args)
+                spool = copy.spool
+
+                class Full:
+                    seek, tell, close = spool.seek, spool.tell, spool.close
+
+                    def write(self, _chunk):
+                        raise OSError(28, "No space left on device")
+
+                copy.spool = Full()
+
+            with patch.object(prism_backup.ProjectCopy, "__init__", init), \
+                    self.assertRaisesRegex(prism_backup.BackupError, "No space left"):
+                self._create(root, Path(tmp) / "out.tar.gz", before_stop=lambda: stopped.append(True))
+            self.assertFalse(stopped)
+
+    def test_damage_in_the_staging_folder_is_noticed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "projects"
+            root.mkdir()
+            (root / "a").write_text("content", encoding="utf-8")
+            copy = prism_backup.ProjectCopy(root, Path(tmp) / "spool")
+            self.addCleanup(copy.close)
+            copy.update(final=True)
+            copy.spool.seek(3)
+            copy.spool.write(b"X")
+            with self.assertRaisesRegex(prism_backup.BackupError, "memory and disk"):
+                copy.write(Path(tmp) / "out", Path(tmp) / "list")
+
+    def test_every_file_has_its_checksum_and_hard_links_are_whole_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            os.link(self._write(root, "Board/a", "shared"), root / "data/projects/Board/b")
+            self._write(root, "Board/c", "after the link")
+            self._create(root, output)
+            projects = self._unpack(output, tmp)
+            lines = (projects.parent / "outer" / prism_backup.FILE_LIST_NAME).read_text().splitlines()
+            listed = {name: digest for digest, name in (line.split("  ", 1) for line in lines)}
+            self.assertEqual(
+                listed,
+                {f"./{p.relative_to(projects).as_posix()}": prism_backup.sha256_file(p)
+                 for p in projects.rglob("*") if p.is_file()},
+            )
+            self.assertEqual(set(self._tree(root / "data/projects")), set(self._tree(projects)))
+            self.assertIn("./Board/c", listed)
+
+    def test_hot_never_stops_prism_and_has_what_the_dump_lists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, output = make_deployment(tmp), Path(tmp) / "out.tar.gz"
+            _, calls, _, _ = self._create(
+                root, output, hot=True, during_dump=lambda: self._write(root, "Board/late", "late", age=0))
+            self.assertFalse({"stop", "start"} & {compose_verb(call) for call in calls})
+            self.assertEqual((self._unpack(output, tmp) / "Board/late").read_text(), "late")
 
 
 class QuickBackupTests(unittest.TestCase):
