@@ -434,6 +434,69 @@ class RestoreStageTests(unittest.TestCase):
             code = prism_backup.restore(args)
         return code, compose_calls, pg_calls, output.getvalue()
 
+    def _damaging(self, times: int, name: str = "Board.kicad_pcb"):
+        """Flip one bit of ``name`` after each of the first ``times`` extractions."""
+        real, left = prism_backup.extract_all, [times]
+
+        def extract(handle, target, members=None):
+            real(handle, target, members)
+            for path in Path(target).rglob(name):
+                if left[0]:
+                    left[0] -= 1
+                    content = bytearray(path.read_bytes())
+                    content[0] ^= 1
+                    path.write_bytes(bytes(content))
+
+        return patch.object(prism_backup, "extract_all", extract)
+
+    def test_a_file_damaged_while_it_is_unpacked_is_written_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source, unpacked = Path(tmp) / "source", Path(tmp) / "unpacked"
+            for name in ("Board.kicad_pcb", "other", "empty"):
+                source.mkdir(exist_ok=True)
+                (source / name).write_text("" if name == "empty" else name, encoding="utf-8")
+            prism_backup.archive_directory(source, Path(tmp) / "payload")
+            with self._damaging(2), contextlib.redirect_stdout(io.StringIO()) as out:
+                prism_backup.unpack_checked(Path(tmp) / "payload", unpacked)
+            self.assertEqual({p.name: p.read_text() for p in unpacked.iterdir()},
+                             {"Board.kicad_pcb": "Board.kicad_pcb", "other": "other", "empty": ""})
+            self.assertIn("Board.kicad_pcb is not what the archive holds", out.getvalue())
+            self.assertNotIn("other is not", out.getvalue())
+
+    def test_read_only_files_do_not_stop_a_swap_or_a_second_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            live, incoming = Path(tmp) / "live", Path(tmp) / ".live.incoming"
+            for folder in (live, prism_backup.previous_directory(live), incoming):
+                folder.mkdir()
+                (folder / "object").write_text(folder.name, encoding="utf-8")
+                (folder / "object").chmod(0o444)
+            prism_backup.swap_directory(incoming, live)
+            self.assertEqual((live / "object").read_text(), ".live.incoming")
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["live"])
+            (live / "object").chmod(0o666)  # so that Windows can remove the test's folder
+
+    def test_truncated_longer_and_missing_files_are_all_noticed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            source.mkdir()
+            for name in ("short", "long", "missing", "fine"):
+                (source / name).write_text("content", encoding="utf-8")
+            prism_backup.archive_directory(source, Path(tmp) / "payload")
+            (source / "short").write_text("conten", encoding="utf-8")
+            (source / "long").write_text("content!", encoding="utf-8")
+            (source / "missing").unlink()
+            self.assertEqual(prism_backup.damaged_files(Path(tmp) / "payload", source), ["./long", "./missing", "./short"])
+
+    def test_a_restore_that_cannot_write_a_file_right_replaces_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            live = {p: p.read_bytes() for p in (root / "data").rglob("*") if p.is_file()}
+            name = next(iter(tarfile.open(fileobj=io.BytesIO(
+                tarfile.open(archive).extractfile("projects.tar.gz").read())).getnames()[-1:])).rpartition("/")[2]
+            with self._damaging(99, name), self.assertRaisesRegex(prism_backup.BackupError, "nothing was replaced"):
+                self._restore(root, archive, failing=set())
+            self.assertEqual({p: p.read_bytes() for p in live}, live)
+
     def test_a_project_name_of_another_installation_is_refused_before_anything_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, archive = self._deployment(tmp)
