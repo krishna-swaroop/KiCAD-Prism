@@ -3,13 +3,7 @@ import {
     DESIGN_COMPARE_RESULT_SCHEMA,
     type DesignCompareResultA1,
 } from "./design-compare-result";
-import {
-    isLegacyResult,
-    readLegacyResult,
-    type LegacyResult,
-} from "./legacy-v3-result";
 import type {
-    DesignCompareBundle,
     DesignCompareBundleV2,
     DesignCompareReadiness,
     DesignCompareResult,
@@ -20,15 +14,11 @@ import type {
 /**
  * What the design-compare job route returns:
  * - `prism-kicad compare`'s result, inline while fabrication builds, then a v2
- *   manifest of one sidecar per tab;
- * - the legacy path's v3 result, inline while late domains build, then a v1
- *   manifest.
+ *   manifest of one sidecar per tab.
  */
 export type DesignComparePayload =
     | (DesignCompareResultA1 & { readiness?: DesignCompareReadiness })
-    | DesignCompareBundleV2
-    | LegacyResult
-    | DesignCompareBundle;
+    | DesignCompareBundleV2;
 
 /** The review document's tabs, each a v2 sidecar under its own key. */
 const RESULT_TABS = [
@@ -39,15 +29,6 @@ const RESULT_TABS = [
     "stackup",
     "routeMetrics",
     "projectDiff",
-] as const;
-
-const LEGACY_SIDECARS = [
-    "core",
-    "schematic",
-    "pcb",
-    "bom",
-    "stackup",
-    "document_diff",
 ] as const;
 
 async function fetchSidecar(
@@ -118,31 +99,6 @@ async function hydrateManifest(
     };
 }
 
-async function hydrateLegacyManifest(
-    manifest: DesignCompareBundle,
-    signal: AbortSignal | undefined,
-): Promise<DesignCompareResult> {
-    const [sidecars, fabrication] = await Promise.all([
-        Promise.all(LEGACY_SIDECARS.map(async (name) =>
-            [name, await fetchSidecar(manifest.sidecars, name, signal)] as const)),
-        fetchFabrication(manifest.sidecars, signal),
-    ]);
-    const parts = Object.fromEntries(sidecars) as Record<
-        (typeof LEGACY_SIDECARS)[number],
-        unknown
-    >;
-    const legacy = {
-        ...(parts.core as Pick<LegacyResult, "files" | "readiness">),
-        schematic: parts.schematic,
-        pcb: parts.pcb,
-        bom: parts.bom,
-        stackup: parts.stackup,
-        document_diff: parts.document_diff,
-        fabrication,
-    } as LegacyResult;
-    return readLegacyResult(legacy, { sidecarUrls: sidecarUrls(manifest.sidecars) });
-}
-
 export type HydrateOptions = {
     signal?: AbortSignal;
     /**
@@ -158,15 +114,13 @@ export async function hydrateDesignComparePayload(
     payload: DesignComparePayload,
     { signal, completed = true }: HydrateOptions = {},
 ): Promise<DesignCompareResult | null> {
-    switch (payload.schema) {
+    const schema = (payload as { schema?: string }).schema;
+    switch (schema) {
         case DESIGN_COMPARE_RESULT_SCHEMA:
             return payload as DesignCompareResult;
         case "prism.design_compare_bundle_v2":
             return completed ? hydrateManifest(payload as DesignCompareBundleV2, signal) : null;
-        case "prism.design_compare_bundle_v1":
-            return completed ? hydrateLegacyManifest(payload as DesignCompareBundle, signal) : null;
         default:
-            if (isLegacyResult(payload)) return readLegacyResult(payload as LegacyResult);
-            throw new Error(`Unknown comparison result schema: ${String(payload.schema)}`);
+            throw new Error(`Unknown comparison result schema: ${String(schema)}`);
     }
 }

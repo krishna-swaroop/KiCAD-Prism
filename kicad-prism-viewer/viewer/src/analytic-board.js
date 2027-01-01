@@ -21,6 +21,7 @@ import { rasterizeBoardClip } from "./analytic-clip.js";
 import { maskSteps, stepKey } from "./analytic-prepare.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
 import { AnalyticRenderer } from "./analytic-renderer.js";
+import { ARROW_INSTANCE_BYTES } from "./analytic-shaders.js";
 import { holeCentres } from "./net-layers.js";
 
 /**
@@ -153,8 +154,15 @@ export async function attachAnalyticPack({
   const written = cacheIdentity && toWrite.size ? writeLowered(cache.store, cacheIdentity, toWrite) : Promise.resolve();
   const lowerMs = performance.now() - started;
   lap("lower");
+  const releaseOnDispose = (analytic = null) => {
+    analytic?.destroy();
+    if (local && local !== pack) local.free();
+    if (!openPack) pack.free();
+    return null;
+  };
   // Compiled off the frame since boot (main.js); a no-op once they are cached.
   await AnalyticRenderer.prewarm(renderer);
+  if (renderer.disposed) return releaseOnDispose();
   const analytic = new AnalyticRenderer(renderer);
   analytic.setSlices(slices);
   lap("slices");
@@ -164,6 +172,7 @@ export async function attachAnalyticPack({
   // The board clip, from the same outline (V2a; analytic-clip.js).
   const clipMask = rasterizeBoardClip(outline);
   const barrels = await pack.barrels();
+  if (renderer.disposed) return releaseOnDispose(analytic);
   analytic.setBarrels(planBarrels(pack.header, barrels, slices, outline));
   analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
   analytic.setBoardClipMask(clipMask);
@@ -177,6 +186,7 @@ export async function attachAnalyticPack({
   // Net glow and isolation read each operation's viewer net.
   // Per pack, not per slice: a later phase passes the first one's.
   const netIndices = knownNetIds ? null : await pack.netIndices?.();
+  if (renderer.disposed) return releaseOnDispose(analytic);
   const netIds = knownNetIds || operationNetIds(netIndices ? { header: pack.header, netIndices: () => netIndices } : pack, nets);
   analytic.setOperationNets(netIds);
   lap("nets");
@@ -200,7 +210,7 @@ export async function attachAnalyticPack({
   lap("features");
   if (local && local !== pack) local.free();
   // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered };
+  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, barrelWords: barrels.words, lowered };
 }
 
 /**
@@ -349,8 +359,6 @@ export function netIdByName(nets, name) {
   return net ? Number(net.id) || 0 : 0;
 }
 
-/** Bytes per arrow (see ANALYTIC_ARROW_SHADER). */
-const ARROW_BYTES = 48;
 /** Arrows across the board's longer side. */
 export const ARROWS_ACROSS = 70;
 /** Arrows lie this far off their copper face (m), toward the eye side. */
@@ -400,11 +408,11 @@ export function planArrows(slices, rastersX, rastersY, { spacingMm = null, floor
   const max = sizes.length ? sizes[sizes.length - 1] : 0;
   const reference = sizes.length ? sizes[Math.min(sizes.length - 1, Math.floor(ARROW_REFERENCE_QUANTILE * sizes.length))] : 0;
   const kept = samples.filter((s) => s.size >= floor * reference);
-  const data = new ArrayBuffer(kept.length * ARROW_BYTES);
+  const data = new ArrayBuffer(kept.length * ARROW_INSTANCE_BYTES);
   const floats = new Float32Array(data);
   const words = new Uint32Array(data);
   kept.forEach((s, i) => {
-    const at = i * (ARROW_BYTES / 4);
+    const at = i * (ARROW_INSTANCE_BYTES / 4);
     const [a, b] = s.face.offsetLayers || [s.face.layerId, s.face.layerId];
     const lift = s.face.bottom ? -ARROW_LIFT_M : ARROW_LIFT_M;
     const share = Math.min(1, s.size / reference);
@@ -516,4 +524,34 @@ export async function viaOperations({ pack, barrelOperations }) {
   const operations = [...barrelOperations];
   const bindings = await Promise.all(operations.map((op) => Promise.resolve().then(() => pack.binding(op)).catch(() => null)));
   return new Set(operations.filter((_, index) => bindings[index]?.source_kind === "via"));
+}
+
+/**
+ * The component references with a pad on `net`: asks the pack in one batched
+ * call when `pack.netParts` is present, otherwise falls back to per-operation
+ * `binding(op)` reads (skipping any that fail).
+ */
+export async function netPartLookup(analytic, net) {
+  const ids = analytic.netIds;
+  if (typeof analytic.pack?.netParts === "function") {
+    let count = 0;
+    for (let op = 0; op < ids.length; op += 1) if (ids[op] === net) count += 1;
+    if (!count) return new Set();
+    const matched = new Uint32Array(count);
+    for (let op = 0, at = 0; op < ids.length; op += 1) if (ids[op] === net) matched[at++] = op;
+    try {
+      return new Set(await analytic.pack.netParts(matched));
+    } catch {
+      return new Set();
+    }
+  }
+  const asks = [];
+  for (let op = 0; op < ids.length; op += 1) {
+    if (ids[op] === net) asks.push(Promise.resolve().then(() => analytic.pack.binding(op)).catch(() => null));
+  }
+  const parts = new Set();
+  for (const binding of await Promise.all(asks)) {
+    if (binding?.refdes && binding.pad_number !== undefined && binding.pad_number !== "") parts.add(String(binding.refdes));
+  }
+  return parts;
 }

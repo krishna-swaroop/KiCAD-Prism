@@ -1,47 +1,48 @@
 import type { RunResult } from "../../run-overlay";
+import type { DcChecks, Verdict } from "../../suite/summaries";
 import type { SimSetup } from "../../types";
+
+import { dcAnalysis } from "../settings";
 
 import { netLeaf } from "../board-index";
 
-/**
- * What the Results tab shows, from a run's result and its frozen setup: rails
- * with their budgets, loads against them, converters, inputs and headline
- * numbers. The layout adapts to `shape`.
- */
+import { orderedLoads, partOfLoad } from "./checks-model";
 
-/** A load's drop budget, as a share of its rail's voltage, when the rail sets no tolerance. */
-export const DEFAULT_BUDGET_SHARE = 0.05;
-
-export type SetupShape = "tree" | "multi" | "rail";
+/** What the DC drop results show, from a run's result and its frozen setup: rails with their loads against the tree's limits, converters, inputs and losses. */
 
 export interface LoadRow {
+    /** The load's id, or the converter's that draws from the rail. */
     id: string;
-    component?: string;
-    rail?: string;
-    railNet?: string;
-    nominalV?: number;
-    /** The current the setup draws. */
+    part?: string;
+    rail: string;
+    /** What the setup draws; of a converter, what the run found. */
     currentA?: number;
+    voltageV: number;
     dropV: number;
     supplyV?: number;
     returnV?: number;
-    budgetV?: number;
-    /** Drop over budget; above 1 fails. */
-    share?: number;
+    limitV?: number;
+    /** The least voltage allowed, where that is what the tree gives. */
+    minV?: number;
+    marginV?: number;
+    verdict: Verdict;
+    worstPin?: string;
 }
 
 export interface RailRow {
     id: string;
     net: string;
     voltageV: number;
-    budgetV: number;
-    budgetFromTolerance: boolean;
     currentA: number;
     copperLossW?: number;
     maxJ?: number;
+    /** Nearest its limit first. */
     loads: LoadRow[];
     worst?: LoadRow;
 }
+
+/** A place to show on the board. */
+export interface Focus { component?: string; net?: string }
 
 export interface ConverterRow {
     id: string;
@@ -69,83 +70,53 @@ export interface InputRow {
 }
 
 export interface ResultsModel {
-    shape: SetupShape;
     rails: RailRow[];
-    /** Worst share of budget first. */
-    loads: LoadRow[];
     converters: ConverterRow[];
     inputs: InputRow[];
     inputW: number;
-    converterLossW: number;
-    copperLossW?: number;
-    /** Power reaching the loads over power in. */
-    efficiency?: number;
-    peakJ?: { value: number; net?: string };
-    worst?: LoadRow;
     /** Return nets (GND) the run solved, with their loss. */
     returns: { net: string; copperLossW: number; maxJ: number }[];
+    checks: DcChecks;
 }
 
+const NO_CHECKS: DcChecks = { loads: [], budgets: [], hot_spots: [], vias: [], findings: [] };
+
 type Summary = NonNullable<RunResult["summary"]>;
-type NetResult = { net: string; copper_loss_w: number; max_current_density_a_per_m2: number };
 
 const refOf = (ref?: string) => (ref ? ref.slice(ref.indexOf(":") + 1) : undefined);
 
 export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId: string): ResultsModel {
     const summary: Summary = result.summary ?? { loads: [], sources: [], probes: [] };
-    const analysis = setup.analyses.find((item) => item.id === analysisId) ?? setup.analyses[0];
-    const solved = new Set(analysis?.rails ?? []);
-    const nets = new Map(((summary as { nets?: NetResult[] }).nets ?? []).map((item) => [item.net, item]));
+    const checks = summary.checks ?? NO_CHECKS;
+    const analysis = setup.analyses.find((item) => item.id === analysisId) ?? dcAnalysis(setup);
+    const solved = new Set(analysis && "rails" in analysis ? (analysis.rails as string[]) : []);
+    const nets = new Map((summary.nets ?? []).map((item) => [item.net, item]));
     const railById = new Map(setup.rails.map((rail) => [rail.id, rail]));
     const outputs = new Set(setup.converters.map((item) => item.output_source));
     const sourceCurrent = new Map(summary.sources.map((item) => [item.source, item.current_a]));
+    const drawn = new Map([...setup.loads.map((item) => [item.id, item.current_a] as const), ...(summary.converters ?? []).map((item) => [item.converter, item.input_current_a] as const)]);
 
-    const budgetOf = (railId?: string) => {
-        const rail = railId ? railById.get(railId) : undefined;
-        if (!rail) return { budgetV: undefined, fromTolerance: false };
-        return rail.tolerance_pct !== undefined
-            ? { budgetV: rail.voltage_v * rail.tolerance_pct / 100, fromTolerance: true }
-            : { budgetV: rail.voltage_v * DEFAULT_BUDGET_SHARE, fromTolerance: false };
-    };
-
-    const loads: LoadRow[] = summary.loads.map((item) => {
-        const load = setup.loads.find((entry) => entry.id === item.load);
-        const railId = item.rail ?? load?.rail;
-        const rail = railId ? railById.get(railId) : undefined;
-        const { budgetV } = budgetOf(railId);
-        return {
-            id: item.load,
-            component: refOf(load?.component),
-            rail: railId,
-            railNet: rail ? netLeaf(refOf(rail.net) ?? rail.net) : undefined,
-            nominalV: rail?.voltage_v,
-            currentA: load?.current_a,
-            dropV: item.max_drop_v,
-            supplyV: item.supply_drop_v,
-            returnV: item.return_drop_v,
-            budgetV,
-            share: budgetV ? item.max_drop_v / budgetV : undefined,
-        };
-    }).sort((a, b) => (b.share ?? 0) - (a.share ?? 0) || b.dropV - a.dropV);
+    const loads = orderedLoads(checks.loads).map((item): LoadRow => ({
+        id: item.load, part: partOfLoad(setup, item.load), rail: item.rail, currentA: drawn.get(item.load), voltageV: item.voltage_v,
+        dropV: item.drop_v, supplyV: item.supply_drop_v, returnV: item.return_drop_v, limitV: item.limit_drop_v, minV: item.min_v,
+        marginV: item.margin_v, verdict: item.verdict, worstPin: refOf(item.worst_pin),
+    }));
 
     const rails: RailRow[] = setup.rails.flatMap((rail): RailRow[] => {
         if (!solved.has(rail.id)) return [];
         const net = refOf(rail.net) ?? rail.net;
         const own = loads.filter((load) => load.rail === rail.id);
-        const { budgetV, fromTolerance } = budgetOf(rail.id);
         const result = nets.get(net);
         return [{
             id: rail.id,
             net: netLeaf(net),
             voltageV: rail.voltage_v,
-            budgetV: budgetV ?? rail.voltage_v * DEFAULT_BUDGET_SHARE,
-            budgetFromTolerance: fromTolerance,
             currentA: setup.sources.filter((source) => source.rail === rail.id)
                 .reduce((sum, source) => sum + (sourceCurrent.get(source.id) ?? 0), 0),
             copperLossW: result?.copper_loss_w,
             maxJ: result?.max_current_density_a_per_m2,
             loads: own,
-            worst: own[0],
+            worst: own.reduce<LoadRow | undefined>((held, load) => (!held || load.dropV > held.dropV ? load : held), undefined),
         }];
     }).sort((a, b) => b.voltageV - a.voltageV);
     const railNets = new Set(setup.rails.map((rail) => refOf(rail.net)));
@@ -185,61 +156,5 @@ export function buildResultsModel(result: RunResult, setup: SimSetup, analysisId
         }];
     });
     const inputW = inputs.reduce((sum, item) => sum + item.powerW, 0);
-    const converterLossW = converters.reduce((sum, item) => sum + item.lossW, 0);
-    const copperLossW = summary.copper_loss_w;
-    const peak = [...nets.values()].reduce<NetResult | null>((best, item) =>
-        !best || item.max_current_density_a_per_m2 > best.max_current_density_a_per_m2 ? item : best, null);
-    const peakValue = peak?.max_current_density_a_per_m2 ?? (summary as { max_current_density_a_per_m2?: number }).max_current_density_a_per_m2;
-
-    return {
-        shape: converters.length ? "tree" : rails.length > 1 ? "multi" : "rail",
-        rails,
-        loads,
-        converters,
-        inputs,
-        inputW,
-        converterLossW,
-        copperLossW,
-        efficiency: inputW > 0 ? (inputW - converterLossW - (copperLossW ?? 0)) / inputW : undefined,
-        peakJ: peakValue !== undefined ? { value: peakValue, net: peak?.net } : undefined,
-        worst: loads[0],
-        returns,
-    };
-}
-
-// --- formatting ------------------------------------------------------------------
-
-export function volts(v?: number): string {
-    if (v === undefined || !Number.isFinite(v)) return "—";
-    const a = Math.abs(v);
-    if (a < 1) return `${+(v * 1000).toPrecision(3)} mV`;
-    return `${+v.toPrecision(4)} V`;
-}
-
-export function amps(a?: number): string {
-    if (a === undefined || !Number.isFinite(a)) return "—";
-    const m = Math.abs(a);
-    if (m === 0) return "0 A";
-    if (m < 1e-3) return `${+(a * 1e6).toPrecision(3)} µA`;
-    if (m < 1) return `${+(a * 1000).toPrecision(3)} mA`;
-    return `${+a.toPrecision(3)} A`;
-}
-
-export function watts(w?: number): string {
-    if (w === undefined || !Number.isFinite(w)) return "—";
-    const m = Math.abs(w);
-    if (m === 0) return "0 W";
-    if (m < 1) return `${+(w * 1000).toPrecision(3)} mW`;
-    return `${+w.toPrecision(4)} W`;
-}
-
-/** A/m² as A/mm². */
-export function density(j?: number): string {
-    if (j === undefined || !Number.isFinite(j)) return "—";
-    return `${+(j * 1e-6).toPrecision(3)} A/mm²`;
-}
-
-export function percent(share?: number, digits = 1): string {
-    if (share === undefined || !Number.isFinite(share)) return "—";
-    return `${(share * 100).toFixed(digits)} %`;
+    return { rails, converters, inputs, inputW, returns, checks };
 }

@@ -137,11 +137,6 @@ class SearchIndexTests(unittest.TestCase):
         ):
             self.assertIn(index, plan)
 
-    def test_the_old_or_query_could_not_reach_the_parts_indexes(self) -> None:
-        plan = self._plan(OLD_SUPPLY_HITS, {"like": "%blk10450%", "key": "BLK10450", "keylike": "%BLK10450%"})
-        for index in ("idx_supply_parts_mpn_trgm", "idx_supply_parts_match_key_trgm", "idx_supply_manufacturers_name_trgm"):
-            self.assertNotIn(index, plan)
-
     def test_the_project_search_matches_a_name_a_description_or_a_repository(self) -> None:
         from app.services.workspace_service import WorkspaceService
 

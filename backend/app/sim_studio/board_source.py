@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import shutil
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -66,6 +67,38 @@ def board_state(project_id: str, commit: str | None, *, requested_by: str = "") 
     errors = check.get("errors") or []
     first = f"{errors[0].get('code')}: {errors[0].get('message')}" if errors else ""
     return BoardState("ready", cross_check=check.get("status"), first_error=first)
+
+
+def board_version(project_id: str, commit: str | None) -> tuple[str | None, str | None]:
+    """The commit a setup stands on now (the branch head when it pins none) and the digest of its board's copper,
+    ``None`` while its design bundle is not built. Builds nothing."""
+
+    try:
+        opened = _opened(project_id, commit, queue=False)
+    except LookupError:
+        return commit, None
+    member = opened.archive.member(MATERIALIZATION) if opened.archive is not None else None
+    return opened.commit or commit, str(member["sha256"]) if member else None
+
+
+@lru_cache(maxsize=256)
+def _geometry_digest(path: Path, _sha256: str) -> str | None:
+    member = open_archive(path).member(MATERIALIZATION)
+    return str(member["sha256"]) if member else None
+
+
+def run_geometry(run: Mapping[str, Any]) -> str | None:
+    """The digest of the copper a run solved, read from the bundle staged into it."""
+
+    from app.sim_studio.runs import run_dir
+
+    staged = run_dir(str(run["run_id"])) / INPUT
+    if not run.get("bundle_sha256") or not staged.is_file():
+        return None
+    try:
+        return _geometry_digest(staged, str(run["bundle_sha256"]))
+    except (OSError, ValueError):
+        return None
 
 
 def _place(source: Path, target: Path) -> None:

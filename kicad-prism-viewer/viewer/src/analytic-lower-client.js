@@ -225,6 +225,11 @@ function stop(member, reason) {
   for (const settle of waiting) settle({ error: reason });
 }
 
+function transferableOps(ops) {
+  if (!ops) return new Uint32Array(0);
+  return ops instanceof Uint32Array ? ops.slice() : Uint32Array.from(ops);
+}
+
 /**
  * The board's pack as the main thread uses it, held by `pool`'s host worker
  * (V2a: the main thread never opens the pack): the header, and the barrels,
@@ -246,6 +251,11 @@ export async function hostedPack(pool) {
     },
     async binding(index) {
       return (await pool.ask("binding", { index })).binding;
+    },
+    async netParts(ops) {
+      const array = transferableOps(ops);
+      if (!array.length) return [];
+      return (await pool.ask("netParts", { ops: array }, [array.buffer])).parts;
     },
     free() {
       pool.close();
@@ -271,6 +281,12 @@ export function storedPack(record, pool) {
     async binding(index) {
       if (!pool) throw new Error("no worker holds the pack");
       return (await pool.ask("binding", { index })).binding;
+    },
+    async netParts(ops) {
+      if (!pool) throw new Error("no worker holds the pack");
+      const array = transferableOps(ops);
+      if (!array.length) return [];
+      return (await pool.ask("netParts", { ops: array }, [array.buffer])).parts;
     },
     free() {
       pool?.close();

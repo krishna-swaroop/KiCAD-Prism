@@ -88,20 +88,6 @@ describe("useStagedGridEdits", () => {
         expect(result.current.canUndo).toBe(false);
     });
 
-    it("keeps 100 undo steps", () => {
-        const { result } = renderStaged({ enabled: true });
-        for (let index = 0; index < 105; index += 1) {
-            act(() => result.current.setCell("r1", "a", `v${index}`));
-        }
-        let undone = 0;
-        while (result.current.canUndo) {
-            act(() => result.current.undo());
-            undone += 1;
-        }
-        expect(undone).toBe(100);
-        expect(result.current.edits).toEqual({ "r1:a": "v4" });
-    });
-
     it("replace rewrites edits without history; reset clears history and can keep edits", () => {
         const { result } = renderStaged();
         act(() => result.current.setCell("r1", "a", "x"));

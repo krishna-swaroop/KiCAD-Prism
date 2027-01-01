@@ -105,12 +105,14 @@ export function useVisualizerCommentActions({
         if (updated) applyThread({ ...updated, id: commentId });
     }, [applyThread, base]);
 
-    const reply = useCallback(async (commentId: string, content: string) => {
+    const reply = useCallback(async (commentId: string, content: string): Promise<boolean> => {
         const payload = await commentRequest<{ comment: Comment }>(`${base}/${commentId}/replies`, {
             method: "POST",
             body: JSON.stringify({ content, contentFormat: "md" }),
         }, "Failed to add reply", true);
-        if (payload) applyThread({ ...payload.comment, id: commentId });
+        if (!payload) return false;
+        applyThread({ ...payload.comment, id: commentId });
+        return true;
     }, [applyThread, base]);
 
     const remove = useCallback(async (commentId: string) => {

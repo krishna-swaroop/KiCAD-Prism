@@ -5,7 +5,6 @@ import {
     commentIdFromOverlayHit,
     commentLocationFromArea,
     commentOverlaySet,
-    commentScreenPosition,
     commentsForView,
     normalizeComment,
     worldToViewportScreen,
@@ -210,32 +209,6 @@ describe("worldToViewportScreen", () => {
 
     it("is null when the view cannot place the geometry", () => {
         expect(worldToViewportScreen(locator(null), 1, 2)).toBeNull();
-    });
-});
-
-describe("commentScreenPosition", () => {
-    it("projects the comment's own anchor point on either view", () => {
-        const sch = comment("s", "SCH", { x: 1, y: 2, page: "/root/" });
-        const pcb = comment("p", "PCB", { x: 3, y: 4, layer: "F.Cu" });
-        const calls: Array<[number, number]> = [];
-        const viewer: ScreenLocator = {
-            getScreenLocation: (x, y) => {
-                calls.push([x, y]);
-                return { x: x * 10, y: y * 10 };
-            },
-            getBoundingClientRect: () => ({ left: 0, top: 1000 }),
-        };
-        expect(commentScreenPosition(viewer, sch)).toEqual({ x: 10, y: 1020 });
-        expect(commentScreenPosition(viewer, pcb)).toEqual({ x: 30, y: 1040 });
-        expect(calls).toEqual([
-            [1, 2],
-            [3, 4],
-        ]);
-    });
-
-    it("is null for geometry the current view does not show", () => {
-        expect(commentScreenPosition(locator(null), comment("s", "SCH"))).toBeNull();
-        expect(commentScreenPosition(null, comment("p", "PCB"))).toBeNull();
     });
 });
 

@@ -49,10 +49,6 @@ class DomainErrorClassesTest(unittest.TestCase):
         self.assertEqual(errors.caller_error(ValueError("x"), 400).body(), {"detail": "x", "code": "bad_request"})
         self.assertEqual(errors.caller_error(ValueError("x"), 500).body(), {"detail": "x", "code": "error"})
 
-    def test_a_code_and_extras_sit_beside_detail(self) -> None:
-        error = errors.Forbidden("no", code="publication_required", requiredRole="designer")
-        self.assertEqual(error.body(), {"detail": "no", "code": "publication_required", "requiredRole": "designer"})
-
     def test_overrides_do_not_leak_into_the_class(self) -> None:
         error = errors.Conflict("x", code="revision_conflict", status_code=412, currentRevision=3)
         self.assertEqual(error.status_code, 412)

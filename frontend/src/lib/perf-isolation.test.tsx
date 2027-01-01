@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ComponentProps } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -12,6 +13,69 @@ import { forgetModuleCaches } from "@/lib/module-caches";
 import { ServerStateStore, usePoll, useServerState } from "@/lib/server-state";
 import { ProjectSectionPanel } from "@/pages/project-section-cache";
 import { fakeEcadViewer } from "@/test/fake-ecad-viewer";
+
+const pcbState = (frontVisible: boolean, backVisible: boolean) => ({
+    layers: [
+        { name: "F.Cu", visible: frontVisible, color: "#c83434", highlighted: false },
+        { name: "B.Cu", visible: backVisible, color: "#3b82f6", highlighted: false },
+    ],
+    objectOpacity: { tracks: 1, vias: 1, pads: 1, zones: 1 },
+    objectVisibility: {
+        references: true,
+        values: true,
+        footprintText: true,
+        hiddenText: false,
+        padNumbers: true,
+        padNetNames: true,
+        trackNetNames: true,
+    },
+    highlightTracks: false,
+});
+
+const changeGroup = (id: string, changeId: string, label: string): ChangeGroup => ({
+    id,
+    kind: "changed",
+    category: "components",
+    classification: "primary",
+    label,
+    references: [label],
+    changes: [{
+        id: changeId,
+        kind: "changed",
+        domain: "schematic",
+        category: "components",
+        label,
+        objectKind: "symbol",
+        reference: label,
+        classification: "primary",
+        reasons: [],
+        fields: {},
+        details: {},
+    }],
+    unresolvedCount: 0,
+});
+
+const differencesPaneProps = (groups: ChangeGroup[]): ComponentProps<typeof DifferencesPane> => ({
+    title: "Schematic compare",
+    groups,
+    totalGroups: groups.length,
+    secondaryGroupCount: 0,
+    statusCounts: { added: 0, changed: groups.length, removed: 0 },
+    impactCounts: [],
+    impacts: new Set(),
+    onToggleImpact: vi.fn(),
+    onExport: vi.fn(),
+    statuses: new Set(["added", "changed", "removed"]),
+    onToggleStatus: vi.fn(),
+    showSecondary: false,
+    onShowSecondaryChange: vi.fn(),
+    selectedChangeId: null,
+    selectedGroupId: null,
+    onSelectChange: vi.fn(),
+    onSelectGroup: vi.fn(),
+    onSelectInstance: vi.fn(),
+    onPreviewChange: vi.fn(),
+});
 
 function setVisibility(state: "visible" | "hidden") {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -29,26 +93,9 @@ afterEach(() => {
 describe("useEcadViewer selector render isolation", () => {
     it("does not re-render lifecycle subscribers during 60fps measureState pointer moves or layer visibility toggles", () => {
         const viewer = new EcadViewer("pcb", { whenDefined: () => Promise.resolve() });
-        const pcbState = (frontVisible: boolean) => ({
-            layers: [
-                { name: "F.Cu", visible: frontVisible, color: "#c83434", highlighted: false },
-                { name: "B.Cu", visible: true, color: "#3b82f6", highlighted: false },
-            ],
-            objectOpacity: { tracks: 1, vias: 1, pads: 1, zones: 1 },
-            objectVisibility: {
-                references: true,
-                values: true,
-                footprintText: true,
-                hiddenText: false,
-                padNumbers: true,
-                padNetNames: true,
-                trackNetNames: true,
-            },
-            highlightTracks: false,
-        });
         const element = fakeEcadViewer({
             measure: true,
-            pcb: pcbState(true),
+            pcb: pcbState(true, true),
         });
         viewer.attach(element);
 
@@ -106,7 +153,7 @@ describe("useEcadViewer selector render isolation", () => {
         expect(shellRenders).toBe(shellBaseline);
 
         // Toggle layer visibility (colors unchanged): shell must still not re-render.
-        element.getPcbViewState = vi.fn(() => pcbState(false));
+        element.getPcbViewState = vi.fn(() => pcbState(false, true));
         act(() => {
             element.dispatchEvent(new CustomEvent("ecad-viewer:view-state-change"));
         });
@@ -118,23 +165,7 @@ describe("useEcadViewer selector render isolation", () => {
     it("re-evaluates closure selectors immediately when captured props change on an unchanged snapshot", () => {
         const viewer = new EcadViewer("pcb", { whenDefined: () => Promise.resolve() });
         const element = fakeEcadViewer({
-            pcb: {
-                layers: [
-                    { name: "F.Cu", visible: true, color: "#c83434", highlighted: false },
-                    { name: "B.Cu", visible: false, color: "#3b82f6", highlighted: false },
-                ],
-                objectOpacity: { tracks: 1, vias: 1, pads: 1, zones: 1 },
-                objectVisibility: {
-                    references: true,
-                    values: true,
-                    footprintText: true,
-                    hiddenText: false,
-                    padNumbers: true,
-                    padNetNames: true,
-                    trackNetNames: true,
-                },
-                highlightTracks: false,
-            },
+            pcb: pcbState(true, false),
         });
         viewer.attach(element);
 
@@ -265,56 +296,13 @@ describe("Design comparison hover & search render isolation", () => {
         const observed: unknown[] = [];
         previewStore.subscribe((selection) => observed.push(selection));
 
-        const groups: ChangeGroup[] = [
-            {
-                id: "g1",
-                kind: "changed",
-                category: "components",
-                classification: "primary",
-                label: "R1",
-                references: ["R1"],
-                changes: [{
-                    id: "c1",
-                    kind: "changed",
-                    domain: "schematic",
-                    category: "components",
-                    label: "R1",
-                    objectKind: "symbol",
-                    reference: "R1",
-                    classification: "primary",
-                    reasons: [],
-                    fields: {},
-                    details: {},
-                }],
-                unresolvedCount: 0,
-            },
-        ];
+        const groups = [changeGroup("g1", "c1", "R1")];
 
         let hostRenders = 0;
         function Host() {
             hostRenders += 1;
             return (
-                <DifferencesPane
-                    title="Schematic compare"
-                    groups={groups}
-                    totalGroups={1}
-                    secondaryGroupCount={0}
-                    statusCounts={{ added: 0, changed: 1, removed: 0 }}
-                    impactCounts={[]}
-                    impacts={new Set()}
-                    onToggleImpact={vi.fn()}
-                    onExport={vi.fn()}
-                    statuses={new Set(["added", "changed", "removed"])}
-                    onToggleStatus={vi.fn()}
-                    showSecondary={false}
-                    onShowSecondaryChange={vi.fn()}
-                    selectedChangeId={null}
-                    selectedGroupId={null}
-                    onSelectChange={vi.fn()}
-                    onSelectGroup={vi.fn()}
-                    onSelectInstance={vi.fn()}
-                    onPreviewChange={previewStore.set}
-                />
+                <DifferencesPane {...differencesPaneProps(groups)} onPreviewChange={previewStore.set} />
             );
         }
 
@@ -335,53 +323,10 @@ describe("Design comparison hover & search render isolation", () => {
 
     it("clears stale hover previews on filter shrink, container mouseleave, and unmount", () => {
         const previewStore = createComparisonPreviewStore();
-        const groups: ChangeGroup[] = [
-            {
-                id: "g1",
-                kind: "changed",
-                category: "components",
-                classification: "primary",
-                label: "R1",
-                references: ["R1"],
-                changes: [{
-                    id: "c1",
-                    kind: "changed",
-                    domain: "schematic",
-                    category: "components",
-                    label: "R1",
-                    objectKind: "symbol",
-                    reference: "R1",
-                    classification: "primary",
-                    reasons: [],
-                    fields: {},
-                    details: {},
-                }],
-                unresolvedCount: 0,
-            },
-        ];
+        const groups = [changeGroup("g1", "c1", "R1")];
 
         const view = render(
-            <DifferencesPane
-                title="Schematic compare"
-                groups={groups}
-                totalGroups={1}
-                secondaryGroupCount={0}
-                statusCounts={{ added: 0, changed: 1, removed: 0 }}
-                impactCounts={[]}
-                impacts={new Set()}
-                onToggleImpact={vi.fn()}
-                onExport={vi.fn()}
-                statuses={new Set(["added", "changed", "removed"])}
-                onToggleStatus={vi.fn()}
-                showSecondary={false}
-                onShowSecondaryChange={vi.fn()}
-                selectedChangeId={null}
-                selectedGroupId={null}
-                onSelectChange={vi.fn()}
-                onSelectGroup={vi.fn()}
-                onSelectInstance={vi.fn()}
-                onPreviewChange={previewStore.set}
-            />,
+            <DifferencesPane {...differencesPaneProps(groups)} onPreviewChange={previewStore.set} />,
         );
 
         const rowButton = screen.getByRole("button", { name: /R1/ });
@@ -402,53 +347,14 @@ describe("Design comparison hover & search render isolation", () => {
     });
 
     it("scrolls off-screen selections into view when DifferencesPane is virtualized (>= 200 rows)", async () => {
-        const groups: ChangeGroup[] = Array.from({ length: 240 }, (_, index) => ({
-            id: `g-${index}`,
-            kind: "changed",
-            category: "components",
-            classification: "primary",
-            label: `R${index}`,
-            references: [`R${index}`],
-            changes: [{
-                id: `c-${index}`,
-                kind: "changed",
-                domain: "schematic",
-                category: "components",
-                label: `R${index}`,
-                objectKind: "symbol",
-                reference: `R${index}`,
-                classification: "primary",
-                reasons: [],
-                fields: {},
-                details: {},
-            }],
-            unresolvedCount: 0,
-        }));
+        const groups: ChangeGroup[] = Array.from({ length: 240 }, (_, index) => (
+            changeGroup(`g-${index}`, `c-${index}`, `R${index}`)
+        ));
         const scrollIntoView = vi.fn();
         HTMLElement.prototype.scrollIntoView = scrollIntoView;
 
         const { container } = render(
-            <DifferencesPane
-                title="Schematic compare"
-                groups={groups}
-                totalGroups={groups.length}
-                secondaryGroupCount={0}
-                statusCounts={{ added: 0, changed: groups.length, removed: 0 }}
-                impactCounts={[]}
-                impacts={new Set()}
-                onToggleImpact={vi.fn()}
-                onExport={vi.fn()}
-                statuses={new Set(["added", "changed", "removed"])}
-                onToggleStatus={vi.fn()}
-                showSecondary={false}
-                onShowSecondaryChange={vi.fn()}
-                selectedChangeId="c-220"
-                selectedGroupId="g-220"
-                onSelectChange={vi.fn()}
-                onSelectGroup={vi.fn()}
-                onSelectInstance={vi.fn()}
-                onPreviewChange={vi.fn()}
-            />,
+            <DifferencesPane {...differencesPaneProps(groups)} selectedChangeId="c-220" selectedGroupId="g-220" />,
         );
 
         const scroller = container.querySelector(".overflow-auto") as HTMLElement;

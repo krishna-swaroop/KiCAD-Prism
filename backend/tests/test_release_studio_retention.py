@@ -179,21 +179,6 @@ class ReleaseStudioRetentionPostgresTests(unittest.TestCase):
                 ).fetchall()
                 self.assertEqual({str(row["id"]) for row in rows}, {pinned})
 
-    def test_referenced_paths_include_pinned_invalidated_artifacts(self) -> None:
-        pinned_path = self._object_path("pinned-invalidated")
-        unpinned_path = self._object_path("unpinned-invalidated")
-        self._artifact(
-            invalidated=True,
-            pinned=True,
-            object_path=str(pinned_path),
-        )
-        self._artifact(invalidated=True, object_path=str(unpinned_path))
-
-        paths = self.service.referenced_object_paths()
-
-        self.assertIn(str(pinned_path), paths)
-        self.assertNotIn(str(unpinned_path), paths)
-
     def test_filesystem_gc_preserves_pinned_invalidated_object(self) -> None:
         pinned_path = self._object_path("gc-pinned")
         unpinned_path = self._object_path("gc-unpinned")

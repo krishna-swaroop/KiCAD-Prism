@@ -1,8 +1,8 @@
 # `models/assembly-hlr.json` divergences (C3 chunk D)
 
-Checked by `parity/hlr/compare_hlr.py` against today's Cruncher projections
-(`goldens/<case>/assembly-hlr.today.json`, from `parity/hlr/capture_hlr.py`),
-not by the runner.
+The Cruncher-era capture and compare harness and its frozen
+`goldens/<case>/assembly-hlr.today*.json` sidecars were removed in Wave 3
+PR 3.4. This divergence remains recorded here and is not checked by the runner.
 
 ## H1: detail edges follow the pinned Geometer runtime (2026.9.19)
 
@@ -19,7 +19,7 @@ not by the runner.
 - **Why the bundle is right:** the producer is not the cause. Today's Cruncher
   run on the pinned runtime gives exactly the member (every footprint,
   every edge set, max deviation 0 mm, with `KICAD6/9/10_3DMODEL_DIR` all
-  given), which `compare_hlr.py` checks on every run. The runtime is pinned by
+  given), as the removed compare harness checked on every run. The runtime is pinned by
   the amendment, so today's 2026.9.7 output cannot be reproduced without
   un-pinning it.
 - **Consumer:** the assembly artwork (chunk E) draws detail edges; part bodies

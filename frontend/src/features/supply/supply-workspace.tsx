@@ -120,7 +120,7 @@ export function SupplyWorkspace({ user }: { user: User | null }) {
             {view === "projects" && <ProjectsView user={user} />}
             {view === "insights" && <InsightsView user={user} />}
             {view === "review" && <ReviewPage user={user} />}
-            {view === "sources" && <SourcesView user={user} />}
+            {view === "sources" && <SourcesView user={user} headerSlot={headerSlot} />}
           </div>
         </div>
       </Suspense>

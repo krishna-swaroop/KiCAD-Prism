@@ -1,11 +1,10 @@
 import { FolderOpen } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canEditSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
+import { LoadError } from "./load-error";
 import { VendorSelect } from "./vendor-filter";
 import { LayoutToggle } from "./layout-toggle";
 import { layoutFromParam } from "./parts-layout";
@@ -54,12 +53,7 @@ export function ProjectsView({ user }: { user: User | null }) {
         <div className="themed-scrollbar min-h-0 flex-1 space-y-5 overflow-auto">
         {loaded.status === "loading" ? <Skeleton className="h-48 w-full" aria-label="Loading projects" /> : null}
         {loaded.status === "error" ? (
-          <Alert variant="destructive">
-            <AlertDescription className="flex items-center justify-between gap-3">
-              {loaded.error}
-              <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-            </AlertDescription>
-          </Alert>
+          <LoadError error={loaded.error} onRetry={loaded.retry} />
         ) : null}
         {loaded.status === "ready" ? (
           groups.length === 0 ? (

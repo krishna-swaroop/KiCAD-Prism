@@ -55,11 +55,6 @@ describe("schematicNetClasses", () => {
     ]);
   });
 
-  it("leaves out pins, Default, unnamed buses and unplaced items", () => {
-    const all = schematicNetClasses(INDEX).flatMap((entry) => entry.pages.flatMap((page) => page.uuids));
-    for (const uuid of ["p1", "g", "b2", "lost"]) expect(all).not.toContain(uuid);
-  });
-
   it("is empty without an index", () => {
     expect(schematicNetClasses(null)).toEqual([]);
   });

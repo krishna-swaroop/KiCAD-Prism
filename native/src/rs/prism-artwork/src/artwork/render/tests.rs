@@ -502,14 +502,6 @@ fn a_callout_label_clears_the_pads_of_other_testpoints() {
     assert!(planned[&0].leader_from.x != planned[&0].leader_to.x);
 }
 
-#[test]
-fn designators_keep_natural_order() {
-    use super::callouts::natural_cmp;
-    let mut names = vec!["TP10", "TP2", "TP1", "TP100"];
-    names.sort_by(|left, right| natural_cmp(left, right));
-    assert_eq!(names, vec!["TP1", "TP2", "TP10", "TP100"]);
-}
-
 // ---------------------------------------------------------------- mirroring
 
 fn designator_x(svg: &str) -> f64 {

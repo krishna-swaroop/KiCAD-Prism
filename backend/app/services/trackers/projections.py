@@ -609,19 +609,32 @@ def repromote_thread_sync(
     )["tracker"]
 
 
-def load_thread_status(
-    conn: Any,
-    *,
-    project_id: str,
-    comment_id: str,
-) -> dict:
+def _comment_thread(conn: Any, project_id: str, comment_id: str) -> dict | None:
     comment = conn.execute(
         "SELECT id FROM comments WHERE project_id = %s AND id = %s AND deleted_at IS NULL",
         (project_id, comment_id),
     ).fetchone()
     if comment is None:
         raise KeyError("comment_not_found")
-    thread = _live_thread(conn, comment_id)
+    return _live_thread(conn, comment_id)
+
+
+def load_thread_history(conn: Any, *, project_id: str, comment_id: str) -> dict:
+    thread = _comment_thread(conn, project_id, comment_id)
+    return {
+        "commentId": comment_id,
+        "trackedThreadId": str(thread["id"]) if thread else None,
+        "operations": list_thread_history(conn, str(thread["id"])) if thread else [],
+    }
+
+
+def load_thread_status(
+    conn: Any,
+    *,
+    project_id: str,
+    comment_id: str,
+) -> dict:
+    thread = _comment_thread(conn, project_id, comment_id)
     projection = attach_tracker_projection(
         conn, project_id, _comment_for_projection(conn, project_id, comment_id),
     )
@@ -646,6 +659,7 @@ __all__ = [
     "attach_tracker_projections",
     "can_retry_projection",
     "list_thread_history",
+    "load_thread_history",
     "load_thread_status",
     "repromote_thread_sync",
     "retry_thread_sync",

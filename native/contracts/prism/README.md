@@ -4,8 +4,7 @@ This directory holds the Wave 0 contracts of the Prism-native design bundle ([AD
 
 - the TypeSpec for bundle manifest a2 and every bundle projection, with one example and one field map each;
 - the `prism-kicad` CLI spec;
-- the revision-key spec with its test vectors;
-- the ownership map.
+- the revision-key spec with its test vectors.
 
 Wave 1+ work packages code against these files, never against each other's work in progress.
 
@@ -97,7 +96,6 @@ Specs and records:
 - [`cli-spec.md`](cli-spec.md): the `prism-kicad` command line, exit codes, limits, the generator id and bundle key, and the backend job.
 - [`bundle-format.md`](bundle-format.md): the archive, stages, readiness, invariants and reader validation.
 - [`revision-key.md`](revision-key.md) and [`revision-key-vectors.json`](revision-key-vectors.json): the design revision key.
-- [`ownership.md`](ownership.md) and [`ownership.json`](ownership.json): who edits what, merge order and migration numbers.
 - [`decisions.md`](decisions.md): every maintainer decision taken in the W0 review.
 
 `node scripts/contracts/build.mjs` compiles `tsp/prism/main.tsp`, writes `contracts/generated/schema/` (19 Prism roots, beside the fork's) and validates all 19 examples. `node scripts/contracts/check-contract.mjs src/tsp/prism/revision-key-a1.tsp --json contracts/prism/revision-key-vectors.json --model RevisionKeyVectorsA1` validates the vectors.

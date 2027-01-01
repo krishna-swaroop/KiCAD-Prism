@@ -52,8 +52,6 @@ packaging impact.
 
 Design documentation is release-signoff material:
 
-- every promoted public class in `kicad_monkey.kicad_api_contract` needs a
-  `docs/design/api/*.html` section;
 - interface docs must cover rationale, purpose, test requirements, working
   definition, and Rack test ownership;
 - stable JSON outputs, corpus manifest formats, and cruncher-facing contracts

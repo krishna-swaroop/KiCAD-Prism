@@ -5,7 +5,7 @@ For each Release Studio fixture this script:
 
 1. builds the bundle chain `parse -> board -> models` with the running
    `prism-kicad` and the pinned Geometer runtime (the same construction as
-   `parity/hlr/compare_hlr.py`);
+   the removed Cruncher-era HLR compare harness);
 2. runs `prism-kicad artwork` for every view of both configuration files,
    twice, and requires byte-identical files and stdout;
 3. checks that every placed designator's text box lies inside its body region

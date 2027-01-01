@@ -428,7 +428,6 @@ fn main() -> Result<()> {
             let model = schema_name.trim_end_matches(".json").to_owned();
             schema["title"] = Value::String(model);
         }
-        project_native_handshake_tuple(schema_name, &mut schema)?;
         project_for_typify(&mut schema);
         promote_disjoint_record_unions(&mut schema);
         project_tri_state_via_drill_layers(&mut schema);
@@ -1177,26 +1176,6 @@ fn generate(schema_name: &str, value: Value) -> Result<String> {
     );
     settings.with_replacement("StableTextId", "crate::StableTextId", [].into_iter());
     settings.with_replacement("NonEmptyText", "::std::string::String", [].into_iter());
-    if matches!(
-        schema_name,
-        "NativeDesignFactsRequest.json" | "NativeDesignFactsRequestA1.json"
-    ) {
-        settings.with_replacement(
-            "NativeSourceBundleManifestProjection",
-            "crate::generated::source_bundle_manifest::SourceBundleManifestA0",
-            [].into_iter(),
-        );
-    }
-    if matches!(
-        schema_name,
-        "NativeDesignFactsResult.json" | "NativeDesignFactsResultA1.json"
-    ) {
-        settings.with_replacement(
-            "NativeCompiledSchematicGraphProjection",
-            "crate::generated::compiled_schematic_graph::CompiledSchematicGraphA0",
-            [].into_iter(),
-        );
-    }
     if schema_name == "NativeSvgRenderRequest.json" {
         settings.with_replacement(
             "NativeFootprintPlotDocumentProjection",
@@ -1228,83 +1207,36 @@ fn generate(schema_name: &str, value: Value) -> Result<String> {
     rustfmt(&prettyplease::unparse(&syntax))
 }
 
-fn project_native_handshake_tuple(schema_name: &str, schema: &mut Value) -> Result<()> {
-    let expected: &[&str] = match schema_name {
-        "NativeHandshakeA1.json" => &["design-facts", "render-svg"],
-        "NativeHandshakeA2.json" => &["design-facts", "render-svg", "design-facts-a1"],
-        _ => return Ok(()),
-    };
-    let operations = schema
-        .pointer_mut("/properties/operations")
-        .and_then(Value::as_object_mut)
-        .context("NativeHandshakeA1.json missing operations schema")?;
-    if operations.get("minItems") != Some(&Value::from(expected.len()))
-        || operations.get("maxItems") != Some(&Value::from(expected.len()))
-    {
-        bail!("{schema_name} operations tuple length changed");
-    }
-    let prefix_items = operations
-        .remove("prefixItems")
-        .and_then(|value| value.as_array().cloned())
-        .with_context(|| format!("{schema_name} operations tuple projection changed"))?;
-    if prefix_items.len() != expected.len()
-        || prefix_items
-            .iter()
-            .zip(expected.iter().copied())
-            .any(|(item, expected)| item.get("const").and_then(Value::as_str) != Some(expected))
-    {
-        bail!("{schema_name} operations tuple order changed");
-    }
-    operations.insert(
-        "items".to_owned(),
-        serde_json::json!({ "anyOf": prefix_items }),
-    );
-    Ok(())
-}
-
 fn project_native_external_references(schema_name: &str, schema: &mut Value) -> Result<()> {
-    if schema_name == "NativeSvgRenderRequest.json" {
-        let references = [
-            (
-                "/$defs/NativeFootprintSvgDocument/properties/value/$ref",
-                "urn:wavenumber:schema:kicad_monkey.footprint_plot.document:a0",
-                "NativeFootprintPlotDocumentProjection",
-            ),
-            (
-                "/$defs/NativeSymbolSvgDocument/properties/value/$ref",
-                "urn:wavenumber:schema:kicad_monkey.symbol_plot.document:a0",
-                "NativeSymbolPlotDocumentProjection",
-            ),
-            (
-                "/$defs/NativeBoardSvgDocument/properties/value/$ref",
-                "urn:wavenumber:schema:kicad_monkey.board_plot.document:a0",
-                "NativeBoardPlotDocumentProjection",
-            ),
-            (
-                "/$defs/NativeSchematicSvgDocument/properties/value/$ref",
-                "urn:wavenumber:schema:kicad_monkey.schematic_plot.document:a0",
-                "NativeSchematicPlotDocumentProjection",
-            ),
-        ];
-        for (pointer, external, projection) in references {
-            project_native_reference(schema_name, schema, pointer, external, projection)?;
-        }
+    if schema_name != "NativeSvgRenderRequest.json" {
         return Ok(());
     }
-    let (pointer, external, projection) = match schema_name {
-        "NativeDesignFactsRequest.json" | "NativeDesignFactsRequestA1.json" => (
-            "/properties/manifest/$ref",
-            "urn:wavenumber:schema:kicad_monkey.source_bundle_manifest:a0",
-            "NativeSourceBundleManifestProjection",
+    let references = [
+        (
+            "/$defs/NativeFootprintSvgDocument/properties/value/$ref",
+            "urn:wavenumber:schema:kicad_monkey.footprint_plot.document:a0",
+            "NativeFootprintPlotDocumentProjection",
         ),
-        "NativeDesignFactsResult.json" | "NativeDesignFactsResultA1.json" => (
-            "/properties/compiled_schematic_graph/$ref",
-            "urn:wavenumber:schema:kicad_monkey.compiled_schematic_graph:a0",
-            "NativeCompiledSchematicGraphProjection",
+        (
+            "/$defs/NativeSymbolSvgDocument/properties/value/$ref",
+            "urn:wavenumber:schema:kicad_monkey.symbol_plot.document:a0",
+            "NativeSymbolPlotDocumentProjection",
         ),
-        _ => return Ok(()),
-    };
-    project_native_reference(schema_name, schema, pointer, external, projection)
+        (
+            "/$defs/NativeBoardSvgDocument/properties/value/$ref",
+            "urn:wavenumber:schema:kicad_monkey.board_plot.document:a0",
+            "NativeBoardPlotDocumentProjection",
+        ),
+        (
+            "/$defs/NativeSchematicSvgDocument/properties/value/$ref",
+            "urn:wavenumber:schema:kicad_monkey.schematic_plot.document:a0",
+            "NativeSchematicPlotDocumentProjection",
+        ),
+    ];
+    for (pointer, external, projection) in references {
+        project_native_reference(schema_name, schema, pointer, external, projection)?;
+    }
+    Ok(())
 }
 
 fn project_native_reference(
@@ -1323,7 +1255,7 @@ fn project_native_reference(
     *reference = Value::String(format!("#/$defs/{projection}"));
     let definitions = schema
         .as_object_mut()
-        .context("native transport schema root must be an object")?
+        .context("native SVG schema root must be an object")?
         .entry("$defs")
         .or_insert_with(|| serde_json::json!({}))
         .as_object_mut()

@@ -53,9 +53,11 @@ class CatalogPostgresConnection:
     def __init__(self, connection: Any) -> None:
         self._connection = connection
 
-    def execute(self, sql: str, params: Any = None) -> Any:
-        if params is None and ";" in sql.strip().rstrip(";"):
-            return self._connection.execute(sql, params, prepare=False)
+    def execute(self, sql: str, params: Any = None, *, prepare: bool | None = None) -> Any:
+        if prepare is None and params is None and ";" in sql.strip().rstrip(";"):
+            prepare = False
+        if prepare is not None:
+            return self._connection.execute(sql, params, prepare=prepare)
         return self._connection.execute(sql, params)
 
     def executescript(self, script: str) -> None:

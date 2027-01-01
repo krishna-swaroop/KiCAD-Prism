@@ -183,9 +183,7 @@ export interface FabricationDiff {
 
 /**
  * What the tabs read: the review document, plus what the job artifact adds
- * beside it. A result from the backend's legacy path
- * (`prism.semantic_comparison_v3`) is read into the same shape by
- * `legacy-v3-result.ts` until R1 removes that path.
+ * beside it.
  */
 export interface DesignCompareResult extends DesignCompareResultA1 {
     /** Absent until the fabrication domain is ready. */
@@ -200,29 +198,6 @@ export interface SidecarDescriptor {
     sizeBytes: number;
     mediaType: string;
     url: string;
-}
-
-/** The legacy path's job artifact: a manifest of v3 sidecars. */
-export interface DesignCompareBundle {
-    schema: "prism.design_compare_bundle_v1";
-    resultSchema?: string;
-    base: string;
-    head: string;
-    compare?: string;
-    readiness?: DesignCompareReadiness;
-    domains: Record<
-        DesignCompareDomain,
-        {
-            summary?: { added: number; removed: number; changed: number } | null;
-            changeCount: number;
-        }
-    >;
-    /**
-     * Named immutable artifacts. Beyond the fixed domain payloads this also
-     * carries per-layer fabrication artwork under `fab:<layer>:<side>`, so the
-     * count is open-ended.
-     */
-    sidecars: Record<string, SidecarDescriptor>;
 }
 
 /**

@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog, useConfirmTarget } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format-date";
 
 /** Every scope a personal access token may hold; `remote_symbols.read` is the KiCad provider's. */
@@ -53,11 +53,9 @@ export function PersonalAccessTokens() {
 
     const reload = useCallback(async () => {
         try {
-            const response = await fetchApi("/api/auth/tokens");
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load personal access tokens"));
-            }
-            setTokens((await response.json()) as PersonalAccessToken[]);
+            setTokens(await fetchJson<PersonalAccessToken[]>(
+                "/api/auth/tokens", undefined, "Failed to load personal access tokens",
+            ));
         } catch (error) {
             toast.error(error instanceof Error ? error.message : "Failed to load personal access tokens");
         } finally {

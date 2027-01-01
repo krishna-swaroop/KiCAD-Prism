@@ -186,25 +186,52 @@ def sync_main(conn, component_ids: Iterable[str] | None = None, *, actor: str = 
     if not library_present(conn):
         return counts
     wanted = None if component_ids is None else sorted({str(item) for item in component_ids if item})
+    if wanted == []:
+        return counts
     rows = conn.execute(
         """
-        SELECT c.id, r.manufacturer, r.mpn
-        FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
+        SELECT c.id, r.manufacturer, r.mpn,
+               cp.part_id AS cur_part_id,
+               p.match_key AS cur_match_key,
+               p.manufacturer_id AS cur_manufacturer_id
+        FROM components c
+        JOIN component_revisions r ON r.id = c.current_revision_id
+        LEFT JOIN component_parts cp ON cp.component_id = c.id AND cp.role = 'main'
+        LEFT JOIN supply_parts p ON p.id = cp.part_id
         WHERE c.is_active = 1 AND (%s::text[] IS NULL OR c.id = ANY(%s::text[]))
         ORDER BY c.id
         """,
         (wanted, wanted),
     ).fetchall()
+    if not rows:
+        return counts
+    known: dict[str, str] | None = None
+    checked_actor: str | None = None
     for row in rows:
-        part_id = None
-        if match_key(row["mpn"]):
-            try:
-                with conn.transaction():
-                    part_id = parts.ensure_part(conn, row["manufacturer"], row["mpn"], actor).id
-            except parts.UnknownManufacturer:
-                counts["ambiguous"] += 1
+        key = match_key(row["mpn"])
+        cur_part_id = row["cur_part_id"]
+        if not key:
+            if cur_part_id is not None:
+                counts["changed"] += int(_set_main(conn, row["id"], None))
+            continue
+        if checked_actor is None:
+            checked_actor = actor_text(actor)
+        mkey = alias_key(row["manufacturer"])
+        if cur_part_id is not None and row["cur_match_key"] == key and mkey:
+            if known is None:
+                known = parts._known_keys(conn)  # noqa: SLF001
+            if known.get(mkey) == row["cur_manufacturer_id"]:
+                # Current main part already matches (manufacturer_id, match_key) and the maker key is
+                # confirmed/canonical, so ensure_part + record_spelling + _set_main would be a no-op.
                 continue
-        counts["changed"] += int(_set_main(conn, row["id"], part_id))
+        try:
+            with conn.transaction():
+                part_id = parts.ensure_part(conn, row["manufacturer"], row["mpn"], checked_actor).id
+        except parts.UnknownManufacturer:
+            counts["ambiguous"] += 1
+            continue
+        if part_id != cur_part_id:
+            counts["changed"] += int(_set_main(conn, row["id"], part_id))
     return counts
 
 

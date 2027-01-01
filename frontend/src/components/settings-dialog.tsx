@@ -20,7 +20,7 @@ import { ConnectedAccounts } from "@/features/code-hosts/connected-accounts";
 import { KicadLibrariesSettings } from "@/features/kicad-libraries/kicad-libraries-settings";
 import { BomPresetsSettings } from "@/features/bom-presets/bom-presets-settings";
 import { User, UserRole } from "@/types/auth";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 import { changeOwnPassword, fetchAuthConfig } from "@/lib/auth";
 import { ROLE_OPTIONS, canAdministerWorkspace, roleLabel } from "@/lib/roles";
 import { AgentTokensForUser, useAgentTokens, type AgentToken } from "@/components/agent-tokens";
@@ -126,7 +126,7 @@ export function SettingsDialog({ open, onOpenChange, user, initialTab }: Setting
                     })}
                 </nav>
 
-                <div className="flex-1 min-w-0 overflow-y-auto p-6">
+                <div className="flex-1 min-w-0 overflow-y-auto p-6 pr-12">
                     {activeTab === "accounts" && signInEnabled !== null && (
                         <ConnectedAccounts
                             signInEnabled={signInEnabled}
@@ -451,7 +451,7 @@ function GitSettings({ user }: { user: User | null }) {
                 <div className="flex items-center justify-between">
                     <div className="space-y-0.5">
                         <Label className="text-base">Workspace SSH key</Label>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                             {access?.key.fingerprint
                                 ? `Fingerprint ${access.key.fingerprint}`
                                 : "The public key identifying this workspace."}
@@ -694,11 +694,9 @@ function AccessControlSettings({
 
         setLoading(true);
         try {
-            const response = await fetchApi("/api/settings/access/users");
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load role assignments"));
-            }
-            const data = (await response.json()) as RoleAssignment[];
+            const data = await fetchJson<RoleAssignment[]>(
+                "/api/settings/access/users", undefined, "Failed to load role assignments",
+            );
             // The signed-in admin may hold their role from OIDC without a stored
             // assignment or a bootstrap entry, so the listing would omit their own
             // account. Merge it in, marked as the live session, so an admin always

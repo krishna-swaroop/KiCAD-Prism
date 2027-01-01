@@ -147,11 +147,10 @@ and SHA-256:
 
 - **the Geometer runtime** (pinned in `backend/Dockerfile`), which the design data's `models` stage runs for
   the parts' hidden-line views;
-- **Simulation Studio's engines**, from a private release pinned in
-  `backend/sim-engines.lock.json`. The build reads a
-  token from the BuildKit secret `prism_sim_release_token`, which Compose
-  takes from `PRISM_SIM_RELEASE_TOKEN`. Without a token the image builds
-  without the engines; Simulation Studio is off by default anyway.
+- **Simulation Studio's engines**, from the public
+  [Prism-Simulation-Studio](https://github.com/krishna-swaroop/Prism-Simulation-Studio)
+  release pinned in `backend/sim-engines.lock.json`. They are AGPL-3.0; the
+  release's licence files are installed beside them.
 
 The KiCad base image itself is pinned by digest in `docker-compose.yml` and
 `backend/Dockerfile`.

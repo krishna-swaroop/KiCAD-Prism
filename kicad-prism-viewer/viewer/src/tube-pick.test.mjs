@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { arcTo, pickTube } from "./tube-pick.js";
+import { pickTube } from "./tube-pick.js";
 
 // A top-down orthographic view: 2 px per mm, z ignored.
 const project = (p) => [p[0] * 2, p[1] * 2];
@@ -25,9 +25,4 @@ test("picks the nearest tube within its drawn radius plus slack", () => {
 test("skips spans behind the camera", () => {
   const hidden = (p) => (p[0] > 60 ? null : project(p));
   assert.equal(pickTube(tubes.slice(0, 1), [150, 0], hidden, pxPerMm), null);
-});
-
-test("arc length to a hit", () => {
-  assert.equal(arcTo(tubes[0].samplesMm, 1, 0.5), 75);
-  assert.equal(arcTo(tubes[0].samplesMm, 0, 0), 0);
 });

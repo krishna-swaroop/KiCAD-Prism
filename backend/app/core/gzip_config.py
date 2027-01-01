@@ -7,19 +7,23 @@ buffering a whole response in memory. The floors in ``requirements.txt`` are
 what guarantee that, and ``tests/test_gzip_middleware.py`` pins each behaviour
 so a downgrade fails loudly rather than silently corrupting range requests.
 
-Only two things are ours: the exclusion list gains ``application/pdf``,
-``model/gltf-binary``, and ``application/zstd`` (already compressed/binary, so
-gzipping spends CPU with negligible savings), and the compression level is
-lowered from Starlette's default.
+Only two things are ours: the exclusion list gains ``application/pdf`` and
+``application/zstd`` (already compressed, so gzipping spends CPU with
+negligible savings), and the compression level is lowered from Starlette's
+default. ``model/gltf-binary`` is intentionally left compressible because
+KiCad-generated ``components.glb`` meshes compress 6.6x–10.1x with gzip.
 """
 
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
 GZIP_EXCLUDED_CONTENT_TYPES = DEFAULT_EXCLUDED_CONTENT_TYPES + (
     "application/pdf",
-    "model/gltf-binary",
     "application/zstd",
 )
+
+#: The size of a bundle asset before any content encoding. Browsers accept a gzip
+#: body that ends early, so the viewer checks this before it keeps an asset.
+DECODED_LENGTH_HEADER = "X-Prism-Decoded-Length"
 
 GZIP_MINIMUM_SIZE = 1024
 

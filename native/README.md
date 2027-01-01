@@ -36,9 +36,8 @@ CLI under `packages/kicad_cruncher/`. The CLI depends on Monkey; Monkey never
 depends on the CLI.
 
 The Rust port has closed its Plotter-IR boundary and its bounded Windows x64
-native Cruncher delivery milestone. See
-the [native Cruncher delivery audit](docs/design/rust-phase6-native-cruncher-audit.html).
-The accepted [native base SVG slice](docs/design/rust-native-svg-phase6-slice.html)
+native Cruncher delivery milestone. The accepted
+[native base SVG slice](docs/design/rust-native-svg-phase6-slice.html)
 is followed by the accepted
 [Windows no-fallback PCB physical provider](docs/design/rust-native-physical-provider-phase6-slice.html),
 which retains Cruncher-owned enrichment and composition while replacing its
@@ -49,9 +48,7 @@ Python Design JSON, netlist JSON, presentation, and orchestration. The
 [accepted native-backed CLI compatibility slice](docs/design/rust-native-full-cli-phase6-slice.html)
 governs the installed entry points, primary design aliases, artifact tree,
 logs, exits, and no-fallback failures without claiming a separate all-Rust
-Cruncher executable. The accepted
-[Windows x64 release exit](docs/design/rust-phase6-exit.html) binds one tested
-candidate set to CI and release publication. That milestone remains the
+Cruncher executable. That milestone remains the
 historical native-provider boundary: Linux and macOS retained the established
 Python provider path, and Python still owned Cruncher orchestration and
 presentation.
@@ -258,8 +255,6 @@ for symbol in iter_kicad_objects_from_file("hardware/demo.kicad_sch", SchSymbol)
 Projection still scans the source file, but it hydrates only the requested
 object families. Use `KiCadPcb`, `KiCadSchematic`, or `KiCadDesign` when you
 need mutation, rendering, netlisting, full geometry, or cross-document context.
-For measured tradeoffs, net-table caveats, and render cost details, see
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html).
 
 ## Testing
 
@@ -340,12 +335,8 @@ downstream code should rely on. The broader package `__all__` remains a
 discovery surface while downstream integrations prove which additional symbols
 should become stable public exports.
 
-The public OOP facade groups and supporting public classes are documented under
-[docs/design/api](docs/design/api). Use
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html)
-for practical guidance on which API to choose for project, render, inventory,
-and large-file workflows. L99 fails when a stable public class or major
-interface is missing design documentation or Rack test ownership.
+The Python-package API docs, guides and release-signoff pages were removed in
+Wave 3 PR 3.4; current native design notes live under `docs/design/`.
 
 Typical entrypoints:
 
@@ -360,10 +351,6 @@ symbols = KiCadSymbolLib.from_file("library.kicad_sym")
 footprint = KiCadFootprint.from_file("package.kicad_mod")
 ```
 
-For workflow-level API choice, use
-[Project Workflows And Read-Path Selection](docs/guides/project-workflows.html)
-as the canonical guide.
-
 ## Fixture Model
 
 Public fixtures should be redistributable and package-local when possible.
@@ -377,7 +364,6 @@ Broader fixture families should use this shape:
 
 ## Documentation
 
-- [User Guides](docs/guides)
 - [Architecture Decision Records](docs/adrs)
 - [Design Notes](docs/design)
 - [Changelog](CHANGELOG.md)

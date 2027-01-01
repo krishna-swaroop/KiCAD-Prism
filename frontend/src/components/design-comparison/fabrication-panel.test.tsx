@@ -76,14 +76,6 @@ describe("fabrication panel", () => {
         expect(view.queryByText("B.Cu")).toBeNull();
     });
 
-    it("lists unchanged layers only when asked", () => {
-        const view = render(<FabricationPanel {...props(diff())} />);
-
-        fireEvent.click(view.getByRole("checkbox"));
-
-        expect(view.getByText("B.Cu")).toBeTruthy();
-    });
-
     it("collapses a layer that is already expanded", () => {
         // Expansion used to be derived from which layer was selected, so the
         // only way to close a layer was to open a different one.

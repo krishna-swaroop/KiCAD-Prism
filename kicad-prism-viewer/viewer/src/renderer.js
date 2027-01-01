@@ -1,3 +1,4 @@
+import { webGpuUnavailableError } from "./viewer-error.js";
 import { GeometryArena } from "./geometry-arena.js";
 import { buildVariant, featureKey, hook, sortedFeatures, stripHooks } from "./shader-variants.js";
 import {
@@ -669,7 +670,7 @@ const BOX_PICK_SHADER = stripHooks(BOX_PICK_SOURCE);
 
 // The cull pass (SB2-25). `classify` runs per occurrence: frustum test on the
 // transformed board box, then a level of detail from its projected radius with
-// hysteresis (occurrences.js `chooseLod` is the same rule), appending the
+// hysteresis (`chooseLod`), appending the
 // occurrence to the lists the instanced shaders read. `writeArgs` then sets
 // every indirect draw's instance count from the list lengths.
 const CULL_SHADER = `
@@ -842,7 +843,7 @@ const FLAT_LAYER_OFFSETS = new Float32Array(256);
 
 export class Renderer {
   static async create(canvas, { sampleCount = 4 } = {}) {
-    if (!navigator.gpu) throw new Error("WebGPU is unavailable in this browser");
+    if (!navigator.gpu) throw webGpuUnavailableError();
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No WebGPU adapter is available");
     // Stencil keeps the float depth precision only with this format; without it
@@ -1872,6 +1873,7 @@ export class Renderer {
   }
 
   resize() {
+    if (this.disposed) return;
     const ratio = Math.min(devicePixelRatio || 1, 2);
     const width = Math.max(1, Math.floor(this.canvas.clientWidth * ratio));
     const height = Math.max(1, Math.floor(this.canvas.clientHeight * ratio));
@@ -2112,12 +2114,21 @@ export class Renderer {
   }
 
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
-    this.highlightPass?.dispose();
+    this.highlightPass?.dispose?.();
     this.highlightPass = null;
-    this.meshOverlay?.destroy();
+    this.meshOverlay?.destroy?.();
     this.meshOverlay = null;
-    this.removeEntries(this.entries);
+    this.relief?.destroy?.();
+    this.relief = null;
+    this.analytic?.destroy?.();
+    this.analytic = null;
+    if (this.shareFrom?.disposed) {
+      this.entries = [];
+    } else {
+      this.removeEntries(this.entries);
+    }
     if (!this.shareFrom) {
       this.geometryArenas?.vertex.destroy();
       this.geometryArenas?.index.destroy();
@@ -2130,12 +2141,17 @@ export class Renderer {
       this.barrels.drawBuffer?.destroy?.();
       this.barrels = null;
     }
-    this.depth?.destroy();
-    this.colorTarget?.destroy();
-    if (this.pickDepth !== this.depth) this.pickDepth?.destroy();
-    this.insetColor?.texture.destroy();
-    this.pickTexture?.destroy();
+    this.depth?.destroy?.();
+    this.colorTarget?.destroy?.();
+    if (this.pickDepth !== this.depth) this.pickDepth?.destroy?.();
+    this.insetColor?.texture?.destroy?.();
+    this.pickTexture?.destroy?.();
     this.featureMaskBuffer?.destroy?.();
+    this.netMaskBuffer?.destroy?.();
+    this.globalBuffer?.destroy?.();
+    this.analyticGlobalBuffer?.destroy?.();
+    this.layerOffsetBuffer?.destroy?.();
+    this.placementBuffer?.destroy?.();
     this.occurrenceBuffer?.destroy?.();
     this.barrelRecordBuffer?.destroy?.();
     this.listBuffer?.destroy?.();
@@ -2156,8 +2172,23 @@ export class Renderer {
     this.pickTexture = null;
     this.pickTextureView = null;
     this.featureMaskBuffer = null;
+    this.netMaskBuffer = null;
+    this.globalBuffer = null;
+    this.analyticGlobalBuffer = null;
+    this.layerOffsetBuffer = null;
+    this.placementBuffer = null;
+    this.occurrenceBuffer = null;
+    this.barrelRecordBuffer = null;
+    this.listBuffer = null;
+    this.argsBuffer = null;
+    this.classesBuffer = null;
+    this.drawSlotBuffer = null;
     this.drawStateCache = null;
     this.bundleCache.clear();
+    if (!this.shareFrom) {
+      this.context?.unconfigure?.();
+      this.device?.destroy?.();
+    }
   }
 
   setBarrels(records) {
@@ -2237,6 +2268,7 @@ export class Renderer {
   }
 
   render(options) {
+    if (this.disposed) return;
     const { panels, layerOffsets } = options;
     this.resize();
     this.uploadLayerOffsetsIfChanged(layerOffsets);
@@ -2450,6 +2482,7 @@ export class Renderer {
    * is the inset's rectangle inside those targets.
    */
   renderInto(target, panel, options) {
+    if (this.disposed) return { triangles: 0, draws: 0 };
     if (!this.identityOnly) throw new Error("renderInto: one-board renderer only");
     const encoder = this.device.createCommandEncoder({ label: "inset" });
     const depthAttachment = { view: target.depthView, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "discard" };
@@ -2627,8 +2660,8 @@ export class Renderer {
       draws += this.analytic.encodeInto(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, false, analyticContext);
       // The pack's barrels, exact, in place of the mesh barrels.
       draws += this.analytic.encodeBarrels(pass, layerOffsets, analyticContext.matrix);
-      // Result arrows lie on the copper just drawn.
-      draws += this.analytic.encodeArrows(pass);
+      // Result arrows lie on the copper just drawn; X-ray draws its copper last.
+      if (!xray) draws += this.analytic.encodeArrows(pass);
     }
     if (this.analytic && compareMode) {
       const layers = this.analyticFlatLayers({ compareMode, visibleLayers, compareOffsets });
@@ -2659,7 +2692,10 @@ export class Renderer {
       }
     }
     // The lit nets last, over the faint layers, ghosts and board (none of which wrote depth).
-    if (xray && analyticContext) draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+    if (xray && analyticContext) {
+      draws += this.analytic.encodeNetOnTop(pass, layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers, analyticContext);
+      draws += this.analytic.encodeArrows(pass);
+    }
     // A simulation mesh (mesh-overlay.js) lies over everything, on its copper faces.
     if (this.meshOverlay?.shown && !compareMode) {
       const mesh = this.meshOverlay.encode(pass, this.analyticView(panel.matrix), layerOffsets, panel.layerId ? new Set([panel.layerId]) : visibleLayers);
@@ -2897,6 +2933,7 @@ export class Renderer {
   }
 
   async performPick(panel, x, y, options) {
+    if (this.disposed) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty" };
     this.resize();
     const pixelX = Math.max(0, Math.min(this.canvas.width - 1, Math.floor(x)));
     const pixelY = Math.max(0, Math.min(this.canvas.height - 1, Math.floor(y)));
@@ -2983,6 +3020,7 @@ export class Renderer {
   // Copy one pick texel, submit, and decode it. Occurrence numbers are scene-wide.
   /** Read the pick texel; `owner` is the renderer whose draw it holds (a system scene's asset reads through its host). */
   async readPick(encoder, pixelX, pixelY, owner = this) {
+    if (this.disposed) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty" };
     const readBuffer = this.device.createBuffer({
       label: "pick-readback", // one rg32uint texel; rows are 256-byte aligned
       size: 256,
@@ -2996,6 +3034,7 @@ export class Renderer {
     this.device.queue.submit([encoder.finish()]);
     try {
       await readBuffer.mapAsync(GPUMapMode.READ);
+      if (this.disposed) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty" };
       const view = new DataView(readBuffer.getMappedRange());
       const red = view.getUint32(0, true);
       const green = view.getUint32(4, true);
@@ -3005,6 +3044,9 @@ export class Renderer {
       }
       const hit = decodePick(red, green);
       return { ...hit, occurrenceKey: hit.occurrenceIndex >= 0 ? owner.occurrenceKeys[hit.occurrenceIndex] ?? null : null };
+    } catch (error) {
+      if (this.disposed) return { occurrenceIndex: -1, occurrenceKey: null, featureId: 0, kind: "empty" };
+      throw error;
     } finally {
       if (readBuffer.mapState === "mapped") readBuffer.unmap();
       readBuffer.destroy();

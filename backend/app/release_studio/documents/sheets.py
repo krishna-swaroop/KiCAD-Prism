@@ -620,6 +620,8 @@ def fabrication_sheet(
             width=table_width or TABLE_WIDTHS["fabrication"],
         ),
     ]
+    # Carried whole to a schedules page, the stackup is no layer's: no row is marked.
+    unmarked = [tables.stackup_table(stackup), *schedule[1:]]
     column: list[list] | None = None
     carried: list = []
     if table_width > 0:
@@ -637,12 +639,12 @@ def fabrication_sheet(
             # whole body and the tables continue together on their own sheet.
             table_width = 0.0
             window = artwork_window(size, 0.0, title_height)
-            carried = schedule
+            carried = unmarked
             column = None
         else:
             carried = overflow
     else:
-        carried = schedule
+        carried = unmarked
     notes_carried = False
     if column is None:
         noted = _noted_window(size, title_height, sheet_notes, typography)

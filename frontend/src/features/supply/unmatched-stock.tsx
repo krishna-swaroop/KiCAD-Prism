@@ -2,7 +2,6 @@ import { useCallback, useState } from "react";
 import { EyeOff, Link2, LibraryBig, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,6 +11,7 @@ import { CreateComponentDialog } from "@/components/workspace/create-component-d
 import type { CatalogComponent } from "@/types/catalog";
 import type { InventorySource, InventoryUnmatchedPart } from "@/types/supply";
 import { CollapsibleSection } from "./collapsible-section";
+import { LoadError } from "./load-error";
 import { invalidateSupply, useLoaded } from "./use-loaded";
 import { countUnmatchedParts, linkUnmatchedPart, listInventorySources, listUnmatchedParts, setUnmatchedIgnored, type UnmatchedGroup } from "./inventory-api";
 import { SearchBox } from "./search-box";
@@ -143,12 +143,7 @@ export function UnmatchedStockSection({ canDecide, onDecided }: { canDecide: boo
   if (loaded.status === "error" && !state) {
     return (
       <CollapsibleSection id="review-unmatched-stock" title="Unmatched local stock" count={0} startOpen>
-        <Alert variant="destructive" className="m-3 w-auto">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {loaded.error}
-            <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={loaded.error} onRetry={loaded.retry} className="m-3 w-auto" />
       </CollapsibleSection>
     );
   }

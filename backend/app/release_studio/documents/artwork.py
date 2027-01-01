@@ -853,6 +853,11 @@ def ink_extent(svg_text: str) -> tuple[float, float, float, float] | None:
     return left / units, top / units, (right - left) / units, (bottom - top) / units
 
 
+#: How far apart two points' crop shifts may be and still be one shift: KiCad
+#: writes coordinates to 0.1 um, so each shift carries up to that much rounding.
+_SHIFT_TOLERANCE_MM = 0.001
+
+
 def page_offset(cropped_svg: str, page_svg: str) -> tuple[float, float] | None:
     """Where the cropped artwork sits on the full page, in millimetres.
 
@@ -879,14 +884,16 @@ def page_offset(cropped_svg: str, page_svg: str) -> tuple[float, float] | None:
         return None
     # Both documents are read in their own user units; the comparison is only
     # meaningful in millimetres.
-    deltas = {
-        (round(fx / page_units - cx / cropped_units, 3),
-         round(fy / page_units - cy / cropped_units, 3))
-        for (cx, cy), (fx, fy) in zip(cropped, full)
-    }
-    if len(deltas) != 1:
-        return None
-    return deltas.pop()
+    offset = []
+    for axis in (0, 1):
+        shifts = [whole[axis] / page_units - part[axis] / cropped_units for part, whole in zip(cropped, full)]
+        low, high = min(shifts), max(shifts)
+        # Compared by spread, not after rounding: on a board whose edge sits on
+        # half a micron, equal shifts round to two different values.
+        if high - low > _SHIFT_TOLERANCE_MM:
+            return None
+        offset.append(round((low + high) / 2, 3))
+    return offset[0], offset[1]
 
 
 def extents(svg_text: str) -> tuple[float, float, float, float]:

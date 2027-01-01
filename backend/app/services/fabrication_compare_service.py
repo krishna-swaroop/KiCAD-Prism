@@ -190,6 +190,64 @@ class Aperture:
         return f"{name}:" + ",".join(f"{value:.6g}" for value in self.params)
 
 
+def _arc_extrema(
+    start: Tuple[float, float],
+    end: Tuple[float, float],
+    offset: Tuple[float, float],
+    sweep: Optional[str],
+) -> Tuple[float, float, float, float]:
+    """Exact Gerber-space bounding box of a circular arc, including cardinal bulges."""
+
+    min_x = min(start[0], end[0])
+    max_x = max(start[0], end[0])
+    min_y = min(start[1], end[1])
+    max_y = max(start[1], end[1])
+
+    cx = start[0] + offset[0]
+    cy = start[1] + offset[1]
+    radius = math.hypot(start[0] - cx, start[1] - cy)
+    if not math.isfinite(radius) or radius <= 0.0:
+        return (min_x, min_y, max_x, max_y)
+
+    tau = 2.0 * math.pi
+    start_angle = math.atan2(start[1] - cy, start[0] - cx)
+    end_angle = math.atan2(end[1] - cy, end[0] - cx)
+    span = end_angle - start_angle
+    if sweep == "cw":
+        while span > 0.0:
+            span -= tau
+        if span == 0.0:
+            span = -tau
+    else:
+        while span < 0.0:
+            span += tau
+        if span == 0.0:
+            span = tau
+
+    full_circle = abs(span) >= tau
+    for angle, dx, dy in (
+        (0.0, 1.0, 0.0),
+        (math.pi / 2.0, 0.0, 1.0),
+        (math.pi, -1.0, 0.0),
+        (3.0 * math.pi / 2.0, 0.0, -1.0),
+    ):
+        if full_circle:
+            swept = True
+        elif sweep == "cw":
+            swept = ((start_angle - angle) % tau) <= -span
+        else:
+            swept = ((angle - start_angle) % tau) <= span
+        if swept:
+            px = cx + radius * dx
+            py = cy + radius * dy
+            min_x = min(min_x, px)
+            max_x = max(max_x, px)
+            min_y = min(min_y, py)
+            max_y = max(max_y, py)
+
+    return (min_x, min_y, max_x, max_y)
+
+
 @dataclass(frozen=True)
 class GerberOp:
     """One plotted element, normalised to board millimetres."""
@@ -209,11 +267,21 @@ class GerberOp:
     def bounds(self, half_extent: Tuple[float, float]) -> Tuple[float, float, float, float]:
         xs = [point[0] for point in self.points]
         ys = [point[1] for point in self.points]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        if self.kind == "arc" and len(self.points) >= 2 and self.offset is not None:
+            ax0, ay0, ax1, ay1 = _arc_extrema(
+                self.points[0], self.points[1], self.offset, self.sweep
+            )
+            min_x = min(min_x, ax0)
+            min_y = min(min_y, ay0)
+            max_x = max(max_x, ax1)
+            max_y = max(max_y, ay1)
         return (
-            min(xs) - half_extent[0],
-            min(ys) - half_extent[1],
-            max(xs) + half_extent[0],
-            max(ys) + half_extent[1],
+            min_x - half_extent[0],
+            min_y - half_extent[1],
+            max_x + half_extent[0],
+            max_y + half_extent[1],
         )
 
     @property
@@ -1277,24 +1345,32 @@ def board_outline(layers: Sequence[FabricationLayer]) -> Optional[Dict[str, Any]
         except GerberParseError:
             return None
         segments: List[List[List[float]]] = []
-        xs: List[float] = []
-        ys: List[float] = []
+        min_x = math.inf
+        min_y = math.inf
+        max_x = -math.inf
+        max_y = -math.inf
+        any_op = False
         for op in parsed.ops:
+            if not op.points:
+                continue
+            x0, y0, x1, y1 = op.bounds((0.0, 0.0))
+            min_x = min(min_x, x0)
+            max_x = max(max_x, x1)
+            min_y = min(min_y, -y1)
+            max_y = max(max_y, -y0)
+            any_op = True
             points = [[round(x, 4), round(-y, 4)] for x, y in op.points]
-            for x, y in points:
-                xs.append(x)
-                ys.append(y)
             if len(points) >= 2:
                 segments.append(points)
-        if not xs:
+        if not any_op:
             return None
         return {
             "segments": segments,
             "bounds": [
-                round(min(xs), 4),
-                round(min(ys), 4),
-                round(max(xs), 4),
-                round(max(ys), 4),
+                round(min_x, 4),
+                round(min_y, 4),
+                round(max_x, 4),
+                round(max_y, 4),
             ],
         }
     return None

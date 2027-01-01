@@ -397,7 +397,7 @@ def compose_documents(
     fabrication, fab_scale, fab_overflow = sheet_templates.fabrication_sheet(
         context, stats, stackup, overview, size=sheet_size, scale=scale,
         notes=sheet_notes["fabrication"], fields=title_fields, typography=typography,
-        sheet_style=sheet_style,
+        layer=overview_layer if overview is not None else "", sheet_style=sheet_style,
     )
     fabrication_pages = [
         (
@@ -692,7 +692,10 @@ def _serialize(
     # One NewStroke batch for the whole document: its pages reach the CLI once,
     # and the PDF and in-memory SVG share exactly the same glyph geometry.
     stroke_text = stroke_text_batch(sheets)
-    pdf_bytes = render_pdf_pages(sheets, stroke_text=stroke_text)
+    pdf_warnings: list[str] = []
+    pdf_bytes = render_pdf_pages(sheets, stroke_text=stroke_text, warnings=pdf_warnings)
+    if warnings is not None:
+        warnings.extend(f"{key}.pdf: {warning}" for warning in pdf_warnings)
 
     for index, (_sheet, page_key, scale, art, window) in enumerate(pages):
         if art is None or window is None:

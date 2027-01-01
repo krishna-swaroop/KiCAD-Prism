@@ -1,7 +1,7 @@
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { SupplyConnector, TrackingPreview } from "@/types/supply";
+import { WholeInput } from "./settings-group";
 import { TrackCostBars } from "./track-cost-bars";
 import { TrackSpares } from "./track-spares";
 
@@ -84,10 +84,7 @@ export function TrackChooseStep(props: ChooseProps) {
 
       <section aria-label="Usual build" className="space-y-1">
         <Label htmlFor="track-build" className="text-xs font-medium text-muted-foreground">Usual build, in boards</Label>
-        <Input
-          id="track-build" type="number" min={1} max={1_000_000} className="h-9 w-32" value={props.buildQuantity}
-          onChange={(event) => { const next = Math.floor(Number(event.target.value)); if (Number.isFinite(next) && next >= 1 && next <= 1_000_000) props.onBuildQuantity(next); }}
-        />
+        <WholeInput id="track-build" className="h-9 w-32" value={props.buildQuantity} low={1} high={1_000_000} onChange={props.onBuildQuantity} />
       </section>
 
       <TrackSpares spares={props.spares} onChange={props.onSpares} />

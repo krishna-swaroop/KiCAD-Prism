@@ -238,11 +238,10 @@ describe("FabricationViewer", () => {
         await waitFor(() => expect(order()).toEqual(["F.SILK", "F.MASK", "F.CU", "B.CU", "EDGE", "DRILL"]));
     });
 
-    it("keeps the rail narrow, and has no Parts & filters section to take room", async () => {
+    it("keeps the rail narrow", async () => {
         await openViewer();
         const rail = screen.getByRole("complementary", { name: "Board display" });
         expect(rail).toHaveStyle({ width: "208px" });
-        expect(screen.queryByRole("button", { name: "Parts & filters" })).not.toBeInTheDocument();
     });
 
     it("collapses the rail to its handle and brings it back", async () => {

@@ -8,7 +8,9 @@ board, ``main``.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Mapping
+
+from app.sim_studio.part_bodies import Body
 
 BOARD_ID = "main"
 
@@ -24,14 +26,32 @@ class BoardFacts:
     net_pads: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: "REF.PAD" -> (pin name, electrical type), from the schematic symbol
     pins: dict[str, tuple[str, str]] = field(default_factory=dict)
-    #: refdes -> {"value", "library_ref", "description"}
+    #: refdes -> {"value", "library_ref", "description", "footprint"}
     parts: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: refdes -> the symbol's own fields that hold text (KiCad's bookkeeping fields left out)
+    fields: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Parts marked "do not populate"
+    unpopulated: frozenset[str] = frozenset()
+    #: refdes -> the size of its case, from its 3D model (``part_bodies``)
+    bodies: Mapping[str, Body] = field(default_factory=dict)
 
     def pin_ref(self, refdes: str, pad: str) -> str:
         return f"{self.board_id}:{refdes}.{pad}"
 
     def net_ref(self, net: str) -> str:
         return f"{self.board_id}:{net}"
+
+
+def _own_fields(component: dict[str, Any]) -> dict[str, str]:
+    return {
+        str(name): str(value) for name, value in (component.get("fields") or {}).items()
+        if str(value or "").strip() and not str(name).startswith(("kicad_", "ki_", "_"))
+    }
+
+
+def _dnp(component: dict[str, Any]) -> bool:
+    fields = component.get("fields") or {}
+    return str(fields.get("kicad_dnp") or fields.get("DNP") or "").strip().lower() in {"true", "yes", "1"}
 
 
 def from_semantic_index(index: dict[str, Any], board_id: str = BOARD_ID) -> BoardFacts:
@@ -49,29 +69,31 @@ def from_semantic_index(index: dict[str, Any], board_id: str = BOARD_ID) -> Boar
         pins[key] = (str(terminal.get("pinName") or ""), str(terminal.get("pinType") or "").upper())
         if net:
             net_pads.setdefault(net, []).append(key)
-    components = frozenset(
-        str(component.get("reference"))
+    placed = {
+        str(component.get("reference")): component
         for component in index.get("components") or ()
         if component.get("reference") and component.get("pcbRefs")
-    )
+    }
     nets = frozenset(str(net.get("name")) for net in index.get("nets") or () if net.get("name"))
     parts = {
-        str(component.get("reference")): {
+        reference: {
             "value": str(component.get("value") or ""),
             "library_ref": str(component.get("libraryRef") or ""),
             "description": str((component.get("fields") or {}).get("Description") or ""),
+            "footprint": str(component.get("footprint") or ""),
         }
-        for component in index.get("components") or ()
-        if component.get("reference") and component.get("pcbRefs")
+        for reference, component in placed.items()
     }
     return BoardFacts(
         board_id=board_id,
         pad_nets=pad_nets,
-        components=components,
+        components=frozenset(placed),
         nets=nets,
         net_pads={net: tuple(sorted(pads)) for net, pads in net_pads.items()},
         pins=pins,
         parts=parts,
+        fields={reference: own for reference, component in placed.items() if (own := _own_fields(component))},
+        unpopulated=frozenset(reference for reference, component in placed.items() if _dnp(component)),
     )
 
 

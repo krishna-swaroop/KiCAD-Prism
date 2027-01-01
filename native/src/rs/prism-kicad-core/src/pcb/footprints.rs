@@ -133,13 +133,7 @@ pub(super) fn footprint_text_from_span(
         MAX_PROPERTY_HEADER_SCALARS.min(limits.max_object_children),
     )?;
     let children = direct_children(source, &indexed.span, limits.max_object_children, limits)?;
-    let at = optional_vector(
-        source,
-        &children,
-        "at",
-        [0.0, 0.0, 0.0],
-        limits.max_object_children,
-    )?;
+    let (at, at_unlocked) = text_position(source, &children, limits.max_object_children)?;
     let effects = text_effects_from_children(source, &children, limits)?.unwrap_or_default();
     let (layer, knockout) = text_layer(source, &children, limits.max_object_children)?;
     Ok(PcbFootprintText {
@@ -157,7 +151,9 @@ pub(super) fn footprint_text_from_span(
         hidden: has_flag(&header, "hide")
             || child_bool(source, &children, "hide")?
             || effects.hidden,
-        unlocked: has_flag(&header, "unlocked") || child_bool(source, &children, "unlocked")?,
+        unlocked: at_unlocked
+            || has_flag(&header, "unlocked")
+            || child_bool(source, &children, "unlocked")?,
         uuid: optional_uuid(source, &children)?,
         effects,
         render_cache_range: child(&children, "render_cache").map(|span| span.range.clone()),
@@ -402,13 +398,7 @@ pub(super) fn footprint_property_from_span(
         MAX_PROPERTY_HEADER_SCALARS.min(limits.max_object_children),
     )?;
     let children = direct_children(source, &indexed.span, limits.max_object_children, limits)?;
-    let at = optional_vector(
-        source,
-        &children,
-        "at",
-        [0.0, 0.0, 0.0],
-        limits.max_object_children,
-    )?;
+    let (at, at_unlocked) = text_position(source, &children, limits.max_object_children)?;
     let graphical = child(&children, "at").is_some() && child(&children, "layer").is_some();
     let (layer, knockout) = text_layer(source, &children, limits.max_object_children)?;
     let effects = text_effects_from_children(source, &children, limits)?.unwrap_or_default();
@@ -431,7 +421,9 @@ pub(super) fn footprint_property_from_span(
         layer,
         knockout,
         hidden,
-        unlocked: has_flag(&header, "unlocked") || child_bool(source, &children, "unlocked")?,
+        unlocked: at_unlocked
+            || has_flag(&header, "unlocked")
+            || child_bool(source, &children, "unlocked")?,
         graphical,
         effects,
         render_cache_range: child(&children, "render_cache").map(|span| span.range.clone()),

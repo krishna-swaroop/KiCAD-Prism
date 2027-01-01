@@ -120,7 +120,7 @@ def test_a_source_tree_side_passes_parse_inputs(tmp_path: Path) -> None:
     ]
 
 
-def test_two_bundles_compare_without_parse_limits(tmp_path: Path) -> None:
+def test_two_bundles_compare_by_archive(tmp_path: Path) -> None:
     stages = FakeStages({"base": bundle_side("base", BASE, tmp_path / "a.prism"),
                          "head": bundle_side("head", HEAD, tmp_path / "b.prism")})
     outcome, _ = run(stages, tmp_path, include_unchanged=True)
@@ -134,7 +134,7 @@ def test_two_bundles_compare_without_parse_limits(tmp_path: Path) -> None:
     assert outcome.modes == {"base": "bundle", "head": "bundle"}
 
 
-def test_a_source_tree_side_compares_with_parse_limits(tmp_path: Path) -> None:
+def test_a_source_tree_side_compares_by_its_sources(tmp_path: Path) -> None:
     stages = FakeStages({"base": bundle_side("base", BASE, tmp_path / "a.prism"),
                          "head": source_side("head", HEAD, tmp_path)})
     outcome, _ = run(stages, tmp_path)
@@ -142,6 +142,26 @@ def test_a_source_tree_side_compares_with_parse_limits(tmp_path: Path) -> None:
     assert "--head-src" in args and "--include-unchanged" not in args
     assert source_tree is True
     assert outcome.modes == {"base": "bundle", "head": "source-tree"}
+
+
+def test_only_a_source_tree_comparison_keeps_the_malloc_arena_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two parses in one process outgrow the worker's budget without it."""
+
+    seen: list[Any] = []
+    monkeypatch.setattr(cli, "run", lambda args, **kwargs: seen.append(kwargs["env"]))
+    for source_tree in (True, False):
+        bundle_path.BundlePathStages().compare([], source_tree=source_tree, cancel=lambda: None)
+    assert seen == [{"MALLOC_ARENA_MAX": "2"}, None]
+
+
+@pytest.mark.parametrize("source_tree", [True, False])
+def test_every_comparison_gets_the_parse_limits(monkeypatch: pytest.MonkeyPatch, source_tree: bool) -> None:
+    """The CLI's default for two bundles, 2 GiB, refuses the largest boards."""
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(cli, "run", lambda args, **kwargs: seen.append(args))
+    bundle_path.BundlePathStages().compare(["--x"], source_tree=source_tree, cancel=lambda: None)
+    assert seen == [["compare", "--x", *cli.limits("parse")]]
 
 
 # -------------------------------------------------------------- publishing

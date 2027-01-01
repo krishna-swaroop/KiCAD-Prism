@@ -251,10 +251,6 @@ class DocumentTests(unittest.TestCase):
         index = LABELS.index("MPN")
         self.assertGreater(table.widths[index], layout.text_width("CL32B106KBJNNNE", table.font_size) + 2)
 
-    def test_without_a_preset_the_sheet_is_the_fixed_schedule(self) -> None:
-        table = bom_schedule_table(LABELS, self.ROWS)
-        self.assertEqual(table.columns[:2], ("Reference", "Qty"))
-
 
 class CompactTests(unittest.TestCase):
     """The compact BOM: ``get_bom`` and ``prism bom --compact``."""

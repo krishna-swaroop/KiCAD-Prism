@@ -13,27 +13,11 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { VALIDATION_LABELS, WORKFLOW_LABELS } from "@/lib/catalog-badges";
 import { cn } from "@/lib/utils";
-import type { CatalogComponent, CatalogValidationStatus, WorkflowStage } from "@/types/catalog";
+import type { CatalogComponent } from "@/types/catalog";
 import { LibraryPreviewPair } from "./library-preview-inspector";
 import { resolveLibraryPreviewPairAssetIds } from "./library-preview-pair";
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
-
-const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
-  passed: "Passed",
-  warning: "Warnings",
-  failed: "Failed",
-  skipped: "Skipped",
-  not_run: "Not run",
-};
 
 function DefinitionRow({ label, value }: { label: string; value?: ReactNode }) {
   return (

@@ -1,20 +1,14 @@
 #!/usr/bin/env python3
-"""Install the pinned Simulation Studio engines (prism-sim-studio release assets).
+"""Install the pinned Simulation Studio engines (Prism-Simulation-Studio release assets).
 
-Prism does not build the engines. It pins one prism-sim-studio release in
+Prism does not build the engines. It pins one release in
 ``backend/sim-engines.lock.json`` (tag and each platform's archive sha256) and
-installs that release's ``bin/`` where ``PRISM_SIM_BIN_DIR`` points. The image
-build runs this with a token passed as a BuildKit secret; developers run it
-locally with ``gh auth token`` or ``GH_TOKEN``.
+installs that release's ``bin/`` and its licences where ``PRISM_SIM_BIN_DIR``
+points. The image build and developers run the same command:
 
     python3 scripts/fetch_sim_engines.py --dest <dir> [--platform linux-x64]
-        [--token-file <path>] [--optional]
 
-The token comes from ``--token-file`` when that file exists and is not empty,
-else ``PRISM_SIM_RELEASE_TOKEN``, ``GH_TOKEN`` or ``GITHUB_TOKEN``. With
-``--optional`` a missing token installs nothing and exits 0 (Simulation Studio
-is opt-in); any other failure, including a sha256 mismatch, exits 1.
-Standard library only.
+A sha256 mismatch or a missing build exits 1. Standard library only.
 """
 
 from __future__ import annotations
@@ -22,18 +16,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import platform
 import shutil
 import sys
 import tarfile
 import tempfile
-import urllib.error
 import urllib.request
 from pathlib import Path
 
 LOCK = Path(__file__).resolve().parent.parent / "backend" / "sim-engines.lock.json"
-API = "https://api.github.com"
+DOWNLOADS = "https://github.com"
+#: Kept beside the binaries: what they are, and the licences they come under.
+BESIDE = ("engines.json", "build.json", "LICENSE", "THIRD-PARTY-NOTICES.md", "THIRD-PARTY-LICENCES.txt")
 
 
 def host_platform() -> str:
@@ -43,52 +37,11 @@ def host_platform() -> str:
     return f"{'macos' if system == 'darwin' else system}-{arch}"
 
 
-def read_token(token_file: str | None) -> str:
-    if token_file:
-        path = Path(token_file)
-        if path.is_file() and path.read_text().strip():
-            return path.read_text().strip()
-    for name in ("PRISM_SIM_RELEASE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
-        if os.environ.get(name, "").strip():
-            return os.environ[name].strip()
-    return ""
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):  # noqa: ANN002, ANN003 - urllib's signature
-        return None
-
-
-def _get(url: str, token: str, accept: str) -> tuple[int, dict[str, str], bytes]:
-    request = urllib.request.Request(url, headers={
-        "Accept": accept,
-        "Authorization": f"Bearer {token}",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "prism-fetch-sim-engines",
-    })
-    opener = urllib.request.build_opener(_NoRedirect)
-    try:
-        with opener.open(request, timeout=120) as response:
-            return response.status, dict(response.headers), response.read()
-    except urllib.error.HTTPError as error:
-        if error.code in (301, 302, 303, 307, 308):
-            return error.code, dict(error.headers), b""
-        raise
-
-
-def download_asset(repository: str, tag: str, name: str, token: str) -> bytes:
-    _status, _headers, body = _get(f"{API}/repos/{repository}/releases/tags/{tag}", token, "application/vnd.github+json")
-    release = json.loads(body)
-    asset = next((item for item in release.get("assets", []) if item["name"] == name), None)
-    if asset is None:
-        raise SystemExit(f"release {tag} of {repository} has no asset {name}")
-    status, headers, body = _get(f"{API}/repos/{repository}/releases/assets/{asset['id']}", token, "application/octet-stream")
-    if status in (301, 302, 303, 307, 308):
-        # The redirect target is a pre-signed URL; it must not carry the token.
-        location = headers.get("Location") or headers.get("location")
-        with urllib.request.urlopen(urllib.request.Request(location, headers={"User-Agent": "prism-fetch-sim-engines"}), timeout=300) as response:
-            return response.read()
-    return body
+def download_asset(repository: str, tag: str, name: str) -> bytes:
+    url = f"{DOWNLOADS}/{repository}/releases/download/{tag}/{name}"
+    request = urllib.request.Request(url, headers={"User-Agent": "prism-fetch-sim-engines"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return response.read()
 
 
 def install(archive: Path, dest: Path) -> list[str]:
@@ -103,7 +56,7 @@ def install(archive: Path, dest: Path) -> list[str]:
             target = dest / binary.name
             shutil.copyfile(binary, target)
             target.chmod(0o755)
-        for extra in ("engines.json", "build.json"):
+        for extra in BESIDE:
             found = list(Path(tmp).glob(f"*/{extra}"))
             if found:
                 shutil.copyfile(found[0], dest / extra)
@@ -115,8 +68,6 @@ def main() -> int:
     parser.add_argument("--dest", required=True, type=Path)
     parser.add_argument("--lock", type=Path, default=LOCK)
     parser.add_argument("--platform", default=None, help="linux-x64, linux-arm64 or macos-arm64 (default: this host)")
-    parser.add_argument("--token-file", default=None)
-    parser.add_argument("--optional", action="store_true", help="exit 0 without installing when no token is available")
     args = parser.parse_args()
 
     lock = json.loads(args.lock.read_text())
@@ -125,13 +76,7 @@ def main() -> int:
     if asset is None:
         print(f"fetch-sim-engines: {lock['tag']} has no {target} build", file=sys.stderr)
         return 1
-    token = read_token(args.token_file)
-    if not token:
-        message = "fetch-sim-engines: no token for the private release; Simulation Studio engines are not installed"
-        print(message, file=sys.stderr)
-        return 0 if args.optional else 1
-
-    payload = download_asset(lock["repository"], lock["tag"], asset["archive"], token)
+    payload = download_asset(lock["repository"], lock["tag"], asset["archive"])
     digest = hashlib.sha256(payload).hexdigest()
     if digest != asset["sha256"]:
         print(f"fetch-sim-engines: {asset['archive']} sha256 {digest} != pinned {asset['sha256']}", file=sys.stderr)

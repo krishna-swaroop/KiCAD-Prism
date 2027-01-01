@@ -45,10 +45,13 @@ import { CreateComponentDialog } from "./create-component-dialog";
 import {
   AVAILABILITY_BADGE_TITLE,
   AVAILABILITY_BADGE_VARIANT,
+  AVAILABILITY_LABELS,
   VALIDATION_BADGE_TITLE,
   VALIDATION_BADGE_VARIANT,
+  VALIDATION_LABELS,
   WORKFLOW_BADGE_TITLE,
   WORKFLOW_BADGE_VARIANT,
+  WORKFLOW_LABELS,
 } from "@/lib/catalog-badges";
 import { PermissionHint } from "@/components/ui/permission-hint";
 import { canAdministerCatalog, canEditSupply, canOpenSupply, canWriteCatalog } from "@/lib/roles";
@@ -89,29 +92,6 @@ const VALIDATION_KEYS: CatalogValidationStatus[] = ["passed", "warning", "failed
 const enumParam = <T extends string>(value: string | null, allowed: T[], fallback: T): T =>
   value && allowed.includes(value as T) ? value as T : fallback;
 
-
-const WORKFLOW_LABELS: Record<WorkflowStage, string> = {
-  open: "Open",
-  in_progress: "In progress",
-  qa_review: "QA review",
-  done: "Approved",
-  released: "Released",
-  archived: "Archived",
-};
-
-const AVAILABILITY_LABELS: Record<AvailabilityState, string> = {
-  place_ready: "CAD complete",
-  files_partial: "Files partial",
-  metadata_only: "Metadata only",
-};
-
-const VALIDATION_LABELS: Record<CatalogValidationStatus, string> = {
-  passed: "Passed",
-  warning: "Warnings",
-  failed: "Failed",
-  skipped: "Skipped",
-  not_run: "Not run",
-};
 
 // Constructing an Intl formatter is the expensive part; the runtime locale
 // cannot change mid-session, so build it once.

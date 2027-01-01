@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 
 interface McpTool {
     name: string;
@@ -76,11 +76,7 @@ export function McpGovernanceSettings() {
     const loadSettings = useCallback(async (signal: AbortSignal) => {
         setLoading(true);
         try {
-            const response = await fetchApi("/api/settings/mcp", { signal });
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load MCP settings"));
-            }
-            const value = (await response.json()) as McpGovernanceView;
+            const value = await fetchJson<McpGovernanceView>("/api/settings/mcp", { signal }, "Failed to load MCP settings");
             if (signal.aborted) return;
             setGovernance(value);
             setScope(value.projectScope);
@@ -128,7 +124,7 @@ export function McpGovernanceSettings() {
     const save = async () => {
         setSaving(true);
         try {
-            const response = await fetchApi("/api/settings/mcp", {
+            const saved = await fetchJson<McpGovernance>("/api/settings/mcp", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -136,11 +132,7 @@ export function McpGovernanceSettings() {
                     projectIds: scope === "listed" ? selected : [],
                     disabledTools: disabled,
                 }),
-            });
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to save MCP settings"));
-            }
-            const saved = (await response.json()) as McpGovernance;
+            }, "Failed to save MCP settings");
             setScope(saved.projectScope);
             setSelected(saved.projectIds);
             setDisabled(saved.disabledTools);

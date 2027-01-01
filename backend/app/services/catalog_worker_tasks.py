@@ -25,7 +25,7 @@ from app.services.catalog.conflicts import CatalogConflict
 from app.services.catalog.project_import_sessions import IMPORT_JOB_KINDS, RUNNING_STATUSES, CatalogProjectImportSessions
 from app.services.catalog.step_quarantine import StepQuarantine
 from app.services.design_bundle.errors import DesignDataPending
-from app.services.project_component_import_service import run_project_import_session
+from app.services.project_component_import_service import ScanProgress, run_project_import_session
 from app.services.library_folder_import_service import run_folder_import_session
 from app.services.local_artifact_store import artifact_store
 
@@ -196,7 +196,26 @@ def run_previews(context: JobContext) -> dict[str, Any]:
 def run_project_import(context: JobContext) -> dict[str, Any]:
     session_id = str(context.payload["session_id"])
     _step(context, progress=5, message="Scanning captured project revisions", checkpoint={"session_id": session_id})
-    run_project_import_session(session_id)
+
+    def callback(progress: ScanProgress) -> None:
+        counts = {
+            "projects_scanned": progress.projects_scanned,
+            "projects_total": progress.projects_total,
+            "proposals_so_far": progress.proposals_so_far,
+        }
+        _step(
+            context,
+            progress=5 + 90 * progress.projects_scanned / progress.projects_total,
+            message=(
+                f"Scanning project {progress.projects_scanned + 1}/{progress.projects_total} "
+                f"({progress.project_name})"
+            ),
+            checkpoint_patch=counts,
+            result_patch=counts,
+            force=True,
+        )
+
+    run_project_import_session(session_id, progress_callback=callback)
     session = catalog_service.get_project_import_session(session_id)
     if not session or session.get("status") == "failed":
         raise RuntimeError(str((session or {}).get("error_message") or "Project import failed"))

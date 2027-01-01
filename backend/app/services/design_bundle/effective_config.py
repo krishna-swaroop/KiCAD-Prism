@@ -336,13 +336,6 @@ def _approx_bytes(key: ProjectKey, memo: tuple[str, ...]) -> int:
     return size
 
 
-def _keys_cache_bytes() -> int:
-    """The cache's own estimate of what it retains (diagnostics and tests)."""
-
-    with _keys_lock:
-        return sum(entry.size for entry in _KEYS_AT_COMMIT.values())
-
-
 def _remember(memo: tuple[str, ...], key: ProjectKey) -> None:
     """Cache ``key``, evicting least-recently-used entries over either bound."""
 

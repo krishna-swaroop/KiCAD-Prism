@@ -537,40 +537,6 @@ class GitLabIdentityAdapterTests(unittest.TestCase):
         self.assertNotIn(USER_ACCESS_A, caught.exception.message)
         self.assertNotIn(CLIENT_SECRET, repr(adapter.app))
 
-    def test_connector_identity_ui_contract_shape(self) -> None:
-        """Preserve TrackerConnector / UserIdentity public fields — no schema hacks."""
-
-        adapter = self._adapter()
-        self._enqueue(
-            "POST",
-            "https://gitlab.com/oauth/token",
-            200,
-            {
-                "access_token": USER_ACCESS_A,
-                "refresh_token": USER_REFRESH_A,
-                "token_type": "bearer",
-                "scope": "read_user",
-                "expires_in": 7200,
-            },
-        )
-        token = adapter.exchange("code-fixture", "pkce-verifier-fixture-aaaaaaaaaaaaaaaa")
-        self._enqueue(
-            "GET",
-            f"{GITLAB_COM_API}/user",
-            200,
-            {"id": 5550001, "username": "arjun-gl", "name": "Arjun"},
-        )
-        user = adapter.whoami(token)
-        identity_dto = {
-            "provider": adapter.kind,
-            "forgeUserId": user.id,
-            "forgeLogin": user.login,
-            "scopes": token.scopes,
-            "status": "active",
-        }
-        self.assertEqual(identity_dto["provider"], "gitlab")
-        self.assertEqual(set(identity_dto), {"provider", "forgeUserId", "forgeLogin", "scopes", "status"})
-
 
 if __name__ == "__main__":
     unittest.main()

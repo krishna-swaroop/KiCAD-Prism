@@ -5,6 +5,7 @@ from app.api import _blocking as blocking
 from app.core import thread_limits
 from app.core.errors import install_error_handlers
 from app.core.gzip_config import (
+    DECODED_LENGTH_HEADER,
     GZIP_COMPRESS_LEVEL,
     GZIP_EXCLUDED_CONTENT_TYPES,
     GZIP_MINIMUM_SIZE,
@@ -26,6 +27,7 @@ from app.api.ops_requests import router as ops_requests_router
 from app.api.ops_actions import router as ops_actions_router
 from app.api.mcp import router as mcp_router
 from app.api.fabrication_view import router as fabrication_view_router
+from app.api.monorepos import router as monorepos_router
 from app.api.projects import router as projects_router
 from app.api.project_bom import router as project_bom_router
 from app.api.project_design_checks import router as project_design_checks_router
@@ -45,6 +47,7 @@ from app.api.design_bundles import router as design_bundles_router
 from app.api.comments import router as comments_router
 from app.api.comments_anchored import router as comments_anchored_router
 from app.api.comment_attachment_links import router as comment_attachment_links_router
+from app.api.project_reports import router as project_reports_router
 from app.api.comment_live import router as comment_live_router
 from app.api.design_compare import router as design_compare_router
 from app.api.design_compare_review import router as design_compare_review_router
@@ -383,6 +386,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Encoding", DECODED_LENGTH_HEADER],
 )
 
 # ADR scripting-and-mcp §10 D19: a bearer token's HTTP writes are audited beside
@@ -420,6 +424,8 @@ app.include_router(ops_actions_router)
 app.include_router(mcp_audit_router)
 app.include_router(mcp_oauth_router)
 app.include_router(mcp_router)
+# Before projects_router, whose /{project_id} would take /monorepos.
+app.include_router(monorepos_router, prefix="/api/projects", tags=["projects"])
 app.include_router(projects_router, prefix="/api/projects", tags=["projects"])
 app.include_router(project_bom_router, prefix="/api/projects", tags=["projects"])
 app.include_router(project_semantic_index_router, prefix="/api/projects", tags=["projects"])
@@ -502,3 +508,4 @@ app.include_router(project_trackers_router)
 app.include_router(tracker_sync_router)
 app.include_router(tracker_webhooks_router)
 app.include_router(comment_attachment_links_router, tags=["comments"])
+app.include_router(project_reports_router, tags=["projects"])

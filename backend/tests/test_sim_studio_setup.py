@@ -62,9 +62,15 @@ class ContractProjectionTest(unittest.TestCase):
     """The Pydantic models accept and refuse what the TypeSpec contract does."""
 
     def test_setup_vectors(self) -> None:
-        SimSetup.model_validate(vector("SimSetup.valid.json"))
-        with self.assertRaises(ValidationError):
-            SimSetup.model_validate(vector("SimSetup.invalid.json"))
+        accepted, refused = sorted(VECTORS.glob("SimSetup.valid*.json")), sorted(VECTORS.glob("SimSetup.invalid*.json"))
+        self.assertTrue(len(accepted) >= 3 and len(refused) >= 10)
+        for path in accepted:
+            with self.subTest(path.name):
+                document = vector(path.name)
+                self.assertEqual(SimSetup.model_validate(document).document(), document)
+        for path in refused:
+            with self.subTest(path.name), self.assertRaises(ValidationError):
+                SimSetup.model_validate(vector(path.name))
 
     def test_report_and_catalog_vectors(self) -> None:
         for issue in vector("SetupReport.valid.json")["issues"]:
@@ -78,16 +84,12 @@ class ContractProjectionTest(unittest.TestCase):
             for entry in vector("SimCatalog.invalid.json")["entries"]:
                 CatalogEntry.model_validate(entry)
 
-    def test_round_trip_keeps_the_contract_shape(self) -> None:
-        document = vector("SimSetup.valid.json")
-        self.assertEqual(SimSetup.model_validate(document).document(), document)
-
     def test_unknown_fields_are_refused_with_a_pointer(self) -> None:
         document = single_net_setup()
         document["loads"][0]["amps"] = 2
         with self.assertRaises(InvalidSetup) as caught:
             parse_setup(document)
-        self.assertIn("/loads/0/amps", str(caught.exception))
+        self.assertIn("loads/mcu/amps", str(caught.exception))
 
     def test_canonical_hash_ignores_key_order(self) -> None:
         document = single_net_setup()
@@ -151,7 +153,7 @@ class DraftingTest(unittest.TestCase):
 
     def test_other_kinds_have_no_flow_yet(self) -> None:
         with self.assertRaises(ValueError):
-            drafting.draft("ac-pdn", "x", facts())
+            drafting.draft("pi-ac", "x", facts())
 
 
 class ValidationTest(unittest.TestCase):
@@ -201,6 +203,19 @@ class ValidationTest(unittest.TestCase):
         both = copy.deepcopy(document)
         both["analyses"][0]["rails"] = ["3v3", "12v"]
         self.assertIn("rail-without-source", codes(self.check(both, stage="preflight")))
+
+    def test_efficiency_curves_come_in_order(self) -> None:
+        document = single_net_setup()
+        document["rails"].append({"id": "12v", "net": "main:+12V", "voltage_v": 12})
+        document["terminals"].append({"id": "vin", "positive": ["main:U5.1"], "reference": ["main:U5.3"]})
+        point = lambda a: {"output_a": a, "efficiency": 0.9}  # noqa: E731
+        curves = [{"input_v": 5, "points": [point(0.1), point(1)]}, {"input_v": 12, "points": [point(0.1), point(1)]}]
+        document["converters"].append({"id": "buck", "component": "main:U5", "input_rail": "12v",
+                                       "input_terminal": "vin", "output_source": "vrm", "efficiency": curves})
+        self.assertEqual(codes(self.check(document)), set())
+        curves.reverse()
+        curves[0]["points"].reverse()
+        self.assertEqual(codes(self.check(document)), {"efficiency-curves-order", "efficiency-curve-order"})
 
     def test_report_shape(self) -> None:
         report = validation.report("validate", "a" * 64, self.check(single_net_setup()))

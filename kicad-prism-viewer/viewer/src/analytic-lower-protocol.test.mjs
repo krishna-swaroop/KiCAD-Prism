@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { LowerPool } from "./analytic-lower-client.js";
+import { hostedPack, LowerPool, storedPack } from "./analytic-lower-client.js";
+import { loadAnalyticWasm, openAnalyticPack, operationCount } from "./analytic-pack.js";
 
 // The pool releases its surplus workers once every cache write has settled,
 // so a request that asked to cache must hear back however it ends.
@@ -33,11 +35,14 @@ function fakeWorkers(answer) {
   class FakeWorker {
     constructor() {
       this.terminated = false;
+      this.sent = [];
       started.push(this);
     }
-    postMessage(message) {
+    postMessage(message, transfer) {
       if (this.terminated) return;
-      const replies = message.type === "open" ? [{ id: 0, header: { chunks: [] } }] : answer(message);
+      const delivered = transfer?.length ? structuredClone(message, { transfer }) : message;
+      this.sent.push({ message: delivered, transfer });
+      const replies = delivered.type === "open" ? [{ id: 0, header: { chunks: [] } }] : answer(delivered);
       queueMicrotask(() => {
         for (const reply of replies) if (!this.terminated) this.onmessage?.({ data: reply });
       });
@@ -84,4 +89,78 @@ test("stopping the pool settles every write still waiting on a worker", async ()
     assert.equal(await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 50, "hung"))]), "settled");
     assert.ok(started.every((worker) => worker.terminated));
   });
+});
+
+test("hostedPack and storedPack send one batched netParts message transferring the ops buffer", async () => {
+  await withWorkers((message) => {
+    if (message.type === "netParts") return [{ id: message.id, parts: ["U1", "R2"] }];
+    throw new Error(`unexpected message ${message.type}`);
+  }, async (pool, started) => {
+    const hosted = await hostedPack(pool);
+    const ops = Uint32Array.from([4, 9, 15]);
+    assert.deepEqual(await hosted.netParts(ops), ["U1", "R2"]);
+    assert.deepEqual([...ops], [4, 9, 15], "caller-owned Uint32Array is not detached");
+    assert.deepEqual(await hosted.netParts([]), []);
+    assert.deepEqual(await hosted.netParts(null), []);
+
+    const sent = started[0].sent.filter((entry) => entry.message.type !== "open");
+    assert.equal(sent.length, 1, "one netParts message, none for empty/null ops");
+    assert.equal(sent[0].message.type, "netParts");
+    assert.ok(sent[0].message.ops instanceof Uint32Array);
+    assert.deepEqual([...sent[0].message.ops], [4, 9, 15]);
+    assert.equal(sent[0].transfer.length, 1);
+    assert.notEqual(sent[0].transfer[0], ops.buffer, "transfers a fresh copy, not caller buffer");
+
+    // A subarray view is copied before transfer so the backing buffer is not transferred whole.
+    const backing = Uint32Array.from([100, 7, 8, 200]);
+    const sub = backing.subarray(1, 3);
+    const stored = storedPack({ header: { chunks: [] } }, pool);
+    assert.deepEqual(await stored.netParts(sub), ["U1", "R2"]);
+    assert.deepEqual([...backing], [100, 7, 8, 200]);
+    const second = started[0].sent.filter((entry) => entry.message.type === "netParts")[1];
+    assert.deepEqual([...second.message.ops], [7, 8]);
+    assert.notEqual(second.transfer[0], backing.buffer);
+
+    await assert.rejects(() => storedPack({ header: { chunks: [] } }, null).netParts([1]), /no worker holds the pack/);
+    pool.close();
+  });
+});
+
+test("worker netParts handler matches per-op bindings on a real WASM pack", async () => {
+  const fixture = readFileSync(new URL("../../tests/fixtures/analytic/demo.kmpack", import.meta.url));
+  const wasm = readFileSync(new URL("../vendor/prism-kicad-wasm/prism_kicad_analytic_bg.wasm", import.meta.url));
+  await loadAnalyticWasm(wasm);
+  const direct = await openAnalyticPack(fixture, { wasm });
+  const count = operationCount(direct.header);
+  const ops = Uint32Array.from({ length: count }, (_, i) => i);
+  const expected = new Set();
+  for (const op of ops) {
+    const b = direct.binding(op);
+    if (b?.refdes && b.pad_number !== undefined && b.pad_number !== "") expected.add(String(b.refdes));
+  }
+  assert.ok(expected.size > 0, "fixture has pad bindings");
+  direct.free();
+
+  const posted = [];
+  globalThis.self = { postMessage: (message) => posted.push(message) };
+  try {
+    await import("./analytic-lower-worker.js?netParts");
+    await globalThis.self.onmessage({ data: { type: "open", bytes: fixture.buffer.slice(fixture.byteOffset, fixture.byteOffset + fixture.byteLength), wasmUrl: wasm } });
+    assert.equal(posted[0].id, 0);
+    assert.equal(posted[0].error, undefined);
+
+    posted.length = 0;
+    await globalThis.self.onmessage({ data: { type: "netParts", id: 42, ops } });
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].id, 42);
+    assert.deepEqual(new Set(posted[0].parts), expected);
+
+    posted.length = 0;
+    await globalThis.self.onmessage({ data: { type: "netParts", id: 43, ops: new Uint32Array(0) } });
+    assert.deepEqual(posted, [{ id: 43, parts: [] }]);
+
+    await globalThis.self.onmessage({ data: { type: "close" } });
+  } finally {
+    delete globalThis.self;
+  }
 });

@@ -114,5 +114,6 @@ compact.present_auto(
     "validate_catalog_component",
     Spec(drop=COMPONENT_DROP | {"reports", "component_id", "id", "tool_version", "finished_at", "inherited_from_revision_id", "exit_code"}, first=("asset_id", "asset_name", "checker_type")),
 )
+compact.present_auto("generate_catalog_previews")
 compact.present_auto("create_asset_upload", Spec(drop=frozenset({"expires_at"})))
 compact.present_auto("update_import_proposal")

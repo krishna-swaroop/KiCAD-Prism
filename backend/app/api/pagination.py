@@ -23,6 +23,7 @@ from app.core.errors import BadRequest
 
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 1000
+MAX_OFFSET = (1 << 63) - 1
 
 
 def encode_cursor(scope: str, offset: int) -> str:
@@ -36,7 +37,13 @@ def decode_cursor(cursor: str, scope: str) -> int:
         found_scope, offset = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
     except (binascii.Error, ValueError, TypeError, UnicodeError):
         raise BadRequest("The cursor is not valid", code="invalid-cursor") from None
-    if found_scope != scope or not isinstance(offset, int) or offset < 0:
+    if (
+        found_scope != scope
+        or isinstance(offset, bool)
+        or not isinstance(offset, int)
+        or offset < 0
+        or offset > MAX_OFFSET
+    ):
         raise BadRequest("The cursor is not for this listing", code="invalid-cursor")
     return offset
 

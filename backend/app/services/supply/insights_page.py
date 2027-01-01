@@ -52,11 +52,6 @@ def _kept_scorecard(conn, today: date) -> dict[str, Any]:
     return found
 
 
-def forget() -> None:
-    global _scorecard
-    _scorecard = None
-
-
 def _distributors(rows: list[dict[str, Any]]) -> dict[str, Any]:
     repricing: dict[str, list[int]] = defaultdict(list)
     leaders: Counter[str] = Counter()

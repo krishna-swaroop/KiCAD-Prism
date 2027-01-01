@@ -1,7 +1,7 @@
 """Supply review API: the decisions matching leaves to people.
 
-Everyone who can read supply data sees the queue. Confirming a manufacturer
-spelling and pinning or rejecting a listing follow catalog QA (admin, qa).
+Everyone who can read supply data sees the queue. Pinning or rejecting a listing
+follows catalog QA (admin, qa).
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends
 from app.api.supply_store import store as _store
 from app.api.supply_call import run_supply
 from app.api.supply_review_models import (
-    AcceptMatchedRequest, AliasConfirmed, AliasUndone, ChoiceRequest, ConfirmAliasRequest, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, NumbersRequest, PinRequest,
+    AcceptMatchedRequest, AliasUndone, ChoiceRequest, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, NumbersRequest, PinRequest,
     RejectManyRequest, SettleUndone, SupplyReviewQueue,
 )
 from app.core.security import AuthenticatedUser, require_supply_approver, require_supply_reader, require_supply_tracker
@@ -93,21 +93,6 @@ async def accept_matched(body: AcceptMatchedRequest, approver: AuthenticatedUser
     def run() -> dict[str, int]:
         with _store().connection() as conn:
             return {"accepted": settle.accept_matched(conn, approver.email, body.alias_keys, body.part_ids)}
-
-    return await _run(run)
-
-
-@router.post("/aliases/confirm", response_model=AliasConfirmed)
-async def confirm_alias(
-    body: ConfirmAliasRequest, approver: AuthenticatedUser = Depends(require_supply_approver)
-) -> dict[str, int]:
-    def run() -> dict[str, int]:
-        with _store().connection() as conn:
-            manufacturer_id = body.manufacturer_id or parts.ensure_manufacturer(
-                conn, body.new_manufacturer_name or "", approver.email
-            )
-            moved = parts.confirm_alias(conn, body.alias_key, manufacturer_id, approver.email)
-        return {"listings_updated": moved}
 
     return await _run(run)
 

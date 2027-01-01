@@ -31,6 +31,8 @@ class CatalogMetadataBatchStaging:
         identity_counts: dict[tuple[str, str, str], int] = {}
         for raw_item in items:
             component_id = str(raw_item.get("component_id") or "")
+            if not component_id:
+                continue
             component = conn.execute(
                 "SELECT cr.manufacturer, cr.mpn, cr.name FROM components c "
                 "JOIN component_revisions cr ON cr.id = c.current_revision_id "
@@ -61,12 +63,14 @@ class CatalogMetadataBatchStaging:
             "SELECT c.is_active, c.identity_kind, cr.* FROM components c JOIN component_revisions cr ON cr.id = c.current_revision_id WHERE c.id = %s",
             (component_id,),
         ).fetchone()
-        errors: list[str] = []
+        errors: list[str] = list(raw_item.get("errors") or [])
         diff: list[dict[str, str]] = []
         normalized_patch: dict[str, str] = {}
         target_identity: tuple[str, str, str] | None = None
-        if not component or not bool(component["is_active"]):
-            errors.append("Component was not found or is inactive")
+        if not component:
+            errors.append(f"Component {component_id} was not found")
+        elif not bool(component["is_active"]) and raw_item.get("action") != "restore":
+            errors.append("Component is inactive")
         elif str(component["id"]) != expected_revision_id:
             errors.append("Component revision conflict: refresh or re-export before applying")
         else:
@@ -110,7 +114,8 @@ class CatalogMetadataBatchStaging:
                     "manufacturer part number and name"
                 )
         return PreparedMetadataBatchItem(
-            component_id=component_id,
+            # An id no component has cannot be stored on the item; its error names it.
+            component_id=component_id if component else "",
             expected_revision_id=expected_revision_id,
             normalized_patch=normalized_patch,
             diff=diff,

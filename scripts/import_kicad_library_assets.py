@@ -7,9 +7,10 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -76,7 +77,7 @@ class ImportStats:
     models_written: int = 0
     spice_written: int = 0
     component_csv_rows: int = 0
-    component_csv_required_placeholders: int = 0
+    component_csv_blank_required: int = 0
     assets_indexed: int = 0
     previews_attempted: int = 0
     reused_existing_files: int = 0
@@ -91,7 +92,7 @@ def _merge_stats(target: ImportStats, source: ImportStats) -> None:
     target.models_written += source.models_written
     target.spice_written += source.spice_written
     target.component_csv_rows += source.component_csv_rows
-    target.component_csv_required_placeholders += source.component_csv_required_placeholders
+    target.component_csv_blank_required += source.component_csv_blank_required
     target.assets_indexed += source.assets_indexed
     target.previews_attempted += source.previews_attempted
     target.reused_existing_files += source.reused_existing_files
@@ -118,14 +119,9 @@ class ComponentCsvRow:
     power_dissipation_w: str = ""
     rate: str = ""
     sap_code: str = ""
-    symbol_file_path: str = ""
-    symbol_target_library: str = ""
-    symbol_target_name: str = ""
-    footprint_file_path: str = ""
-    footprint_target_library: str = ""
-    footprint_target_name: str = ""
-    model_3d_file_path: str = ""
-    spice_file_path: str = ""
+    # Stored library files, as ``Library:Name``.
+    symbol: str = ""
+    footprint: str = ""
 
 
 CSV_FIELDNAMES = [
@@ -146,14 +142,8 @@ CSV_FIELDNAMES = [
     "power_dissipation_w",
     "rate",
     "sap_code",
-    "symbol_file_path",
-    "symbol_target_library",
-    "symbol_target_name",
-    "footprint_file_path",
-    "footprint_target_library",
-    "footprint_target_name",
-    "model_3d_file_path",
-    "spice_file_path",
+    "symbol",
+    "footprint",
 ]
 
 
@@ -262,18 +252,11 @@ def _infer_category(library: str) -> str:
     return category.replace("_", " ").strip() or library
 
 
-def _csv_path(path: Path, *, csv_store_root: Path | None, service_store_root: Path) -> str:
-    if not csv_store_root:
-        return str(path.resolve())
-    relative = path.resolve().relative_to(service_store_root.resolve())
-    return str((csv_store_root / relative).as_posix())
-
-
-def _fill_required(value: str, fallback: str, stats: ImportStats) -> str:
-    if value.strip():
-        return value.strip()
-    stats.component_csv_required_placeholders += 1
-    return fallback
+def _required(value: str, stats: ImportStats) -> str:
+    """The value; a blank stays blank for the reader to fill, and is counted."""
+    if not value.strip():
+        stats.component_csv_blank_required += 1
+    return value.strip()
 
 
 def _component_row_from_symbol(
@@ -281,9 +264,6 @@ def _component_row_from_symbol(
     symbol_name: str,
     library: str,
     symbol_block: str,
-    symbol_path: Path,
-    csv_store_root: Path | None,
-    service_store_root: Path,
     stats: ImportStats,
 ) -> tuple[ComponentCsvRow, str]:
     properties = _symbol_properties(symbol_block)
@@ -303,20 +283,55 @@ def _component_row_from_symbol(
     vendor_part = _property_first(properties, ("Mouser Part Number", "Arrow Part Number", "Vendor Part Number"))
     vendor = "Mouser" if properties.get("Mouser Part Number") else ("Arrow" if properties.get("Arrow Part Number") else "")
     row = ComponentCsvRow(
-        value=_fill_required(value, symbol_name, stats),
-        datasheet=_fill_required(_property_first(properties, ("Datasheet",)), "TBD", stats),
-        description=_fill_required(_property_first(properties, ("Description",)), value or symbol_name, stats),
-        manufacturer=_fill_required(manufacturer, "TBD", stats),
-        manufacturer_part_number=_fill_required(mpn, f"{library}:{symbol_name}", stats),
+        value=_required(value, stats),
+        datasheet=_required(_property_first(properties, ("Datasheet",)), stats),
+        description=_required(_property_first(properties, ("Description",)), stats),
+        manufacturer=_required(manufacturer, stats),
+        manufacturer_part_number=_required(mpn, stats),
         category=_infer_category(library),
         package_name="",
         vendor=vendor,
         vendor_part_number=vendor_part,
-        symbol_file_path=_csv_path(symbol_path, csv_store_root=csv_store_root, service_store_root=service_store_root),
-        symbol_target_library=library,
-        symbol_target_name=symbol_name,
+        symbol=f"{library}:{symbol_name}",
     )
     return row, footprint_ref
+
+
+class _SavepointRecoveryError(RuntimeError):
+    """Raised when a savepoint cannot be created, rolled back, or released."""
+
+
+def _exec_savepoint_sql(conn: Any, sql: str) -> None:
+    try:
+        conn.execute(sql, prepare=False)
+    except TypeError:
+        conn.execute(sql)
+
+
+@contextmanager
+def _savepoint(conn: Any, name: str) -> Iterator[None]:
+    try:
+        _exec_savepoint_sql(conn, f"SAVEPOINT {name}")
+    except Exception as exc:
+        raise _SavepointRecoveryError(f"Failed to create savepoint {name}: {exc}") from exc
+    try:
+        yield
+    except Exception:
+        try:
+            _exec_savepoint_sql(conn, f"ROLLBACK TO SAVEPOINT {name}")
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
+        except Exception as rollback_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to roll back savepoint {name}: {rollback_exc}"
+            ) from rollback_exc
+        raise
+    else:
+        try:
+            _exec_savepoint_sql(conn, f"RELEASE SAVEPOINT {name}")
+        except Exception as release_exc:
+            raise _SavepointRecoveryError(
+                f"Failed to release savepoint {name}: {release_exc}"
+            ) from release_exc
 
 
 def _register_asset(
@@ -333,19 +348,23 @@ def _register_asset(
 ) -> None:
     if conn is None:
         return
-    asset = service.asset_registry.register_asset(
-        service.runtime,
-        conn,
-        asset_type=asset_type,
-        canonical_path=canonical_path,
-        target_library=target_library,
-        target_name=target_name,
-        source_group=source_group,
-    )
+    preview_attempted = False
+    with _savepoint(conn, "register_asset"):
+        asset = service.asset_registry.register_asset(
+            service.runtime,
+            conn,
+            asset_type=asset_type,
+            canonical_path=canonical_path,
+            target_library=target_library,
+            target_name=target_name,
+            source_group=source_group,
+        )
+        if generate_previews and asset_type in {"symbol", "footprint"}:
+            preview_attempted = True
+            service.previews.ensure_asset_previews(conn, service.runtime, asset)
     stats.assets_indexed += 1
-    if generate_previews and asset_type in {"symbol", "footprint"}:
+    if preview_attempted:
         stats.previews_attempted += 1
-        service.previews.ensure_asset_previews(conn, service.runtime, asset)
 
 
 def _import_symbols(
@@ -357,7 +376,6 @@ def _import_symbols(
     overwrite: bool,
     skip_upgrade: bool,
     generate_previews: bool,
-    csv_store_root: Path | None,
     component_rows: list[tuple[ComponentCsvRow, str]],
     stats: ImportStats,
     jobs: int = 1,
@@ -386,7 +404,10 @@ def _import_symbols(
             text = normalized.decode("utf-8", errors="ignore")
             symbols = _discover_symbol_names_in_text(text)
             parsed_blocks = service.asset_files.extract_top_level_symbol_blocks(text)
-            blocks = dict(parsed_blocks)
+            blocks: dict[str, str] = {}
+            for name, block in parsed_blocks:
+                blocks.setdefault(name, block)
+            top_level_units: dict[str, list[tuple[str, str]]] | None = None
             if not symbols:
                 local_stats.skipped_files += 1
                 local_stats.errors.append(f"No symbols found in {symbol_file}")
@@ -395,7 +416,32 @@ def _import_symbols(
             for symbol_name in symbols:
                 try:
                     print(f"  -> Extracting symbol: {symbol_name}")
-                    canonical_payload = single_symbol_library(text, symbol_name, parsed_blocks)
+                    symbol_block = blocks.get(symbol_name, "")
+                    effective_block = symbol_block
+                    if "(extends" in symbol_block:
+                        from app.services.project_component_bundle_assets import (  # noqa: PLC0415
+                            flatten_symbol_definition,
+                            index_top_level_symbol_units,
+                        )
+
+                        if top_level_units is None:
+                            top_level_units = index_top_level_symbol_units(parsed_blocks)
+                        flattened = flatten_symbol_definition(
+                            text,
+                            symbol_name,
+                            blocks=parsed_blocks,
+                            by_name=blocks,
+                            units_by_parent=top_level_units,
+                        )
+                        if flattened is None:
+                            raise ValueError(
+                                f"Symbol {symbol_name} extends a symbol that is not in {symbol_file.name}"
+                            )
+                        effective_block = flattened
+                    if effective_block and effective_block != symbol_block:
+                        canonical_payload = single_symbol_library(text, symbol_name, [(symbol_name, effective_block)])
+                    else:
+                        canonical_payload = single_symbol_library(text, symbol_name, parsed_blocks)
                     destination = service.asset_files.symbol_destination(service.runtime, library, symbol_name)
                     if destination.exists() and not _same_bytes(destination, canonical_payload) and not overwrite:
                         destination = _unique_destination(destination)
@@ -407,19 +453,6 @@ def _import_symbols(
                         overwrite=overwrite,
                         stats=local_stats,
                     )
-                    local_stats.symbols_written += 1
-                    if symbol_name in blocks:
-                        local_rows.append(
-                            _component_row_from_symbol(
-                                symbol_name=symbol_name,
-                                library=library,
-                                symbol_block=blocks[symbol_name],
-                                symbol_path=canonical,
-                                csv_store_root=csv_store_root,
-                                service_store_root=service.store_root,
-                                stats=local_stats,
-                            )
-                        )
                     _register_asset(
                         service,
                         worker_conn,
@@ -431,8 +464,22 @@ def _import_symbols(
                         generate_previews=generate_previews,
                         stats=local_stats,
                     )
+                    local_stats.symbols_written += 1
+                    if symbol_name in blocks:
+                        local_rows.append(
+                            _component_row_from_symbol(
+                                symbol_name=symbol_name,
+                                library=library,
+                                symbol_block=effective_block,
+                                stats=local_stats,
+                            )
+                        )
+                except _SavepointRecoveryError:
+                    raise
                 except Exception as exc:  # noqa: BLE001
                     local_stats.errors.append(f"{symbol_file}::{symbol_name}: {exc}")
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             local_stats.errors.append(f"{symbol_file}: {exc}")
         return local_stats, local_rows
@@ -444,7 +491,7 @@ def _import_symbols(
                 local_stats, local_rows = future.result()
                 _merge_stats(stats, local_stats)
                 component_rows.extend(local_rows)
-        component_rows.sort(key=lambda item: (item[0].category, item[0].manufacturer_part_number, item[0].symbol_target_name))
+        component_rows.sort(key=lambda item: (item[0].category, item[0].manufacturer_part_number, item[0].symbol))
         return
 
     for symbol_file in symbol_files:
@@ -489,7 +536,6 @@ def _import_footprints(
                 overwrite=overwrite,
                 stats=local_stats,
             )
-            local_stats.footprints_written += 1
             _register_asset(
                 service,
                 worker_conn,
@@ -500,7 +546,10 @@ def _import_footprints(
                 generate_previews=generate_previews,
                 stats=local_stats,
             )
+            local_stats.footprints_written += 1
             return local_stats, (footprint_name, (canonical, library, footprint_name))
+        except _SavepointRecoveryError:
+            raise
         except Exception as exc:  # noqa: BLE001
             local_stats.errors.append(f"{footprint_file}: {exc}")
             return local_stats, None
@@ -546,8 +595,6 @@ def _write_component_csv(
     rows_with_footprints: list[tuple[ComponentCsvRow, str]],
     footprint_index: dict[str, tuple[Path, str, str]],
     *,
-    csv_store_root: Path | None,
-    service_store_root: Path,
     stats: ImportStats,
 ) -> None:
     print(f"Generating component metadata CSV at {output_path} ...")
@@ -558,14 +605,8 @@ def _write_component_csv(
         for row, footprint_ref in rows_with_footprints:
             resolved = _resolve_footprint_reference(footprint_ref, footprint_index)
             if resolved:
-                footprint_path, footprint_library, footprint_name = resolved
-                row.footprint_file_path = _csv_path(
-                    footprint_path,
-                    csv_store_root=csv_store_root,
-                    service_store_root=service_store_root,
-                )
-                row.footprint_target_library = footprint_library
-                row.footprint_target_name = footprint_name
+                _, footprint_library, footprint_name = resolved
+                row.footprint = f"{footprint_library}:{footprint_name}"
             writer.writerow(asdict(row))
             stats.component_csv_rows += 1
 
@@ -596,7 +637,6 @@ def _import_auxiliary_files(
                     overwrite=overwrite,
                     stats=stats,
                 )
-                stats.models_written += 1
                 _register_asset(
                     service,
                     conn,
@@ -607,6 +647,9 @@ def _import_auxiliary_files(
                     generate_previews=False,
                     stats=stats,
                 )
+                stats.models_written += 1
+            except _SavepointRecoveryError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 stats.errors.append(f"{model_file}: {exc}")
 
@@ -627,7 +670,6 @@ def _import_auxiliary_files(
                     overwrite=overwrite,
                     stats=stats,
                 )
-                stats.spice_written += 1
                 _register_asset(
                     service,
                     conn,
@@ -638,6 +680,9 @@ def _import_auxiliary_files(
                     generate_previews=False,
                     stats=stats,
                 )
+                stats.spice_written += 1
+            except _SavepointRecoveryError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 stats.errors.append(f"{spice_file}: {exc}")
 
@@ -681,15 +726,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--component-csv",
         type=Path,
         default=None,
-        help="Optional output CSV for Prism component metadata import, with canonical asset link columns.",
-    )
-    parser.add_argument(
-        "--csv-store-root",
-        type=Path,
-        default=None,
         help=(
-            "Store root to use when writing asset paths into --component-csv. "
-            "Use /app/projects/.kicad-prism/components when the CSV will be uploaded to the Docker backend."
+            "Optional output CSV with one row per symbol, for Import CSV in the Library Manager's Bulk Edit: "
+            "it creates the components and links these symbols and footprints. Fill the blank cells first."
         ),
     )
     return parser
@@ -715,6 +754,7 @@ def main() -> int:
 
     conn = None
     conn_context = None
+    conn_exc: tuple[Any, Any, Any] = (None, None, None)
     fatal_error = False
     try:
         # A dry run only reads the store and opens no catalog connection: it
@@ -724,8 +764,9 @@ def main() -> int:
                 service.runtime.ensure_storage_dirs()
             else:
                 service.initialize()
-                conn_context = service.connection()
-                conn = conn_context.__enter__()
+                entered_context = service.connection()
+                conn = entered_context.__enter__()
+                conn_context = entered_context
                 if jobs > 1:
                     print("--jobs is ignored while indexing DB rows directly; use --no-index-db for parallel file import.", file=sys.stderr)
                     jobs = 1
@@ -738,7 +779,6 @@ def main() -> int:
             overwrite=args.overwrite,
             skip_upgrade=args.skip_symbol_upgrade,
             generate_previews=not args.no_previews and not args.dry_run,
-            csv_store_root=args.csv_store_root,
             component_rows=component_rows,
             stats=stats,
             jobs=jobs,
@@ -758,8 +798,6 @@ def main() -> int:
                 args.component_csv,
                 component_rows,
                 footprint_index,
-                csv_store_root=args.csv_store_root,
-                service_store_root=service.store_root,
                 stats=stats,
             )
         _import_auxiliary_files(
@@ -778,12 +816,20 @@ def main() -> int:
                 conn.commit()
     except Exception as exc:  # noqa: BLE001
         fatal_error = True
-        if conn is not None:
-            conn.rollback()
+        conn_exc = (type(exc), exc, exc.__traceback__)
         stats.errors.append(str(exc))
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception as rollback_exc:  # noqa: BLE001
+                stats.errors.append(f"Rollback failed after fatal error: {rollback_exc}")
     finally:
         if conn_context is not None:
-            conn_context.__exit__(None, None, None)
+            try:
+                conn_context.__exit__(*conn_exc)
+            except Exception as exit_exc:  # noqa: BLE001
+                fatal_error = True
+                stats.errors.append(f"Connection cleanup failed: {exit_exc}")
         service.close()
 
     report = asdict(stats)

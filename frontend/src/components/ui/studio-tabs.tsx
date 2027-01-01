@@ -4,17 +4,17 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
 /**
- * The studios' segmented tabs (Simulation Studio, Release Studio), in the look
- * of Design Comparison's Old/New switch: a primary-outlined group whose active
- * segment is filled with the primary colour, so the selection reads at a glance.
+ * The studios' segmented tabs (Simulation Studio, Release Studio): a quiet
+ * outlined group whose active segment is a neutral fill. The primary colour
+ * stays with the page's one main action.
  */
-export const SEGMENT_GROUP = "inline-flex items-center gap-0.5 rounded-md border border-primary/60 bg-background p-0.5";
+export const SEGMENT_GROUP = "inline-flex items-center gap-0.5 rounded-md border bg-background p-0.5";
 
-/** Classes for one segment; `active` fills it with the primary colour. */
+/** Classes for one segment; `active` fills it. */
 export function segmentItem(active: boolean): string {
     return cn(
         "inline-flex h-7 items-center justify-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors",
-        active ? "bg-primary text-primary-foreground hover:bg-primary/90" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
     );
 }
 
@@ -34,9 +34,9 @@ export function StudioTabsTrigger({ className, ...props }: ComponentProps<typeof
     return (
         <TabsTrigger
             className={cn(
-                "h-7 flex-none rounded-sm border-0 px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground dark:text-muted-foreground",
-                "data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:hover:bg-primary/90",
-                "dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground",
+                "h-7 flex-none rounded-sm border-0 px-2.5 text-muted-foreground hover:bg-muted/60 hover:text-foreground dark:text-muted-foreground",
+                "data-[state=active]:bg-accent data-[state=active]:text-accent-foreground data-[state=active]:shadow-none",
+                "dark:data-[state=active]:border-transparent dark:data-[state=active]:bg-accent dark:data-[state=active]:text-accent-foreground",
                 className,
             )}
             {...props}

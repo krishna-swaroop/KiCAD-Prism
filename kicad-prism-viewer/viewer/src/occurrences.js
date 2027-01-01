@@ -228,24 +228,12 @@ export const LOD_BOARD = 1; // outer copper, barrels, silkscreen and paste, and 
 export const LOD_BODY = 2; // the substrate and solder mask only
 export const LOD_BOX = 3; // the board's bounding box
 export const LOD_CULLED = 4; // outside the view
-export const LOD_NAMES = Object.freeze(["full", "board", "body", "box"]);
 export const LOD_THRESHOLDS = Object.freeze({
   fullPx: 140, // projected radius at or above which components draw
   boardPx: 70, // at or above which copper, barrels, silkscreen and paste draw
   boxPx: 18, // below this the board is a box
   keep: 0.8, // hysteresis: a finer level holds until the size drops below threshold × keep
 });
-
-export function chooseLod(previous, pixels, thresholds = LOD_THRESHOLDS) {
-  const { fullPx, boardPx, boxPx, keep } = thresholds;
-  const limits = [fullPx, boardPx, boxPx];
-  let lod = limits.findIndex((limit) => pixels >= limit);
-  if (lod < 0) lod = LOD_BOX;
-  for (let level = LOD_FULL; level < lod; level += 1) {
-    if (previous <= level && pixels >= limits[level] * keep) return level;
-  }
-  return lod;
-}
 
 /** Thresholds made consistent: finite, full ≥ board ≥ box ≥ 0, keep in (0, 1]. */
 export function normalizeLodThresholds(value = {}) {
@@ -267,14 +255,4 @@ export function frustumPlanes(m) {
   const add = (a, b) => a.map((value, k) => value + b[k]);
   const sub = (a, b) => a.map((value, k) => value - b[k]);
   return [add(r3, r0), sub(r3, r0), add(r3, r1), sub(r3, r1), r2, sub(r3, r2)];
-}
-
-/** True when the box [minX, minY, minZ, maxX, maxY, maxZ] lies wholly outside one plane. */
-export function boxOutside(planes, box) {
-  return planes.some(([a, b, c, d]) => {
-    const x = a >= 0 ? box[3] : box[0];
-    const y = b >= 0 ? box[4] : box[1];
-    const z = c >= 0 ? box[5] : box[2];
-    return a * x + b * y + c * z + d < 0;
-  });
 }

@@ -21,7 +21,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .schemes import DNS_01, DNS_PROVIDERS, EXTERNAL_PROXY, HTTP_01, TAILSCALE
+from .schemes import DNS_01, DNS_PROVIDERS, EXTERNAL_PROXY, HTTP_01, INTERNAL_CA, TAILSCALE
 
 ACME_PRODUCTION = "https://acme-v02.api.letsencrypt.org/directory"
 TAILSCALE_CONTROL = "https://controlplane.tailscale.com/health"
@@ -68,9 +68,9 @@ class Report:
         return [r for r in self.results if not r.ok and r.severity == WARNING]
 
 
-def _run(command: list[str], timeout: int = 60) -> tuple[int, str]:
+def _run(command: list[str], timeout: int = 60, *, cwd: Path | None = None) -> tuple[int, str]:
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=cwd)
     except FileNotFoundError:
         return 127, f"{command[0]} not found"
     except subprocess.TimeoutExpired:
@@ -346,6 +346,25 @@ def check_caddy_config(answers: dict, root) -> Result:
         return Result("Caddy config valid", True, "no proxy in this scheme")
 
     command = ["docker", "run", "--rm", "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro"]
+    if answers["scheme"] == INTERNAL_CA:
+        raw_cert = str(answers.get("certificate_dir") or "").strip()
+        if not raw_cert:
+            return Result(
+                "Caddy config valid",
+                False,
+                "certificate_dir is not configured for internal-ca",
+                "Set certificate_dir to the directory containing prism.crt and prism.key.",
+            )
+        raw_cert_dir = Path(raw_cert)
+        cert_dir = raw_cert_dir if raw_cert_dir.is_absolute() else (Path(root) / raw_cert_dir).resolve()
+        if not cert_dir.is_dir():
+            return Result(
+                "Caddy config valid",
+                False,
+                f"certificate directory does not exist: {cert_dir}",
+                "Create the directory and place prism.crt and prism.key inside it before running preflight.",
+            )
+        command += ["-v", f"{cert_dir}:/certs:ro"]
     with contextlib.ExitStack() as stack:
         if answers["scheme"] == DNS_01:
             provider = DNS_PROVIDERS[answers["dns_provider"]]
@@ -383,8 +402,8 @@ def check_caddy_config(answers: dict, root) -> Result:
     return Result("Caddy config valid", True)
 
 
-def check_compose_config(command: list[str]) -> Result:
-    code, output = _run(command + ["config", "--quiet"], timeout=120)
+def check_compose_config(command: list[str], root: Path | None = None) -> Result:
+    code, output = _run(command + ["config", "--quiet"], timeout=120, cwd=root)
     if code != 0:
         return Result("Compose config valid", False, output.strip()[-400:] or "invalid",
                       "The generated overlay did not merge cleanly.")
@@ -438,5 +457,5 @@ def run(answers: dict, root, *, compose: list[str], skip_network: bool = False) 
             report.add(check_oidc_discovery(answers["oidc_issuer"]))
 
     report.add(check_caddy_config(answers, root))
-    report.add(check_compose_config(compose))
+    report.add(check_compose_config(compose, root))
     return report

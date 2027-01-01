@@ -5,9 +5,10 @@ and ``models`` are ready:
 
 - the scope fingerprint reads ``projections/semantic-index.json`` through the
   a0 view (C3b, :mod:`app.release_studio.bundle_projections`);
-- the kicad-cli board steps read ``refilled/<stem>.kicad_pcb`` (or the saved
+- the kicad-cli board steps read the zone-refilled board (or the saved
   board when the effective configuration says ``zone_fills: "saved"``), and the
-  schematic steps read ``sources/`` (C3c);
+  schematic steps read ``sources/`` (C3c). A board always sits inside its
+  project (:mod:`app.services.design_bundle.board_project`);
 - the input closure reads ``projections/project.json``'s ``documents`` and
   ``references`` (C3d, :class:`app.release_studio.closure_references.ProjectReferences`);
 - provenance records ``bundle.json``'s ``generator`` (C3f).
@@ -30,6 +31,7 @@ from typing import Any, Mapping
 
 from app.release_studio.closure_references import ProjectReferences
 from app.release_studio.bundle_errors import BundleFailed, BundlePending
+from app.services.design_bundle import board_project
 
 PROJECT_MEMBER = "projections/project.json"
 SEMANTIC_MEMBER = "projections/semantic-index.json"
@@ -119,21 +121,23 @@ class BundleDesign:
             return None
         return frozenset(str(member.get("path") or "") for member in archive.manifest.get("members") or ())
 
-    def board_member(self, board: str, project_relpath: str = "") -> str:
-        """The member the board steps read: ``refilled/`` or the saved board."""
-
-        bundle_relative = self.bundle_relative(board, project_relpath)
-        if not bundle_relative:
-            bundle_relative = str(self.config.get("board") or "")
+    def _board_relative(self, board: str, project_relpath: str) -> str:
+        bundle_relative = self.bundle_relative(board, project_relpath) or str(self.config.get("board") or "")
         if not bundle_relative:
             raise BundleFailed("the design bundle names no board")
-        if self.fill_provenance == "saved":
-            return f"sources/{bundle_relative}"
-        return f"refilled/{bundle_relative.rsplit('/', 1)[-1]}"
+        return bundle_relative
 
-    def board_path(self, board: str, project_relpath: str = "") -> Path:
-        member = self.board_member(board, project_relpath)
-        return self.opened.extract([member]) / member
+    def board_member(self, board: str, project_relpath: str = "") -> str:
+        """The member the board steps read: the refilled or the saved board."""
+
+        bundle_relative = self._board_relative(board, project_relpath)
+        return board_project.board_member(self.manifest, bundle_relative)
+
+    def stage_board(self, board: str, project_relpath: str, root: Path) -> Path:
+        """The board inside its project, staged under ``root`` for ``kicad-cli``."""
+
+        bundle_relative = self._board_relative(board, project_relpath)
+        return board_project.stage(self.opened.extract, self.manifest, bundle_relative, root) / bundle_relative
 
     def schematic_member(self, schematic: str, project_relpath: str = "") -> str:
         bundle_relative = self.bundle_relative(schematic, project_relpath)

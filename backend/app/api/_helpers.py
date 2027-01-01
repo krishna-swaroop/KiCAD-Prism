@@ -16,7 +16,6 @@ from app.core.roles import Role
 from app.core.security import AuthenticatedUser
 from app.services.workspace_service import workspace
 from app.services import file_service, project_service
-from app.services.catalog.preview_files import stored_file
 
 
 VALID_OUTPUT_TYPES = {"design", "manufacturing"}
@@ -112,6 +111,7 @@ def _row_to_project(row: dict) -> project_service.Project:
         sub_path=row.get("relative_path") if row.get("relative_path") != "." else None,
         project_file=row.get("project_file_rel") or None,
         import_branch=row.get("import_branch"),
+        path_settings=row.get("path_settings"),
         parent_repo=row.get("parent_repo"),
         repo_url=row.get("repo_url"),
         origin_url=row.get("origin_url"),
@@ -130,37 +130,18 @@ def require_output_type(value: str) -> str:
 
 
 def resolve_path_within_root(root: str, relative_path: str, *, invalid_detail: str) -> Path:
-    root_path = Path(root).resolve()
-    target_path = (root_path / relative_path).resolve()
-
     try:
+        root_path = Path(root).resolve()
+        target_path = (root_path / relative_path).resolve()
         target_path.relative_to(root_path)
-    except ValueError as error:
+        target_path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        pass  # the caller says what is missing
+    except (ValueError, RuntimeError, OSError) as error:
+        # Outside the root, a NUL byte, a link that loops, or a name the file system cannot hold.
         raise HTTPException(status_code=400, detail=invalid_detail) from error
 
     return target_path
-
-
-def preview_file_response(request: Request, path: Path, media_type: str, headers: dict[str, str]) -> Response:
-    """Serve a catalog preview, which is usually stored gzipped beside its ``.svg`` path.
-
-    A browser that accepts gzip gets the stored bytes as they are, marked
-    ``Content-Encoding: gzip`` so the compression middleware leaves them alone;
-    any other client gets them decompressed.
-    """
-
-    stored = stored_file(path)
-    if stored is None:
-        raise HTTPException(status_code=404, detail="Preview not found")
-    file, packed = stored
-    if not packed:
-        return FileResponse(file, media_type=media_type, headers=headers)
-    headers = {**headers, "Vary": "Accept-Encoding"}
-    if "gzip" in request.headers.get("accept-encoding", "").lower():
-        return FileResponse(file, media_type=media_type, headers={**headers, "Content-Encoding": "gzip"})
-    import gzip  # noqa: PLC0415
-
-    return Response(gzip.decompress(file.read_bytes()), media_type=media_type, headers=headers)
 
 
 #: Headers for bytes Prism serves but did not write -- released members, KiCad's
@@ -299,6 +280,13 @@ def gzip_json_response(
         if etag_matches(request, etag):
             return Response(status_code=304, headers=response_headers)
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return gzip_json_bytes(request, body, response_headers)
+
+
+def gzip_json_bytes(request: Request, body: bytes, headers: Dict[str, str]) -> Response:
+    """A JSON ``body`` that is already serialized, gzipped here when the client takes it."""
+
+    response_headers = dict(headers)
     threshold = min(COMMIT_FILE_STREAM_BYTES, _WORKER_GZIP_JSON_BYTES)
     if len(body) >= threshold and _accepts_gzip(request):
         body = gzip.compress(body, compresslevel=file_service.GZIP_COPY_LEVEL, mtime=0)
@@ -317,6 +305,23 @@ def attachment_disposition(filename: str, *, disposition: str = "attachment") ->
     return f'{disposition}; filename="{fallback}"; filename*=UTF-8\'\'{quote(filename)}'
 
 
+def repository_file_headers(filename: str) -> Dict[str, str]:
+    """Headers for a file from a project's repository that a browser may render.
+
+    Anyone who can push to the repository writes these files, so an HTML page or
+    an SVG served from this origin could act as the signed-in viewer. The sandbox
+    gives the document an origin of its own: an HTML report in the output folders
+    still runs its scripts, without the session. Browsers do not open a PDF in a
+    sandboxed document, and a PDF cannot script this origin.
+    """
+    if mimetypes.guess_type(filename)[0] == "application/pdf":
+        return {}
+    return {
+        "Content-Security-Policy": "sandbox allow-scripts allow-downloads allow-modals allow-popups; "
+        "frame-ancestors 'self'"
+    }
+
+
 def commit_file_response(
     commit_file: file_service.CommitFile,
     *,
@@ -333,7 +338,7 @@ def commit_file_response(
     instead of being compressed again by the middleware on the event loop.
     """
     media_type = mimetypes.guess_type(commit_file.name)[0] or "application/octet-stream"
-    response_headers = dict(headers or {})
+    response_headers = {**(headers or {}), **repository_file_headers(commit_file.name)}
     if request is not None:
         etag = f'"{commit_file.blob_sha}"'
         response_headers["ETag"] = etag

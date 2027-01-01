@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import base64
 import csv
 import hashlib
@@ -939,6 +939,29 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertIn(component["id"], exported)
         self.assertIn("12k", exported)
 
+    def test_closing_the_metadata_csv_stream_early_releases_the_connection(self) -> None:
+        for _ in range(3):
+            self._component()
+        opened = []
+        connect = PostgresCatalogRuntime.connect
+
+        @contextmanager
+        def recording_connect(runtime):
+            with connect(runtime) as conn:
+                opened.append(conn._connection)
+                yield conn
+
+        with (
+            patch.object(PostgresCatalogRuntime, "connect", recording_connect),
+            patch("app.services.catalog.metadata_csv.CSV_EXPORT_CHUNK_CHARS", 1),
+        ):
+            stream = self.service.iter_metadata_csv(field_keys=["value"])
+            self.assertTrue(next(stream).startswith("_prism_schema_version"))
+            next(stream)
+            self.assertFalse(opened[-1].closed)
+            stream.close()
+        self.assertTrue(opened[-1].closed)
+
     def test_concurrent_qa_approval_creates_one_decision_and_transition(self) -> None:
         component = self._component("approval-" + uuid.uuid4().hex[:8])
         self.service.set_release_status(component["id"], "in_progress", actor="designer@example.com")
@@ -1462,7 +1485,15 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         revision_ids = []
         for model in models:
             # Each revision replaces the model with a same-named, different file.
-            self.service.detach_asset(component["id"], "3dmodel", actor="designer@example.com")
+            current = self.service.get_component(component["id"])
+            existing_model = next((asset for asset in current["assets"] if asset["asset_type"] == "3dmodel"), None)
+            if existing_model is not None:
+                self.service.detach_asset_by_id(
+                    component["id"],
+                    existing_model["id"],
+                    expected_revision_id=current["revision_id"],
+                    actor="designer@example.com",
+                )
             revision_ids.append(
                 self.service.attach_auxiliary_asset(
                     component["id"],
@@ -2115,6 +2146,8 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertEqual(ranked_ids, sorted(expected))
         self.assertEqual(named_ids, ranked_ids)
         self.assertEqual(manufacturer_ids, ranked_ids)
+        # Sorts on the default representation, which the page's key query joins only when it needs it.
+        self.assertEqual(paged_ids(sort_by="availability_state", sort_dir="asc"), ranked_ids)
         self.assertEqual(paged_ids(), ranked_ids)
 
         clock = (

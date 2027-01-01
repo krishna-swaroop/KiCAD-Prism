@@ -325,7 +325,7 @@ class _DesignPaths:
         self.schematic = schematic
         self.refilled = refilled
 
-    def board_path(self, board, project_relpath=""):  # noqa: ANN001
+    def stage_board(self, board, project_relpath, root):  # noqa: ANN001
         return self.board
 
     def board_member(self, board, project_relpath=""):  # noqa: ANN001
@@ -360,7 +360,7 @@ class CatalogueInputTests(unittest.TestCase):
             output_root=self.root / "outputs",
             tool=tool,
             only=("drc", "erc", "board_stats"),
-            board_path=design.board_path("board/demo.kicad_pcb"),
+            board_path=design.stage_board("board/demo.kicad_pcb", "", self.root / "staged"),
             schematic_path=design.schematic_path("board/demo.kicad_sch"),
             board_label=design.board_member("board/demo.kicad_pcb"),
             schematic_label=design.schematic_member("board/demo.kicad_sch"),

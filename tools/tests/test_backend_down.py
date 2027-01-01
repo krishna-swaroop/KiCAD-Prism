@@ -8,6 +8,7 @@ and started another. Six agents later KiCad was frozen.
 
 from __future__ import annotations
 
+import http.server
 import socket
 import sys
 import threading
@@ -66,101 +67,61 @@ def test_the_client_stops_waiting_once_the_backend_has_hung(hanging_backend, mon
     assert time.monotonic() - start < 0.1  # the rest don't wait again
 
 
-def test_an_http_error_is_an_answer_not_an_outage():
-    """A 401 or 404 means the server is up. Treating it as down would hide a working
-    backend from every other call for the next half minute."""
-    import http.server
+@pytest.fixture
+def serve():
+    """serve(status, body) starts a backend that answers every GET that way."""
+    servers = []
 
-    class NotFound(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(404)
-            self.end_headers()
+    def start(status, body=b""):
+        class Answer(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(status)
+                if body:
+                    self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
 
-        def log_message(self, *_args):
-            pass
+            def log_message(self, *_args):
+                pass
 
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), NotFound)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        client = PrismClient(PrismConfig(base_url=f"http://127.0.0.1:{httpd.server_port}"))
-        assert client.plugin_version() is None
-        assert client.known_down is False
-        # The backend answered; only 401/403 mean "refused".
-        assert client.health() == "up"
-    finally:
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+        servers.append(httpd)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        return PrismClient(PrismConfig(base_url=f"http://127.0.0.1:{httpd.server_port}"))
+
+    yield start
+    for httpd in servers:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_an_http_error_is_an_answer_not_an_outage(serve):
+    """A 401 or 404 means the server is up. Treating it as down would hide a working
+    backend from every other call for the next half minute."""
+    client = serve(404)
+    assert client.plugin_version() is None
+    assert client.known_down is False
+    # The backend answered; only 401/403 mean "refused".
+    assert client.health() == "up"
 
 
 @pytest.mark.parametrize("status", [502, 503, 504])
-def test_a_proxy_error_reads_as_down(status):
+def test_a_proxy_error_reads_as_down(status, serve):
     """nginx answers 502/503/504 while the backend is down: that is an outage, not "up"."""
-    import http.server
-
-    class Gateway(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(status)
-            self.end_headers()
-
-        def log_message(self, *_args):
-            pass
-
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Gateway)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        client = PrismClient(PrismConfig(base_url=f"http://127.0.0.1:{httpd.server_port}"))
-        assert client.health() == "down"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
+    assert serve(status).health() == "down"
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_rejected_token_is_refused_not_unreachable(status):
+def test_a_rejected_token_is_refused_not_unreachable(status, serve):
     """A revoked token is not a down server: the plugin must ask for a sign-in."""
-    import http.server
-
-    class Refusing(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(status)
-            self.end_headers()
-
-        def log_message(self, *_args):
-            pass
-
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Refusing)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        client = PrismClient(PrismConfig(base_url=f"http://127.0.0.1:{httpd.server_port}"))
-        assert client.health() == "refused"
-        # An answer, so it must not trigger the down-backoff window.
-        assert client.known_down is False
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
+    client = serve(status)
+    assert client.health() == "refused"
+    # An answer, so it must not trigger the down-backoff window.
+    assert client.known_down is False
 
 
-def test_a_healthy_backend_is_up():
-    import http.server
-
-    class Healthy(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(b"[]")
-
-        def log_message(self, *_args):
-            pass
-
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Healthy)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    try:
-        client = PrismClient(PrismConfig(base_url=f"http://127.0.0.1:{httpd.server_port}"))
-        assert client.health() == "up"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
+def test_a_healthy_backend_is_up(serve):
+    assert serve(200, b"[]").health() == "up"
 
 
 class _SlowPrism:
@@ -189,9 +150,14 @@ def _state(prism) -> server.AgentState:
     state._backend_checking = False
     state._backend_status = "unknown"
     state._server_plugin = None
-    state._changes_lock = threading.Lock()
-    state._changes_cache = {}
     return state
+
+
+def _wait_for_check(state):
+    for _ in range(50):
+        if not state._backend_checking:
+            break
+        time.sleep(0.02)
 
 
 def test_health_answers_without_waiting_on_the_backend():
@@ -209,10 +175,7 @@ def test_the_background_check_fills_in_the_answer():
     state = _state(_SlowPrism(delay=0))
 
     state.backend_status()
-    for _ in range(50):
-        if not state._backend_checking:
-            break
-        time.sleep(0.02)
+    _wait_for_check(state)
 
     assert state.backend_status() == ("up", {"expected": "0.5.17"})
 
@@ -223,10 +186,7 @@ def test_saving_a_new_server_is_unknown_until_it_is_checked(monkeypatch):
 
     state = _state(_SlowPrism(delay=0))
     state.backend_status()
-    for _ in range(50):
-        if not state._backend_checking:
-            break
-        time.sleep(0.02)
+    _wait_for_check(state)
     assert state.backend_status()[0] == "up"
 
     monkeypatch.setattr(server, "PrismClient", lambda _config: _SlowPrism(delay=0))
@@ -235,10 +195,7 @@ def test_saving_a_new_server_is_unknown_until_it_is_checked(monkeypatch):
     )
     assert state.backend_status()[0] == "unknown"
 
-    for _ in range(50):
-        if not state._backend_checking:
-            break
-        time.sleep(0.02)
+    _wait_for_check(state)
     assert state.backend_status()[0] == "up"
 
 

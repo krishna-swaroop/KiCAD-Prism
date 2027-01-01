@@ -198,8 +198,12 @@ export function EngineeringBomTable({
         }
     });
 
+    // The widths as the last handler left them, so moves that arrive before a render still add up.
     const columnWidthsRef = useRef(columnWidths);
-    columnWidthsRef.current = columnWidths;
+    const applyColumnWidths = useCallback((next: Record<string, number>) => {
+        columnWidthsRef.current = next;
+        setColumnWidths(next);
+    }, []);
     const dragCleanupRef = useRef<(() => void) | null>(null);
 
     const persistColumnWidths = useCallback((next: Record<string, number>) => {
@@ -245,13 +249,9 @@ export function EngineeringBomTable({
     const resizeColumn = useCallback((column: string, startX: number, startWidth: number) => {
         dragCleanupRef.current?.();
         const handleMove = (event: PointerEvent) => {
-            setColumnWidths((current) => {
-                const next = {
-                    ...current,
-                    [column]: Math.max(64, Math.min(640, startWidth + event.clientX - startX)),
-                };
-                columnWidthsRef.current = next;
-                return next;
+            applyColumnWidths({
+                ...columnWidthsRef.current,
+                [column]: Math.max(64, Math.min(640, startWidth + event.clientX - startX)),
             });
         };
         const cleanup = () => {
@@ -266,7 +266,7 @@ export function EngineeringBomTable({
         dragCleanupRef.current = cleanup;
         window.addEventListener("pointermove", handleMove);
         window.addEventListener("pointerup", handleUp);
-    }, [persistColumnWidths]);
+    }, [applyColumnWidths, persistColumnWidths]);
 
     const bom = useMemo(
         () => buildBom(allComponents, assemblyFilter),
@@ -393,8 +393,7 @@ export function EngineeringBomTable({
                         size="sm"
                         className="h-7 px-2"
                         onClick={() => {
-                            columnWidthsRef.current = {};
-                            setColumnWidths({});
+                            applyColumnWidths({});
                             persistColumnWidths({});
                         }}
                     >
@@ -440,15 +439,13 @@ export function EngineeringBomTable({
                                             if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                                             event.preventDefault();
                                             const delta = event.key === "ArrowLeft" ? -16 : 16;
-                                            setColumnWidths((current) => {
-                                                const next = {
-                                                    ...current,
-                                                    [column]: Math.max(64, Math.min(640, (current[column] || columnDefaultWidth(column)) + delta)),
-                                                };
-                                                columnWidthsRef.current = next;
-                                                persistColumnWidths(next);
-                                                return next;
-                                            });
+                                            const current = columnWidthsRef.current;
+                                            const next = {
+                                                ...current,
+                                                [column]: Math.max(64, Math.min(640, (current[column] || columnDefaultWidth(column)) + delta)),
+                                            };
+                                            applyColumnWidths(next);
+                                            persistColumnWidths(next);
                                         }}
                                     />
                                 </th>

@@ -4,7 +4,6 @@ import test from "node:test";
 import { INSTANCED_SHADERS } from "./renderer.js";
 import { transformBounds, transformPoint } from "./occurrences.js";
 import {
-  allReadyBoardsDrawn,
   assetLoadable,
   assetOccurrenceMatrix,
   boardTransition,
@@ -98,14 +97,6 @@ test("instanced shaders number occurrences scene-wide; the one-board shaders are
     assert.match(code, /output\.occurrence = index \+ 1u \+ globals\.occurrenceBase;/, name);
     assert.doesNotMatch(code, /output\.occurrence = index \+ 1u;/, name);
   }
-});
-
-test("the first frame counts once every ready board draws its own geometry", async () => {
-  const drawn = allReadyBoardsDrawn;
-  assert.equal(drawn([]), false, "nothing placed yet");
-  assert.equal(drawn([{ standIn: null }, { standIn: "loading" }]), false, "a ready bundle still loading");
-  assert.equal(drawn([{ standIn: null }, { standIn: "restricted" }, { standIn: "failed" }]), true, "boxes that stay boxes don't wait");
-  assert.equal(drawn([{ standIn: "building" }]), false, "no board drawn at all");
 });
 
 test("a staged bundle that turns ready at the same URL loads (retro D5)", () => {

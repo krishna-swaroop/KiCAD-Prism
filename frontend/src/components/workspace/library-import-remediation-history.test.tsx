@@ -142,4 +142,85 @@ describe("remediation grid custom fields (D43)", () => {
             p2: { metadata_overrides: { extra_fields: { approval_ref: "QA-8" } } },
         });
     });
+
+    it("preserves previously saved metadata overrides, extra fields, and footprint link when saving another edit", async () => {
+        vi.mocked(catalog.saveProposalDrafts).mockResolvedValue(undefined as never);
+        const onRefresh = vi.fn();
+        const savedRows = withFields({}).map((row) =>
+            row.id === "p1"
+                ? {
+                    ...row,
+                    draft: {
+                        metadata_overrides: {
+                            manufacturer: "Vishay",
+                            extra_fields: { approval_ref: "QA-5" },
+                        },
+                        asset_links: { footprint: "asset-fp-9" },
+                    },
+                }
+                : row
+        );
+
+        render(
+            <LibraryImportRemediationGrid
+                sessionId="s1" proposals={savedRows} customFields={[APPROVAL]}
+                canWrite onShowDetailView={vi.fn()} onRefresh={onRefresh}
+            />,
+        );
+
+        fireEvent.change(input("Description", "R1"), { target: { value: "Precision resistor" } });
+        fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+
+        await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+        expect(catalog.saveProposalDrafts).toHaveBeenCalledWith("s1", {
+            p1: {
+                metadata_overrides: {
+                    manufacturer: "Vishay",
+                    description: "Precision resistor",
+                    extra_fields: { approval_ref: "QA-5" },
+                },
+                asset_links: { footprint: "asset-fp-9" },
+            },
+        });
+    });
+
+    it("clears a previously saved footprint link when removed while keeping saved metadata", async () => {
+        vi.mocked(catalog.saveProposalDrafts).mockResolvedValue(undefined as never);
+        const onRefresh = vi.fn();
+        const savedRows = withFields({}).map((row) =>
+            row.id === "p1"
+                ? {
+                    ...row,
+                    draft: {
+                        metadata_overrides: {
+                            manufacturer: "Vishay",
+                            extra_fields: { approval_ref: "QA-5" },
+                        },
+                        asset_links: { footprint: "asset-fp-9" },
+                    },
+                }
+                : row
+        );
+
+        render(
+            <LibraryImportRemediationGrid
+                sessionId="s1" proposals={savedRows} customFields={[APPROVAL]}
+                canWrite onShowDetailView={vi.fn()} onRefresh={onRefresh}
+            />,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Remove footprint link" }));
+        fireEvent.keyDown(document.body, { key: "s", ctrlKey: true });
+
+        await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+        expect(catalog.saveProposalDrafts).toHaveBeenCalledWith("s1", {
+            p1: {
+                metadata_overrides: {
+                    manufacturer: "Vishay",
+                    extra_fields: { approval_ref: "QA-5" },
+                },
+                asset_links: {},
+            },
+        });
+    });
 });

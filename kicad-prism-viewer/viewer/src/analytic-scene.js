@@ -1,4 +1,5 @@
 import { kicadCopperColor } from "./bundle-geometry.js";
+import { normalizeNetClasses } from "./stackup-metadata.js";
 
 // The board scene of an analytic bundle (ADR amendment V2 §2.1): what the
 // mesh path read from its scene manifest, derived from the design bundle's
@@ -171,6 +172,15 @@ export function analyticSceneManifest(header, stackup = null) {
   const bbox = extent
     ? { min: [extent[0] / 1000, -thickness / 2000, extent[1] / 1000], max: [extent[2] / 1000, thickness / 2000, extent[3] / 1000] }
     : null;
+  const netClasses = normalizeNetClasses(header?.net_classes);
+  const stack = header?.stack || null;
+  const headerStackup = stack
+    ? {
+      ...(stack.copper_finish !== undefined ? { copper_finish: stack.copper_finish } : {}),
+      ...(stack.edge_plating !== undefined ? { edge_plating: stack.edge_plating } : {}),
+      ...(stack.impedance_controlled !== undefined ? { impedance_controlled: stack.impedance_controlled } : {}),
+    }
+    : null;
   return {
     schema: "prism.analytic_scene.a0",
     bbox,
@@ -179,6 +189,8 @@ export function analyticSceneManifest(header, stackup = null) {
     layers,
     copperLayerIds: layers.filter((layer) => layer.role === "copper").map((layer) => layer.id),
     nets,
+    netClasses,
+    ...(headerStackup && Object.keys(headerStackup).length ? { stackup: headerStackup } : {}),
     objectFeatures: [],
     components,
     tiles: [],

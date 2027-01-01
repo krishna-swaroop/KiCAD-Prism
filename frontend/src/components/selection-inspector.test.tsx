@@ -38,12 +38,9 @@ const COMPONENT: PrismSelection = {
 function renderInspector(selection: PrismSelection, props: Partial<Parameters<typeof SelectionInspector>[0]> = {}) {
   return render(
     <SelectionInspector
-      open
       selection={selection}
       semanticIndex={null}
-      onOpenChange={() => {}}
       onClear={() => {}}
-      embedded
       {...props}
     />,
   );
@@ -151,14 +148,11 @@ describe("SelectionInspector highlighted nets", () => {
   it("stands on its own when nothing is inspected", () => {
     const { getByRole, getByLabelText, queryByText } = render(
       <SelectionInspector
-        open
         selection={null}
         semanticIndex={null}
-        onOpenChange={() => {}}
         onClear={() => {}}
         highlightedNets={ENTRIES}
         viewContext="PCB"
-        embedded
       />,
     );
     expect(getByLabelText("Selection breadcrumb")).toHaveTextContent("Highlighted nets");
@@ -169,7 +163,7 @@ describe("SelectionInspector highlighted nets", () => {
 
   it("renders nothing without a selection or highlights", () => {
     const { container } = render(
-      <SelectionInspector open selection={null} semanticIndex={null} onOpenChange={() => {}} onClear={() => {}} embedded />,
+      <SelectionInspector selection={null} semanticIndex={null} onClear={() => {}} />,
     );
     expect(container).toBeEmptyDOMElement();
   });
@@ -187,13 +181,10 @@ describe("SelectionInspector sheets", () => {
     });
     const { getByLabelText, getByRole, queryByText } = render(
       <SelectionInspector
-        open
         selection={selection}
         semanticIndex={null}
-        onOpenChange={() => {}}
         onClear={() => {}}
         viewContext="SCH"
-        embedded
       />,
     );
     expect(getByRole("heading", { level: 2 })).toHaveTextContent("CONTROL Port");

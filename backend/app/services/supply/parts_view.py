@@ -158,7 +158,7 @@ def offers_by_part(conn, part_ids: list[str], *, every_listing: bool = False) ->
     for row in conn.execute(
         """
         SELECT l.part_id, l.connector_id, l.sku, c.provider, c.display_name AS connector_name, {pool} AS pool,
-               o.stock, o.marketplace, o.packaging, o.reel_size, o.packaging_inferred, o.discontinued, o.rohs, o.reach_affected, o.fetched_at, o.lifecycle, o.price_breaks, o.currency, o.moq,
+               o.stock, o.incoming, o.marketplace, o.packaging, o.reel_size, o.packaging_inferred, o.discontinued, o.rohs, o.reach_affected, o.fetched_at, o.lifecycle, o.price_breaks, o.currency, o.moq,
                o.order_multiple, o.lead_time_days, o.product_url, o.price_up_to, ps.tier,
                EXISTS (SELECT 1 FROM supply_packaging_picks fp WHERE fp.listing_id = l.id) AS followed
         FROM supply_listings l
@@ -241,7 +241,7 @@ def _offers_pair(conn, part_ids: list[str]) -> tuple[dict[str, list[dict]], dict
     for row in conn.execute(
         """
         SELECT l.part_id, l.connector_id, l.sku, c.provider, c.display_name AS connector_name, {pool} AS pool,
-               o.stock, o.marketplace, o.packaging, o.reel_size, o.packaging_inferred, o.discontinued, o.rohs, o.reach_affected, o.fetched_at, o.lifecycle, o.price_breaks, o.currency, o.moq,
+               o.stock, o.incoming, o.marketplace, o.packaging, o.reel_size, o.packaging_inferred, o.discontinued, o.rohs, o.reach_affected, o.fetched_at, o.lifecycle, o.price_breaks, o.currency, o.moq,
                o.order_multiple, o.lead_time_days, o.product_url, o.price_up_to, ps.tier,
                EXISTS (SELECT 1 FROM supply_packaging_picks fp WHERE fp.listing_id = l.id) AS followed,
                ({read}) AS _is_read
@@ -983,6 +983,15 @@ _OUT_CHANCE_SQL = (
 )
 
 
+def _project_where(project_id: str, role: str | None) -> tuple[str, list[Any]]:
+    """SQL for the parts one project uses (``NO_PROJECT``: those no project uses), and its parameters."""
+
+    used = "p.id IN (SELECT pp.part_id FROM (" + usage.part_projects_sql(False) + ") pp" + (" WHERE pp.project_id = %s)" if project_id != NO_PROJECT else ")")
+    if project_id == NO_PROJECT:
+        return f"NOT {used}", usage.role_params(role)
+    return used, [*usage.role_params(role), project_id]
+
+
 def _order_sql(sort: str) -> str:
     """The list's order: what needs a look first, then by name; ``sort`` puts its key before that."""
 
@@ -1020,8 +1029,10 @@ def list_parts(
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
     where, params = _scope_where(scope, query, role)
+    # One project's list keeps only that project's summaries current, not every part the scope takes in.
+    own, own_params = _project_where(project_id, role) if project_id and project_id != NO_PROJECT else ("TRUE", [])
     _, deferred = _bring_up_to_date(
-        conn, where, params, allow_stale=allow_stale, base_scope=(scope, role)
+        conn, f"{where} AND {own}", [*params, *own_params], allow_stale=allow_stale, base_scope=(scope, role)
     )
     conditions = [where]
     if only in _GROUPS:
@@ -1035,9 +1046,9 @@ def list_parts(
         conditions.append("EXISTS (SELECT 1 FROM supply_listings vl WHERE vl.part_id = p.id AND vl.connector_id = %s AND supply_counted(vl.match_state))")
         params = [*params, vendor]
     if project_id:
-        used = "p.id IN (SELECT pp.part_id FROM (" + usage.part_projects_sql(False) + ") pp" + (" WHERE pp.project_id = %s)" if project_id != NO_PROJECT else ")")
-        conditions.append(used if project_id != NO_PROJECT else f"NOT {used}")
-        params = [*params, *usage.role_params(role), *([project_id] if project_id != NO_PROJECT else [])]
+        used, used_params = _project_where(project_id, role)
+        conditions.append(used)
+        params = [*params, *used_params]
     if part_ids is not None:
         conditions.append("p.id = ANY(%s)")
         params = [*params, list(part_ids)]

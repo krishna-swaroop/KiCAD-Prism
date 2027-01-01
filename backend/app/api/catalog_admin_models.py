@@ -9,7 +9,7 @@ queue's decoder; every model accepts keys it does not name
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -391,17 +391,6 @@ class ImportProposalPage(BaseModel):
     items: list[ImportProposal]
 
 
-class JobEvent(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    id: int
-    event_type: str
-    stage: str
-    percent: float | None
-    details: dict[str, Any]
-    created_at: str
-
-
 class CatalogJob(BaseModel):
     """A ``ws_jobs`` row after the catalog adapter and result spread.
 
@@ -451,12 +440,6 @@ class CatalogJob(BaseModel):
     created_by: str
     attempts: int
     progress: float
-
-
-class CatalogJobWithEvents(CatalogJob):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    events: list[JobEvent]
 
 
 class ComponentRevision(BaseModel):
@@ -779,9 +762,12 @@ class MetadataGridPage(BaseModel):
 
 
 class MetadataBatchItem(BaseModel):
+    """One row of a batch; ``component_id`` is empty until a ``create`` row is applied."""
+
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
     id: str
+    action: Literal["create", "restore", "update"]
     component_id: str
     expected_revision_id: str
     name: str
@@ -1091,7 +1077,6 @@ __all__ = [
     "CatalogHealth",
     "CatalogJob",
     "CatalogJobQueued",
-    "CatalogJobWithEvents",
     "ComponentAsset",
     "ComponentDeleteResult",
     "ComponentMutation",

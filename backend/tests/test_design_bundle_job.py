@@ -11,6 +11,8 @@ import hashlib
 from datetime import timedelta
 import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,9 +21,9 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import settings
 from app.services import event_log
-from app.services.design_bundle import cli, jobs, manifest, reader, rows, store
+from app.services.design_bundle import cli, jobs, kicad_steps, manifest, reader, rows, stage_models, store
 from app.services.design_bundle.archive import open_archive
-from app.services.job_runtime import PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobCancelled, JobContext, PermanentJobError, RetryableJobError
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.services.workspace_service import workspace
 from in_memory_jobs import InMemoryJobService, claimed_context
@@ -87,7 +89,7 @@ class DesignBundleJobTests(_Workspace, unittest.TestCase):
         self.assertEqual(self.queue.rows[job_id]["artifact_key"], f"p1:{payload['bundle_key']}")  # dedup on the bundle key
         self.assertEqual(
             self.queue.rows[job_id]["resource_requirements"],
-            {"prism_worker": 1, "design_bundle": 1, "semantic_compile": 1, "memory": 9},
+            {"prism_worker": 1, "design_bundle": 1, "semantic_compile": 1, "memory": 11},
         )
         result = self.run_job(job_id)
         self.assertEqual(result.details["stages"], {"parse": "complete", "board": "complete", "models": "complete"})
@@ -197,6 +199,109 @@ class DesignBundleJobTests(_Workspace, unittest.TestCase):
         # The retried attempt resumes from the stored archive: no second parse.
         result = self.run_job(job_id)
         self.assertEqual(result.details["stages"]["models"], "complete")
+        self.assertEqual([argv[argv.index("--stage") + 1] for argv in self.builds()], ["parse", "board", "models"])
+
+    def test_the_parts_are_exported_while_the_zones_are_refilled(self) -> None:
+        self.add_project()
+        both = threading.Barrier(2, timeout=30)
+        refill, export = kicad_steps.refill_board, stage_models.export_components_glb
+
+        def met(run):
+            def step(*args, **kwargs):
+                both.wait()  # breaks unless the other step is running too
+                return run(*args, **kwargs)
+
+            return step
+
+        with (
+            mock.patch.object(kicad_steps, "refill_board", met(refill)),
+            mock.patch.object(stage_models, "export_components_glb", met(export)),
+        ):
+            result = self.run_job(jobs.start_design_bundle_job("p1"))
+        self.assertEqual(result.details["stages"], {"parse": "complete", "board": "complete", "models": "complete"})
+        self.assertEqual({step["step"] for step in result.details["kicad_steps"]}, {"refill", "glb"})
+        self.assertEqual(self.kicad_log.read_text().count("export glb"), 1)
+
+    def test_a_failed_refill_stops_the_export_beside_it(self) -> None:
+        self.add_project()
+        exporting, stopped = threading.Event(), threading.Event()
+
+        def export(*args, cancel, **kwargs):
+            exporting.set()
+            try:
+                for _ in range(600):
+                    cancel()
+                    time.sleep(0.05)
+            except JobCancelled:
+                stopped.set()
+                raise
+            raise AssertionError("the export was not stopped")
+
+        def refill(*args, **kwargs):
+            exporting.wait(30)
+            raise kicad_steps.KicadStepFailed("injected")
+
+        with (
+            mock.patch.object(stage_models, "export_components_glb", export),
+            mock.patch.object(kicad_steps, "refill_board", refill),
+            self.assertRaises(RetryableJobError) as caught,
+        ):
+            self.run_job(jobs.start_design_bundle_job("p1"))
+        self.assertEqual(caught.exception.code, "zone-refill-failed")
+        self.assertTrue(stopped.is_set())
+
+    def test_a_cancellation_is_noticed_while_only_the_export_runs(self) -> None:
+        self.add_project()
+        cancelled = threading.Event()
+        models = jobs._Run.models
+
+        def export(*args, cancel, **kwargs):
+            for _ in range(200):
+                cancel()
+                time.sleep(0.05)
+            raise AssertionError("the cancellation was not noticed")
+
+        def waiting(run, archive, exported):
+            # Set once stage models only waits for the export: nothing else is left to look.
+            return models(run, archive, lambda: cancelled.set() or exported())
+
+        def check(context, **kwargs):
+            if cancelled.is_set():
+                raise JobCancelled("Cancellation requested")
+
+        with (
+            mock.patch.object(stage_models, "export_components_glb", export),
+            mock.patch.object(jobs._Run, "models", waiting),
+            mock.patch.object(JobContext, "check_cancelled", check),
+            self.assertRaisesRegex(JobCancelled, "requested"),
+        ):
+            self.run_job(jobs.start_design_bundle_job("p1"))
+
+    def test_a_board_stage_that_fails_its_content_skips_the_models_and_stops_the_export(self) -> None:
+        self.add_project()
+        set_modes("bundle build:board=partial")
+
+        def export(*args, cancel, **kwargs):
+            for _ in range(200):
+                cancel()
+                time.sleep(0.05)
+            raise AssertionError("the export was not stopped")
+
+        with mock.patch.object(stage_models, "export_components_glb", export):
+            result = self.run_job(jobs.start_design_bundle_job("p1"))
+        self.assertEqual(result.details["stages"], {"parse": "complete", "board": "partial", "models": "skipped"})
+        self.assertEqual([argv[argv.index("--stage") + 1] for argv in self.builds()], ["parse", "board"])
+
+    def test_a_failed_export_still_leaves_the_board_stage_ready(self) -> None:
+        self.add_project()
+        job_id = jobs.start_design_bundle_job("p1")
+        with mock.patch.dict("os.environ", {"FAKE_KICAD_FAIL_GLB": "1"}), self.assertRaises(RetryableJobError) as caught:
+            self.run_job(job_id)
+        self.assertEqual(caught.exception.code, "glb-export-failed")
+        bundle = rows.get_bundle("p1", self.seen[job_id]["payload"]["bundle_key"])
+        self.assertEqual(bundle["stages"], {"parse": "complete", "board": "complete", "models": "pending"})
+        # The retry has only the models stage left, and exports in it.
+        self.assertEqual(self.run_job(job_id).details["stages"]["models"], "complete")
         self.assertEqual([argv[argv.index("--stage") + 1] for argv in self.builds()], ["parse", "board", "models"])
 
     def test_saved_zone_fills_skip_the_refill(self) -> None:

@@ -4,7 +4,6 @@ import { FileSpreadsheet, Upload } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { SupplyBomLookup } from "@/types/supply";
@@ -15,6 +14,7 @@ import {
 import { readTableFile } from "./bom-file-read";
 import { BomFileResults } from "./bom-file-results";
 import { lineInput } from "./bom-supply";
+import { WholeInput } from "./settings-group";
 import { lookupSupplyBom } from "./supply-api";
 import { useConnectorSubmit } from "./use-connector-submit";
 
@@ -124,8 +124,7 @@ export function BomFileView() {
           <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1">
               <Label htmlFor="bom-file-build" className="text-xs">Boards to build</Label>
-              <Input id="bom-file-build" type="number" min={1} max={1_000_000} className="h-9 w-28" value={build}
-                onChange={(event) => { const next = Math.floor(Number(event.target.value)); if (next >= 1 && next <= 1_000_000) setBuild(next); }} />
+              <WholeInput id="bom-file-build" className="h-9 w-28" value={build} low={1} high={1_000_000} onChange={setBuild} />
             </div>
             <button
               type="button"

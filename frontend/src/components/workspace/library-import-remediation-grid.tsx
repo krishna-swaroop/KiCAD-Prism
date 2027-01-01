@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDownToLine, Check, CheckCheck, Combine, Download, Loader2, Redo2, Save,
   Rows3, Undo2, Upload,
@@ -15,6 +15,8 @@ import {
   blockingImportFindings, customImportProblems, importMetadataProblems, isFieldRequired, isImportFieldRequired,
 } from "@/lib/catalog-field-rules";
 import { PermissionHint } from "@/components/ui/permission-hint";
+import { useCommittedRef } from "@/hooks/use-committed-ref";
+import { useVirtualViewport } from "@/hooks/use-virtual-viewport";
 import { cn } from "@/lib/utils";
 import type {
   CatalogMetadataField, ImportMetadataOverrides, ImportProposalDraft, ProjectComponentImportProposal,
@@ -22,6 +24,12 @@ import type {
 import { LibraryAssetLinkPicker } from "./library-asset-link-picker";
 import { acceptExtraFields, scannedExtraFields } from "./library-import-custom-fields";
 import { useStagedGridEdits } from "./use-staged-grid-edits";
+
+const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const GRID_ROW_HEIGHT = 37;
+const GRID_HEADER_HEIGHT = 37;
+const GRID_OVERSCAN = 8;
+const NO_PROBLEMS: string[] = [];
 
 interface LibraryImportRemediationGridProps {
   sessionId: string;
@@ -79,15 +87,15 @@ function gridColumns(customFields: readonly CatalogMetadataField[]): GridColumn[
   ];
 }
 
+/** Local edit state for a single proposal row. */
+type RowEdit = {
+  metadata: Partial<Record<EditableField, string>>;
+  extraFields?: Record<string, string>;
+  footprintAssetId?: string;
+};
+
 /** Local edits keyed by proposal id; `extraFields` holds edited custom values by storage key. */
-export type RowEdits = Record<
-  string,
-  {
-    metadata: Partial<Record<EditableField, string>>;
-    extraFields?: Record<string, string>;
-    footprintAssetId?: string;
-  }
->;
+export type RowEdits = Record<string, RowEdit>;
 
 function metadataValue(proposal: ProjectComponentImportProposal, field: EditableField): string {
   const source = proposal.metadata as Record<string, unknown>;
@@ -100,29 +108,45 @@ function draftOf(proposal: ProjectComponentImportProposal): ImportProposalDraft 
 }
 
 /** Effective value: local edit wins, then a saved draft, then the scanned metadata. */
-function effectiveValue(
+function effectiveValueForEdit(
   proposal: ProjectComponentImportProposal,
   field: EditableField,
-  edits: RowEdits
+  rowEdit: RowEdit | undefined
 ): string {
-  const local = edits[proposal.id]?.metadata?.[field];
+  const local = rowEdit?.metadata?.[field];
   if (local !== undefined) return local;
   const drafted = draftOf(proposal).metadata_overrides?.[field];
   if (drafted !== undefined) return drafted;
   return metadataValue(proposal, field);
 }
 
+function effectiveValue(
+  proposal: ProjectComponentImportProposal,
+  field: EditableField,
+  edits: RowEdits
+): string {
+  return effectiveValueForEdit(proposal, field, edits[proposal.id]);
+}
+
 /** Effective custom value: local edit wins, then a saved draft, then the symbol's own field. */
+function effectiveExtraValueForEdit(
+  proposal: ProjectComponentImportProposal,
+  storageKey: string,
+  rowEdit: RowEdit | undefined
+): string {
+  const local = rowEdit?.extraFields?.[storageKey];
+  if (local !== undefined) return local;
+  const drafted = draftOf(proposal).metadata_overrides?.extra_fields?.[storageKey];
+  if (drafted !== undefined) return drafted;
+  return scannedExtraFields(proposal)[storageKey] ?? "";
+}
+
 function effectiveExtraValue(
   proposal: ProjectComponentImportProposal,
   storageKey: string,
   edits: RowEdits
 ): string {
-  const local = edits[proposal.id]?.extraFields?.[storageKey];
-  if (local !== undefined) return local;
-  const drafted = draftOf(proposal).metadata_overrides?.extra_fields?.[storageKey];
-  if (drafted !== undefined) return drafted;
-  return scannedExtraFields(proposal)[storageKey] ?? "";
+  return effectiveExtraValueForEdit(proposal, storageKey, edits[proposal.id]);
 }
 
 /** Custom values edited locally or in a saved draft (local wins). */
@@ -130,23 +154,88 @@ function editedExtraFields(proposal: ProjectComponentImportProposal, edits: RowE
   return { ...draftOf(proposal).metadata_overrides?.extra_fields, ...edits[proposal.id]?.extraFields };
 }
 
-function cellValue(proposal: ProjectComponentImportProposal, column: GridColumn, edits: RowEdits): string {
+function cellValueForEdit(
+  proposal: ProjectComponentImportProposal,
+  column: GridColumn,
+  rowEdit: RowEdit | undefined
+): string {
   return column.kind === "builtin"
-    ? effectiveValue(proposal, column.key, edits)
-    : effectiveExtraValue(proposal, column.key, edits);
+    ? effectiveValueForEdit(proposal, column.key, rowEdit)
+    : effectiveExtraValueForEdit(proposal, column.key, rowEdit);
+}
+
+function cellValue(proposal: ProjectComponentImportProposal, column: GridColumn, edits: RowEdits): string {
+  return cellValueForEdit(proposal, column, edits[proposal.id]);
+}
+
+function effectiveFootprintLinkForEdit(
+  proposal: ProjectComponentImportProposal,
+  rowEdit: RowEdit | undefined
+): string {
+  const local = rowEdit?.footprintAssetId;
+  if (local !== undefined) return local;
+  return draftOf(proposal).asset_links?.footprint ?? "";
 }
 
 function effectiveFootprintLink(
   proposal: ProjectComponentImportProposal,
   edits: RowEdits
 ): string {
-  const local = edits[proposal.id]?.footprintAssetId;
-  if (local !== undefined) return local;
-  return draftOf(proposal).asset_links?.footprint ?? "";
+  return effectiveFootprintLinkForEdit(proposal, edits[proposal.id]);
 }
 
 function hasOwnAsset(proposal: ProjectComponentImportProposal, assetType: string): boolean {
   return proposal.assets.some((asset) => asset.asset_type === assetType);
+}
+
+/** Merge staged edits onto each proposal's saved draft, since PUT replaces draft_json whole. */
+export function buildProposalDrafts(
+  proposals: readonly ProjectComponentImportProposal[],
+  edits: RowEdits
+): Record<string, ImportProposalDraft> {
+  const drafts: Record<string, ImportProposalDraft> = {};
+  const byId = new Map(proposals.map((proposal) => [proposal.id, proposal]));
+  for (const [proposalId, edit] of Object.entries(edits)) {
+    const proposal = byId.get(proposalId);
+    const existingDraft = proposal ? draftOf(proposal) : {};
+    const draft: ImportProposalDraft = {};
+
+    if (existingDraft.asset_selections) {
+      draft.asset_selections = existingDraft.asset_selections;
+    }
+
+    const existingOverrides = existingDraft.metadata_overrides ?? {};
+    const { extra_fields: existingExtraFields, ...existingBuiltinOverrides } = existingOverrides;
+    const mergedExtraFields =
+      existingExtraFields || edit.extraFields
+        ? { ...existingExtraFields, ...edit.extraFields }
+        : undefined;
+    const overrides: ImportMetadataOverrides = {
+      ...existingBuiltinOverrides,
+      ...edit.metadata,
+      ...(mergedExtraFields && Object.keys(mergedExtraFields).length > 0
+        ? { extra_fields: mergedExtraFields }
+        : {}),
+    };
+    if (Object.keys(overrides).length > 0) {
+      draft.metadata_overrides = overrides;
+    }
+
+    if (edit.footprintAssetId !== undefined) {
+      const mergedLinks = { ...existingDraft.asset_links };
+      if (edit.footprintAssetId) {
+        mergedLinks.footprint = edit.footprintAssetId;
+      } else {
+        delete mergedLinks.footprint;
+      }
+      draft.asset_links = mergedLinks;
+    } else if (existingDraft.asset_links && Object.keys(existingDraft.asset_links).length > 0) {
+      draft.asset_links = { ...existingDraft.asset_links };
+    }
+
+    drafts[proposalId] = draft;
+  }
+  return drafts;
 }
 
 /**
@@ -204,13 +293,13 @@ export function groupProposals(
         references.add(member.reference);
       }
     }
+    const referenceList = [...references];
+    if (referenceList.length > 1) referenceList.sort(NATURAL_COLLATOR.compare);
     return {
       key: `id:${members[0].id}`,
       representative: members[0],
       members,
-      references: [...references].sort((a, b) =>
-        a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
-      ),
+      references: referenceList,
     };
   });
 }
@@ -300,6 +389,11 @@ export function LibraryImportRemediationGrid({
   // One row per component that will be created, not one per placed reference.
   const [groupByMpn, setGroupByMpn] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const gridViewport = useVirtualViewport({ rowHeight: GRID_ROW_HEIGHT });
+  const { resetScroll } = gridViewport;
+  useEffect(() => {
+    resetScroll();
+  }, [resetScroll, sessionId]);
 
   const candidates = useMemo(
     () => proposals.filter((proposal) => proposal.status === "candidate"),
@@ -359,13 +453,27 @@ export function LibraryImportRemediationGrid({
       commitEdits((current) => {
         const next = { ...current };
         for (const member of group.members) {
-          next[member.id] = { ...next[member.id], footprintAssetId: assetId };
+          const existing = next[member.id];
+          next[member.id] = {
+            ...existing,
+            metadata: existing?.metadata ?? {},
+            footprintAssetId: assetId,
+          };
         }
         return next;
       });
     },
     [commitEdits]
   );
+
+  const selectRow = useCallback((key: string, checked: boolean) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
 
   /** Copy the focused row's value down every selected row - the spreadsheet staple. */
   const fillDown = useCallback(
@@ -381,26 +489,16 @@ export function LibraryImportRemediationGrid({
     },
     [edits, fillGroups, selected, visibleRows]
   );
+  const fillDownRef = useCommittedRef(fillDown);
+  const fillDownStable = useCallback(
+    (source: ProposalGroup, column: GridColumn) => fillDownRef.current(source, column),
+    [fillDownRef]
+  );
 
-  const buildDrafts = useCallback(() => {
-    const drafts: Record<string, ImportProposalDraft> = {};
-    const byId = new Map(proposals.map((proposal) => [proposal.id, proposal]));
-    for (const [proposalId, edit] of Object.entries(edits)) {
-      const draft: ImportProposalDraft = {};
-      const overrides: ImportMetadataOverrides = { ...edit.metadata };
-      if (edit.extraFields) {
-        // A saved draft is replaced whole, so keep the custom values drafted earlier.
-        const proposal = byId.get(proposalId);
-        overrides.extra_fields = proposal ? editedExtraFields(proposal, edits) : edit.extraFields;
-      }
-      if (Object.keys(overrides).length > 0) draft.metadata_overrides = overrides;
-      if (edit.footprintAssetId !== undefined) {
-        draft.asset_links = edit.footprintAssetId ? { footprint: edit.footprintAssetId } : {};
-      }
-      drafts[proposalId] = draft;
-    }
-    return drafts;
-  }, [edits, proposals]);
+  const buildDrafts = useCallback(
+    () => buildProposalDrafts(proposals, edits),
+    [edits, proposals]
+  );
 
   const saveDrafts = useCallback(async () => {
     if (dirtyCount === 0) return;
@@ -535,12 +633,29 @@ export function LibraryImportRemediationGrid({
   // which matters most when the "needs attention" filter is off.
   const gridTemplate = `36px 40px 150px ${columns.map((column) => `${column.width}px`).join(" ")} 200px`;
 
+  const maxScrollTop = Math.max(0, visibleRows.length * GRID_ROW_HEIGHT + GRID_HEADER_HEIGHT - gridViewport.height);
+  const effectiveScrollTop = Math.min(gridViewport.scrollTop, maxScrollTop);
+  const firstVisibleRow = Math.max(
+    0,
+    Math.floor(Math.max(0, effectiveScrollTop - GRID_HEADER_HEIGHT) / GRID_ROW_HEIGHT) - GRID_OVERSCAN
+  );
+  const lastVisibleRow = Math.min(
+    visibleRows.length,
+    Math.ceil((effectiveScrollTop + gridViewport.height) / GRID_ROW_HEIGHT) + GRID_OVERSCAN
+  );
+  const windowedRows = visibleRows.slice(firstVisibleRow, lastVisibleRow);
+  const topSpacerHeight = firstVisibleRow * GRID_ROW_HEIGHT;
+  const bottomSpacerHeight = (visibleRows.length - lastVisibleRow) * GRID_ROW_HEIGHT;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" data-testid="import-remediation-grid">
       <div className="flex shrink-0 flex-wrap items-center gap-1.5" data-testid="import-remediation-controls">
         <Input
           value={filter}
-          onChange={(event) => setFilter(event.target.value)}
+          onChange={(event) => {
+            setFilter(event.target.value);
+            gridViewport.resetScroll();
+          }}
           placeholder="Filter"
           aria-label="Filter rows"
           className="h-8 w-44 text-xs"
@@ -552,7 +667,10 @@ export function LibraryImportRemediationGrid({
           aria-pressed={onlyProblems}
           aria-label={`Needs attention (${groups.length - readyRows.length})`}
           title="Only rows that need attention"
-          onClick={() => setOnlyProblems((current) => !current)}
+          onClick={() => {
+            setOnlyProblems((current) => !current);
+            gridViewport.resetScroll();
+          }}
         >
           <AlertTriangle className="h-3.5 w-3.5" />
           <span className="tabular-nums">{groups.length - readyRows.length}</span>
@@ -564,7 +682,10 @@ export function LibraryImportRemediationGrid({
           aria-pressed={groupByMpn}
           aria-label="Group by MPN"
           title={groupByMpn && mergedGroupCount > 0 ? `One row per MPN (${mergedGroupCount} merged)` : "One row per MPN"}
-          onClick={() => setGroupByMpn((current) => !current)}
+          onClick={() => {
+            setGroupByMpn((current) => !current);
+            gridViewport.resetScroll();
+          }}
         >
           <Combine className="h-3.5 w-3.5" />
         </Button>
@@ -639,7 +760,12 @@ export function LibraryImportRemediationGrid({
         </Button>
       </div>
 
-      <div className="themed-scrollbar min-h-0 flex-1 overflow-auto border" data-testid="import-remediation-scroll-region">
+      <div
+        ref={gridViewport.viewportRef}
+        onScroll={gridViewport.onScroll}
+        className="themed-scrollbar min-h-0 flex-1 overflow-auto border"
+        data-testid="import-remediation-scroll-region"
+      >
         <div className="min-w-max">
           <div
             className="sticky top-0 z-20 grid items-center border-b bg-muted text-xs font-medium"
@@ -666,111 +792,169 @@ export function LibraryImportRemediationGrid({
             <div className="flex h-9 items-center px-2">Footprint</div>
           </div>
 
-          {visibleRows.map((group) => {
-            const proposal = group.representative;
-            const problems = problemsByGroup.get(group.key) ?? [];
-            const linkedFootprint = effectiveFootprintLink(proposal, edits);
-            const isSelected = selected.has(group.key);
-            const referenceLabel = group.references.join(", ") || "—";
-            return (
-              <div
-                key={group.key}
-                className={cn(
-                  "grid items-center border-b text-xs last:border-b-0",
-                  isSelected && "bg-primary/5"
-                )}
-                style={{ gridTemplateColumns: gridTemplate }}
-              >
-                <div className="flex h-9 items-center justify-center border-r">
-                  <Checkbox
-                    checked={isSelected}
-                    onCheckedChange={(checked) =>
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        if (checked === true) next.add(group.key);
-                        else next.delete(group.key);
-                        return next;
-                      })
-                    }
-                    aria-label={`Select ${referenceLabel}`}
-                  />
-                </div>
-                <div className="flex h-9 items-center justify-center border-r">
-                  {problems.length === 0 ? (
-                    <Check className="h-3.5 w-3.5 text-success" aria-label="Ready to import" />
-                  ) : (
-                    <span title={problems.join("\n")} className="cursor-help">
-                      <AlertTriangle
-                        className="h-3.5 w-3.5 text-destructive"
-                        aria-label={`Needs attention: ${problems.join(", ")}`}
-                      />
-                    </span>
-                  )}
-                </div>
-                <div
-                  className="flex h-9 items-center gap-1.5 border-r px-2 font-medium"
-                  title={
-                    group.references.length > 1
-                      ? `${group.references.length} references import as one component:\n${referenceLabel}`
-                      : referenceLabel
-                  }
-                >
-                  <span className="truncate">{referenceLabel}</span>
-                  {group.references.length > 1 ? (
-                    <Badge variant="outline" className="shrink-0 px-1 text-[10px] font-normal">
-                      ×{group.references.length}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                {columns.map((column) => {
-                  const value = cellValue(proposal, column, edits);
-                  const invalid = column.required && !value.trim();
-                  return (
-                    <div
-                      key={`${column.kind}:${column.key}`}
-                      className={cn("group relative h-9 border-r p-0.5", invalid && "bg-destructive/10")}
-                    >
-                      <input
-                        className="h-full w-full bg-transparent px-1.5 text-xs outline-none focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring disabled:cursor-default"
-                        value={value}
-                        disabled={!canWrite}
-                        aria-invalid={invalid}
-                        aria-label={`${column.label} for ${referenceLabel}`}
-                        onChange={(event) => setGroupCell(group, column, event.target.value)}
-                      />
-                      {canWrite ? (
-                        <button
-                          type="button"
-                          title="Fill this value down into selected rows"
-                          onClick={() => fillDown(group, column)}
-                          className="absolute right-0.5 top-1/2 hidden -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground group-focus-within:block"
-                        >
-                          <ArrowDownToLine className="h-3 w-3" />
-                        </button>
-                      ) : null}
-                    </div>
-                  );
-                })}
-
-                <LibraryAssetLinkPicker
-                  assetType="footprint"
-                  value={linkedFootprint}
-                  disabled={!canWrite}
-                  placeholder={
-                    group.members.every((member) => hasOwnAsset(member, "footprint"))
-                      ? "Importing own footprint"
-                      : "Link a footprint"
-                  }
-                  suggestQuery={effectiveValue(proposal, "package_name", edits)}
-                  onChange={(assetId) => setFootprintLink(group, assetId)}
-                />
-              </div>
-            );
-          })}
+          {topSpacerHeight > 0 ? <div aria-hidden="true" style={{ height: topSpacerHeight }} /> : null}
+          {windowedRows.map((group) => (
+            <RemediationRow
+              key={group.key}
+              group={group}
+              rowEdit={edits[group.representative.id]}
+              problems={problemsByGroup.get(group.key) ?? NO_PROBLEMS}
+              isSelected={selected.has(group.key)}
+              columns={columns}
+              gridTemplate={gridTemplate}
+              canWrite={canWrite}
+              onSelect={selectRow}
+              onCell={setGroupCell}
+              onFillDown={fillDownStable}
+              onFootprint={setFootprintLink}
+            />
+          ))}
+          {bottomSpacerHeight > 0 ? <div aria-hidden="true" style={{ height: bottomSpacerHeight }} /> : null}
         </div>
       </div>
 
     </div>
   );
 }
+
+interface RemediationRowProps {
+  group: ProposalGroup;
+  rowEdit: RowEdit | undefined;
+  problems: string[];
+  isSelected: boolean;
+  columns: GridColumn[];
+  gridTemplate: string;
+  canWrite: boolean;
+  onSelect: (key: string, checked: boolean) => void;
+  onCell: (group: ProposalGroup, column: GridColumn, value: string) => void;
+  onFillDown: (group: ProposalGroup, column: GridColumn) => void;
+  onFootprint: (group: ProposalGroup, assetId: string) => void;
+}
+
+function sameList<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+/** Groups and problems are rebuilt on every edit; redraw only rows whose displayed values, members, or handlers changed. */
+function sameRow(a: RemediationRowProps, b: RemediationRowProps): boolean {
+  return (
+    a.isSelected === b.isSelected &&
+    a.rowEdit === b.rowEdit &&
+    a.columns === b.columns &&
+    a.gridTemplate === b.gridTemplate &&
+    a.canWrite === b.canWrite &&
+    a.onSelect === b.onSelect &&
+    a.onCell === b.onCell &&
+    a.onFillDown === b.onFillDown &&
+    a.onFootprint === b.onFootprint &&
+    sameList(a.group.members, b.group.members) &&
+    sameList(a.group.references, b.group.references) &&
+    sameList(a.problems, b.problems)
+  );
+}
+
+const RemediationRow = memo(function RemediationRow({
+  group,
+  rowEdit,
+  problems,
+  isSelected,
+  columns,
+  gridTemplate,
+  canWrite,
+  onSelect,
+  onCell,
+  onFillDown,
+  onFootprint,
+}: RemediationRowProps) {
+  const proposal = group.representative;
+  const linkedFootprint = effectiveFootprintLinkForEdit(proposal, rowEdit);
+  const referenceLabel = group.references.join(", ") || "—";
+  return (
+    <div
+      data-row=""
+      className={cn(
+        "grid items-center border-b text-xs last:border-b-0",
+        isSelected && "bg-primary/5"
+      )}
+      style={{ gridTemplateColumns: gridTemplate }}
+    >
+      <div className="flex h-9 items-center justify-center border-r">
+        <Checkbox
+          checked={isSelected}
+          onCheckedChange={(checked) => onSelect(group.key, checked === true)}
+          aria-label={`Select ${referenceLabel}`}
+        />
+      </div>
+      <div className="flex h-9 items-center justify-center border-r">
+        {problems.length === 0 ? (
+          <Check className="h-3.5 w-3.5 text-success" aria-label="Ready to import" />
+        ) : (
+          <span title={problems.join("\n")} className="cursor-help">
+            <AlertTriangle
+              className="h-3.5 w-3.5 text-destructive"
+              aria-label={`Needs attention: ${problems.join(", ")}`}
+            />
+          </span>
+        )}
+      </div>
+      <div
+        className="flex h-9 items-center gap-1.5 border-r px-2 font-medium"
+        title={
+          group.references.length > 1
+            ? `${group.references.length} references import as one component:\n${referenceLabel}`
+            : referenceLabel
+        }
+      >
+        <span className="truncate">{referenceLabel}</span>
+        {group.references.length > 1 ? (
+          <Badge variant="outline" className="shrink-0 px-1 text-[10px] font-normal">
+            ×{group.references.length}
+          </Badge>
+        ) : null}
+      </div>
+
+      {columns.map((column) => {
+        const value = cellValueForEdit(proposal, column, rowEdit);
+        const invalid = column.required && !value.trim();
+        return (
+          <div
+            key={`${column.kind}:${column.key}`}
+            className={cn("group relative h-9 border-r p-0.5", invalid && "bg-destructive/10")}
+          >
+            <input
+              className="h-full w-full bg-transparent px-1.5 text-xs outline-none focus:bg-background focus:ring-1 focus:ring-inset focus:ring-ring disabled:cursor-default"
+              value={value}
+              disabled={!canWrite}
+              aria-invalid={invalid}
+              aria-label={`${column.label} for ${referenceLabel}`}
+              onChange={(event) => onCell(group, column, event.target.value)}
+            />
+            {canWrite ? (
+              <button
+                type="button"
+                title="Fill this value down into selected rows"
+                onClick={() => onFillDown(group, column)}
+                className="absolute right-0.5 top-1/2 hidden -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground group-focus-within:block"
+              >
+                <ArrowDownToLine className="h-3 w-3" />
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+
+      <LibraryAssetLinkPicker
+        assetType="footprint"
+        value={linkedFootprint}
+        disabled={!canWrite}
+        placeholder={
+          group.members.every((member) => hasOwnAsset(member, "footprint"))
+            ? "Importing own footprint"
+            : "Link a footprint"
+        }
+        suggestQuery={effectiveValueForEdit(proposal, "package_name", rowEdit)}
+        onChange={(assetId) => onFootprint(group, assetId)}
+      />
+    </div>
+  );
+}, sameRow);

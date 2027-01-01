@@ -22,7 +22,6 @@ from concurrent.futures import Future
 import logging
 import queue
 import threading
-import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Mapping
 
@@ -532,28 +531,6 @@ def schedule_background_sync(
 def _discard_reconcile_future(future: Future[None]) -> None:
     with _reconcile_lock:
         _reconcile_futures.discard(future)
-
-
-def wait_for_background_syncs(timeout: float = 10.0) -> bool:
-    """Wait for all scheduled background inventory reconciliations to complete."""
-
-    deadline = time.monotonic() + max(0.0, float(timeout))
-    while True:
-        with _reconcile_lock:
-            pending = tuple(_reconcile_futures)
-            in_flight = bool(_reconcile_in_flight)
-        if not pending and not in_flight:
-            return True
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return False
-        if pending:
-            try:
-                pending[0].result(timeout=min(0.1, remaining))
-            except Exception:
-                pass
-        else:
-            time.sleep(min(0.02, remaining))
 
 
 GROUPS = ("waiting", "no_component", "sap_code_shared", "mpn_shared", "linked", "ignored")

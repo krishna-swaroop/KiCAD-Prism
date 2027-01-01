@@ -2,8 +2,6 @@ import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertTriangle, Ban, BellRing, Eye, Hourglass, PackageX } from "lucide-react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canOpenLibraryManager } from "@/lib/roles";
 import type { User } from "@/types/auth";
@@ -15,6 +13,7 @@ import { RunwayCard } from "./dashboard-charts";
 import { ComingUpCard, likelyOutTile } from "./dashboard-forecast";
 import { DeadlinesCard, ProjectsTableCard, RiskGridCard } from "./dashboard-risk-cards";
 import { TileButton, type Tile } from "./dashboard-tiles";
+import { LoadError } from "./load-error";
 import { RecentChanges } from "./recent-changes";
 import { getSupplyDashboard } from "./supply-api";
 import { useLoaded } from "./use-loaded";
@@ -65,12 +64,7 @@ export function DashboardView({ user }: { user: User | null }) {
         {user?.role === "admin" ? <AdminStrip waiting={data?.figures.waiting ?? 0} /> : null}
         {dashboard.status === "loading" ? <Skeleton className="h-24 w-full" aria-label="Loading the dashboard" /> : null}
         {dashboard.status === "error" ? (
-          <Alert variant="destructive">
-            <AlertDescription className="flex items-center justify-between gap-3">
-              {dashboard.error}
-              <Button size="sm" variant="outline" onClick={dashboard.retry}>Retry</Button>
-            </AlertDescription>
-          </Alert>
+          <LoadError error={dashboard.error} onRetry={dashboard.retry} />
         ) : null}
         {dashboard.status === "ready" && data ? (
           <>

@@ -17,46 +17,15 @@ ConnectionAbortedError client-side, unrelated to restart_agent's own logic).
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-import types
-from pathlib import Path
 
 import pytest
 
-TOOLS = Path(__file__).resolve().parents[1]
-PLUGIN = TOOLS / "kicad_plugin"
+from plugin_modules import load_plugin_modules
 
-
-def _load(*names):
-    """Load kicad_plugin submodules under a package name private to THIS test file
-    (kicad_plugin/__init__.py imports pcbnew/wx, neither exists off KiCad).
-
-    Not the shared "kicad_plugin" name other test files also use: pytest runs every
-    test file in one process, so a plain "kicad_plugin" would collide with whichever
-    file loaded it last, and agent_launcher's own `from .agent_client import
-    AgentClient` would then resolve against THEIR module object, not the one this
-    file just monkeypatched. Each test file gets its own package name instead, so
-    the two can never see each other's sys.modules entries.
-    """
-    pkg_name = f"kicad_plugin_restart_test_{id(names)}"
-    pkg = types.ModuleType(pkg_name)
-    pkg.__path__ = [str(PLUGIN)]
-    sys.modules[pkg_name] = pkg
-
-    for name in names:
-        spec = importlib.util.spec_from_file_location(
-            f"{pkg_name}.{name}", PLUGIN / f"{name}.py",
-            submodule_search_locations=[],
-        )
-        module = importlib.util.module_from_spec(spec)
-        module.__package__ = pkg_name
-        sys.modules[f"{pkg_name}.{name}"] = module
-        spec.loader.exec_module(module)
-    return tuple(sys.modules[f"{pkg_name}.{n}"] for n in names)
-
-
-_profiles, agent_client, agent_launcher = _load("profiles", "agent_client", "agent_launcher")
+_profiles, agent_client, agent_launcher = load_plugin_modules(
+    "kicad_plugin_restart_test", "profiles", "agent_client", "agent_launcher"
+)
 
 
 class _FakeAgentClient:

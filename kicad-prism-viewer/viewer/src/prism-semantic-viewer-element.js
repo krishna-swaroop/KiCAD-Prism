@@ -1,6 +1,6 @@
 import { ANALYTIC_BUNDLE_SCHEMA } from "./analytic-scene.js";
 import viewerCss from "../styles.css";
-import { escapeHtml } from "./escape-html.js";
+import { viewerErrorHtml } from "./viewer-error.js";
 import { AssetCache } from "./asset-cache.js";
 import { absolutizeAssetPaths, bundleIsFinal } from "./bundle-urls.js";
 import { mountStandaloneViewer, mountSystemViewer } from "./main.js";
@@ -11,10 +11,6 @@ function shellHtml() {
   return `
     <style>
       ${viewerCss}
-      #app { grid-template-columns: minmax(0, 1fr) 376px; }
-      #app.panel-collapsed { grid-template-columns: minmax(0, 1fr) 46px; }
-      #app.workspace-stackup { grid-template-columns: minmax(0, 1fr); }
-      #selection-card { display: none !important; }
       #scene-stats {
         position: absolute; top: 52px; right: 122px; z-index: 4; margin: 0; padding: 8px 10px;
         display: grid; grid-template-columns: auto auto; gap: 2px 12px;
@@ -70,10 +66,6 @@ function shellHtml() {
       #system-help h2 { grid-column: 1 / -1; margin: 0 0 4px; font-size: 12px; font-weight: 600; }
       #system-help kbd { font: 600 11px "SFMono-Regular", Consolas, monospace; color: #fff; }
       #system-help dd { margin: 0; color: #cbd5e1; }
-      /* The host renders the PCB controls itself (see getViewState). */
-      :host([hide-panel]) #app,
-      :host([hide-panel]) #app.panel-collapsed { grid-template-columns: minmax(0, 1fr); }
-      :host([hide-panel]) .panel { display: none !important; }
     </style>
     <main id="app">
       <section class="viewport-shell">
@@ -81,7 +73,6 @@ function shellHtml() {
         <div id="stackup-workspace-view" hidden></div>
         <div id="panel-labels"></div>
         <svg id="pivot-marker" viewBox="-15 -15 30 30" hidden aria-hidden="true"><path class="halo" d="M-14 0H-3M3 0H14M0-14V-3M0 3V14M-8 0A8 8 0 1 0 8 0A8 8 0 1 0-8 0"/><path d="M-14 0H-3M3 0H14M0-14V-3M0 3V14M-8 0A8 8 0 1 0 8 0A8 8 0 1 0-8 0"/></svg>
-        <div id="selection-card" hidden></div>
         <div id="nav-gizmo">
           <canvas id="axis-gizmo" width="192" height="192" title="Click an axis to align · drag to orbit"></canvas>
           <button id="fit-view" type="button" title="Fit (Home)" aria-label="Fit">
@@ -110,30 +101,6 @@ function shellHtml() {
         </dl>
         <div id="fallback" hidden></div>
       </section>
-      <aside class="panel">
-        <nav class="panel-rail" aria-label="Viewer tools">
-          <button class="rail-tab active" data-tab="layers" title="Layers">Layers</button>
-          <button class="rail-tab" data-tab="search" title="Search and selection">Find</button>
-          <button class="rail-tab" data-tab="view" title="View controls">View</button>
-        </nav>
-        <div class="panel-drawer">
-          <header class="panel-mode-header">
-            <div id="mode-switch"></div>
-          </header>
-          <section class="tab-panel active" data-panel="layers">
-            <div class="section-heading"><h2 id="primary-heading">Layers</h2><span id="primary-description">Visibility and compare</span></div>
-            <div id="layers"></div>
-          </section>
-          <section class="tab-panel" data-panel="search">
-            <div class="section-heading"><h2>Find</h2><span>Nets, components and pins</span></div>
-            <div id="search-controls"></div>
-          </section>
-          <section class="tab-panel" data-panel="view">
-            <div class="section-heading"><h2>View</h2><span>Camera and stackup</span></div>
-            <div id="view-controls"></div>
-          </section>
-        </div>
-      </aside>
     </main>
   `;
 }
@@ -238,7 +205,10 @@ export class PrismSemanticViewerElement extends HTMLElement {
       const entry = entries[entries.length - 1];
       if (!entry) return;
       this.intersecting = entry.isIntersecting;
-      if (entry.isIntersecting) this.queueReload();
+      if (entry.isIntersecting) {
+        this.queueReload();
+        this.mounted?.attachedPort?.wake?.();
+      }
     });
     this.visibilityObserver.observe(this);
   }
@@ -267,7 +237,10 @@ export class PrismSemanticViewerElement extends HTMLElement {
     // IntersectionObserver; it stays a trigger everywhere. A scene it no longer
     // owns must be rebuilt when it comes back (queueReload checks).
     if (name === "active") {
-      if (newValue === "true") this.queueReload();
+      if (newValue === "true") {
+        this.queueReload();
+        this.mounted?.attachedPort?.wake?.();
+      }
       return;
     }
     this.queueReload();
@@ -387,9 +360,12 @@ export class PrismSemanticViewerElement extends HTMLElement {
       <style>
         :host{display:block;height:100%;background:#020817;color:#e5e7eb;font:14px system-ui}
         .error{height:100%;display:grid;place-items:center;padding:24px}
-        pre{max-width:100%;white-space:pre-wrap;color:#fecaca;background:#111827;border:1px solid #374151;padding:16px}
+        .box{box-sizing:border-box;max-width:100%;max-height:100%;overflow:auto;background:#111827;border:1px solid #374151;padding:16px}
+        p{margin:0;color:#fecaca}
+        details{margin-top:12px;color:#94a3b8}
+        pre{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
       </style>
-      <div class="error"><pre>${escapeHtml(error?.stack || error?.message || String(error))}</pre></div>
+      <div class="error">${viewerErrorHtml(error)}</div>
     `;
   }
 
@@ -401,7 +377,6 @@ export class PrismSemanticViewerElement extends HTMLElement {
       topology,
       semanticGeometry,
       readiness,
-      workspaceScope: "3d",
       assetCache,
       isActive: () => this.getAttribute("active") === "true",
       onSelectionChange: (selection) => {

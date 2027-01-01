@@ -87,7 +87,6 @@ type ComparisonPresentationShellProps = {
     files: DesignCompareResult["files"];
     isActive?: boolean;
     selection: ComparisonSelection;
-    previewSelection?: ComparisonSelection;
     previewStore?: ComparisonPreviewStore;
     reviewGroups: Array<{ id: string; changes: ChangeItem[] }>;
     initialVisibleLayers: string[];
@@ -250,7 +249,6 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
     files,
     isActive = true,
     selection,
-    previewSelection = null,
     previewStore,
     reviewGroups,
     initialVisibleLayers,
@@ -1153,7 +1151,7 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
                 reassertLayerFocusRef.current();
             }
         };
-        applyPreview(previewStore ? previewStore.get() : previewSelection);
+        applyPreview(previewStore?.get() ?? null);
         const unsubscribe = previewStore?.subscribe(applyPreview);
         return () => {
             unsubscribe?.();
@@ -1167,7 +1165,6 @@ export const ComparisonPresentationShell = memo(function ComparisonPresentationS
         isActive,
         presentationMode,
         presentationSwitching,
-        previewSelection,
         previewStore,
         primaryViewer,
         reassertLayerFocusRef,

@@ -212,9 +212,10 @@ def track_project(
     write_audit(conn, actor, "tracking.project", project_id,
                 {"variants": chosen, "all_variants": all_variants, "packaging": packaging, "connector_ids": list(connector_ids) if connector_ids is not None else None},
                 subject_kind="project")
-    recompute(conn)
+    changes = recompute(conn)
     # The distributors may have changed without any tier changing.
-    admission.sync(conn)
+    if not any(changes.values()):
+        admission.sync(conn)
     # Picks Prism made follow the packaging asked for now; a person's picks stay.
     packaging_auto.repick(conn, project_id)
     return {"project_id": project_id, "variants": chosen, "parts_created": created, "skipped": skipped}
@@ -293,28 +294,62 @@ def sync_projects(conn, *, may_create_manufacturer: bool = False, actor: str = "
     """
 
     created = 0
-    for project in list_tracked_projects(conn):
-        rows = conn.execute(
-            f"""
-            SELECT DISTINCT u.manufacturer, u.mpn FROM {usage.ALL_USES} u
-            WHERE u.project_id = %s AND u.variant = ANY(%s) AND u.match_key <> '' AND NOT EXISTS (
-                SELECT 1 FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id WHERE {usage.MATCHES_PART.strip()}
-            )
-            LIMIT %s
-            """,
-            (project["project_id"], list(project["variants"]), MAX_PROJECT_PARTS),
-        ).fetchall()
-        for line in rows:
-            try:
-                with conn.transaction():
-                    component_parts.library_part(conn, line["manufacturer"], line["mpn"], actor, may_create=may_create_manufacturer)
-                    created += 1
-            except component_parts.NotInLibrary:
-                continue  # not in the Component Database: shown on the project, never followed
-            except parts.UnknownManufacturer:
-                continue  # several makers have this number and the line does not say which: it waits for a choice
-    recompute(conn)
-    admission.sync(conn)
+    # Split MATCHES_PART into two index-backed anti-joins across all tracked projects instead of scanning supply_parts per project.
+    rows = conn.execute(
+        f"""
+        SELECT project_id, manufacturer, mpn
+        FROM (
+            SELECT project_id, manufacturer, mpn,
+                   -- Per-project cap matches the original LIMIT; if two projects share >= MAX_PROJECT_PARTS
+                   -- missing lines, overflow lines on the second project defer to the next periodic sync.
+                   ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY manufacturer, mpn) AS rn
+            FROM (
+                SELECT DISTINCT t.project_id, u.manufacturer, u.mpn
+                FROM supply_tracked_projects t
+                JOIN {usage.ALL_USES} u ON u.project_id = t.project_id AND u.variant = ANY(t.variants)
+                WHERE u.match_key <> ''
+                  AND NOT EXISTS (
+                      SELECT 1 FROM supply_parts p
+                      JOIN supply_manufacturers m ON m.id = p.manufacturer_id
+                      WHERE p.match_key = u.match_key AND {usage.MATCHES_MAKER}
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM supply_part_numbers pn
+                      JOIN supply_parts p ON p.id = pn.part_id
+                      JOIN supply_manufacturers m ON m.id = p.manufacturer_id
+                      WHERE pn.match_key = u.match_key AND {usage.MATCHES_MAKER}
+                  )
+            ) missing
+        ) capped
+        WHERE rn <= %s
+        ORDER BY project_id, manufacturer, mpn
+        """,
+        (MAX_PROJECT_PARTS,),
+    ).fetchall()
+    seen: set[tuple[str, str]] = set()
+    created_keys: set[str] = set()
+    created_part_ids: set[str] = set()
+    for line in rows:
+        pair = (alias_key(line["manufacturer"]), match_key(line["mpn"]))
+        if pair in seen or (not pair[0] and pair[1] in created_keys):
+            continue
+        seen.add(pair)
+        try:
+            with conn.transaction():
+                part = component_parts.library_part(conn, line["manufacturer"], line["mpn"], actor, may_create=may_create_manufacturer)
+        except component_parts.NotInLibrary:
+            continue  # not in the Component Database: shown on the project, never followed
+        except parts.UnknownManufacturer:
+            continue  # several makers have this number and the line does not say which: it waits for a choice
+        # Count each part id once after the savepoint commits: two projects can share a missing part under
+        # different maker spellings (e.g. a confirmed alias) or blank + named maker.
+        if part.id not in created_part_ids:
+            created_part_ids.add(part.id)
+            created += 1
+        created_keys.add(pair[1])
+    changes = recompute(conn)
+    if not any(changes.values()):
+        admission.sync(conn)
     return {"parts_created": created}
 
 
@@ -418,19 +453,31 @@ def _decide(reasons: list[dict[str, Any]]) -> tuple[int, str]:
     return tier, rate
 
 
+def _reschedule_many(conn, by_rate: dict[str, list[str]]) -> None:
+    """Bring forward ``supply_poll_state`` for every part whose tier changed, batched once per rate."""
+
+    from app.services.supply import tiers
+
+    for rate in RATES:
+        part_ids = by_rate.get(rate)
+        if not part_ids:
+            continue
+        conn.execute(
+            """
+            UPDATE supply_poll_state ps
+            SET tier = %s, next_poll_at = LEAST(ps.next_poll_at, ps.last_polled_at + %s)
+            FROM supply_listings l
+            WHERE l.id = ps.listing_id AND l.part_id = ANY(%s) AND ps.last_polled_at IS NOT NULL
+            """,
+            (rate, tiers.INTERVAL[rate], sorted(part_ids)),
+        )
+
+
 def reschedule(conn, part_id: str, rate: str) -> None:
     """A part read more often than it was planned for is due as its new rate asks, not when the old one said: the next read of each of
     its listings is brought forward to a rate's interval after the last one. A part read less often keeps its plan (it is simply early)."""
 
-    from app.services.supply import tiers
-
-    conn.execute(
-        """
-        UPDATE supply_poll_state ps SET tier = %s, next_poll_at = LEAST(ps.next_poll_at, ps.last_polled_at + %s)
-        FROM supply_listings l WHERE l.id = ps.listing_id AND l.part_id = %s AND ps.last_polled_at IS NOT NULL
-        """,
-        (rate, tiers.INTERVAL[rate], part_id),
-    )
+    _reschedule_many(conn, {rate: [part_id]})
 
 
 def recompute(conn, part_ids: Iterable[str] | None = None) -> dict[str, int]:
@@ -451,30 +498,49 @@ def recompute(conn, part_ids: Iterable[str] | None = None) -> dict[str, int]:
             "SELECT part_id, tier, rate, reasons FROM supply_part_tiers WHERE (%s::text[] IS NULL OR part_id = ANY(%s))", (only, only)
         ).fetchall()
     }
-    added = changed = removed = 0
-    for part_id, reasons in wanted.items():
+    to_insert: list[dict[str, Any]] = []
+    to_update: list[dict[str, Any]] = []
+    to_reschedule: dict[str, list[str]] = {}
+    for part_id in sorted(wanted):
+        reasons = wanted[part_id]
         tier, rate = _decide(reasons)
         stored = [{key: item[key] for key in ("kind", "ref", "variant") if key in item} for item in reasons]
         stored.sort(key=lambda item: (item["kind"], item["ref"], item.get("variant", "")))
         row = current.get(part_id)
         if row is None:
-            conn.execute(
-                "INSERT INTO supply_part_tiers (part_id, tier, rate, reasons) VALUES (%s, %s, %s, %s::jsonb) ON CONFLICT (part_id) DO NOTHING",
-                (part_id, tier, rate, _json(stored)),
-            )
-            added += 1
-            reschedule(conn, part_id, rate)
+            to_insert.append({"part_id": part_id, "tier": tier, "rate": rate, "reasons": stored})
+            to_reschedule.setdefault(rate, []).append(part_id)
         elif (row["tier"], row["rate"], row["reasons"]) != (tier, rate, stored):
-            conn.execute(
-                "UPDATE supply_part_tiers SET tier = %s, rate = %s, reasons = %s::jsonb, updated_at = %s WHERE part_id = %s",
-                (tier, rate, _json(stored), clock.now(), part_id),
-            )
-            changed += 1
-            reschedule(conn, part_id, rate)
-    stale = [part_id for part_id in current if part_id not in wanted]
+            to_update.append({"part_id": part_id, "tier": tier, "rate": rate, "reasons": stored})
+            to_reschedule.setdefault(rate, []).append(part_id)
+    if to_insert:
+        conn.execute(
+            """
+            INSERT INTO supply_part_tiers (part_id, tier, rate, reasons)
+            SELECT n.part_id, n.tier, n.rate, n.reasons
+            FROM jsonb_to_recordset(%s::jsonb) AS n(part_id text, tier smallint, rate text, reasons jsonb)
+            ON CONFLICT (part_id) DO NOTHING
+            """,
+            (_json(to_insert),),
+        )
+    if to_update:
+        conn.execute(
+            """
+            UPDATE supply_part_tiers t
+            SET tier = n.tier, rate = n.rate, reasons = n.reasons, updated_at = %s
+            FROM jsonb_to_recordset(%s::jsonb) AS n(part_id text, tier smallint, rate text, reasons jsonb)
+            WHERE t.part_id = n.part_id
+            """,
+            (clock.now(), _json(to_update)),
+        )
+    if to_reschedule:
+        _reschedule_many(conn, to_reschedule)
+    stale = sorted(part_id for part_id in current if part_id not in wanted)
+    removed = 0
     if stale:
         conn.execute("DELETE FROM supply_part_tiers WHERE part_id = ANY(%s)", (stale,))
         removed = len(stale)
+    added, changed = len(to_insert), len(to_update)
     if added or changed or removed:
         admission.sync(conn)
     return {"added": added, "changed": changed, "removed": removed}

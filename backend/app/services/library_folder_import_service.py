@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import io
 from pathlib import Path
@@ -9,7 +10,13 @@ from app.core.config import settings
 from app.services.catalog.field_rules import missing_metadata_findings
 from app.services.component_catalog_service import catalog_service
 from app.services.kicad_library_discovery import discover_library
-from app.services.kicad_library_reader import property_value, single_symbol_library, top_level_symbol_blocks
+from app.services.kicad_library_reader import (
+    format_symbol_library,
+    library_header,
+    property_value,
+    symbol_unit_base,
+    top_level_symbol_blocks,
+)
 from app.services.local_artifact_store import artifact_store
 
 
@@ -133,6 +140,64 @@ def _model_finding(model: dict[str, Any]) -> dict[str, str]:
     }
 
 
+@dataclass(frozen=True)
+class _IndexedSymbolLibrary:
+    version: str
+    generator: str
+    by_name: dict[str, str]
+    first_by_name: dict[str, str]
+    units_by_base: dict[str, list[tuple[str, str]]]
+    extends_names: frozenset[str]
+
+
+def _index_symbol_library(text: str) -> _IndexedSymbolLibrary:
+    version, generator = library_header(text)
+    blocks = top_level_symbol_blocks(text)
+    by_name: dict[str, str] = {}
+    first_by_name: dict[str, str] = {}
+    units_by_base: dict[str, list[tuple[str, str]]] = {}
+    extends_names: set[str] = set()
+    for name, block in blocks:
+        by_name[name] = block
+        first_by_name.setdefault(name, block)
+        if "(extends" in block:
+            extends_names.add(name)
+        base = symbol_unit_base(name)
+        if base is not None:
+            units_by_base.setdefault(base, []).append((name, block))
+    return _IndexedSymbolLibrary(
+        version=version,
+        generator=generator,
+        by_name=by_name,
+        first_by_name=first_by_name,
+        units_by_base=units_by_base,
+        extends_names=frozenset(extends_names),
+    )
+
+
+def _single_symbol_payload(library: _IndexedSymbolLibrary, symbol_name: str) -> bytes:
+    base_block = library.by_name.get(symbol_name)
+    if not base_block:
+        raise ValueError("Selected symbol was not found in the library")
+    if symbol_name in library.extends_names:
+        # Imported here: the project-bundle module pulls in the project import graph.
+        from app.services.project_component_bundle_assets import flatten_symbol_definition
+
+        flattened = flatten_symbol_definition(
+            "",
+            symbol_name,
+            by_name=library.first_by_name,
+            units_by_parent=library.units_by_base,
+        )
+        if flattened is None:
+            raise ValueError(
+                f"Symbol {symbol_name} extends a symbol that is not in the uploaded library"
+            )
+        base_block = flattened
+    unit_blocks = [block for _, block in library.units_by_base.get(symbol_name, ())]
+    return format_symbol_library(library.version, library.generator, [base_block, *unit_blocks])
+
+
 def build_folder_proposals(
     snapshot_id: str,
     session_id: str,
@@ -164,7 +229,7 @@ def build_folder_proposals(
     def snapshot_file(relative_path: str) -> dict[str, Any]:
         return files_by_relative[relative_path.casefold()]
 
-    symbol_blocks: dict[str, list[tuple[str, str]]] = {}
+    symbol_libraries: dict[str, _IndexedSymbolLibrary] = {}
     proposals: list[dict[str, Any]] = []
     for component in discovery["components"]:
         discovery_id = str(component["id"])
@@ -172,14 +237,29 @@ def build_folder_proposals(
             continue
         symbol_name = str(component["symbol_name"])
         symbol_path = str(component["symbol"]["relative_path"])
+        symbol_key = symbol_path.casefold()
         source = snapshot_file(symbol_path)
-        text = Path(str(source["object_path"])).read_text(encoding="utf-8", errors="replace")
-        blocks = symbol_blocks.setdefault(symbol_path, top_level_symbol_blocks(text))
-        try:
-            symbol_payload = single_symbol_library(text, symbol_name, blocks)
-        except ValueError:
+        indexed = symbol_libraries.get(symbol_key)
+        if indexed is None:
+            text = Path(str(source["object_path"])).read_text(encoding="utf-8", errors="replace")
+            indexed = _index_symbol_library(text)
+            symbol_libraries[symbol_key] = indexed
+        if symbol_name not in indexed.by_name:
             continue
-        symbol_artifact = _store_generated(symbol_payload)
+        symbol_artifact: dict[str, Any] | None = None
+        symbol_findings: list[dict[str, str]] = []
+        try:
+            symbol_payload = _single_symbol_payload(indexed, symbol_name)
+        except ValueError:
+            symbol_findings.append({
+                "code": "unresolved_symbol_parent",
+                "severity": "error",
+                "message": (
+                    f"Symbol {symbol_name} extends a parent symbol that is missing or cyclic in {symbol_path}."
+                ),
+            })
+        else:
+            symbol_artifact = _store_generated(symbol_payload)
         library = str(component["library"])
         discovered = component["metadata"]
         properties = dict(discovered["fields"])
@@ -188,23 +268,28 @@ def build_folder_proposals(
         mpn = str(discovered["manufacturer_part_number"])
         description = str(discovered["description"])
         datasheet = str(discovered["datasheet"])
-        findings: list[dict[str, str]] = missing_metadata_findings({
-            "value": value,
-            "description": description,
-            "datasheet": datasheet,
-            "manufacturer": manufacturer,
-            "manufacturer_part_number": mpn,
-        })
-        assets = [
-            _staged_asset(
-                session_id=session_id,
-                artifact={**symbol_artifact, "relative_path": symbol_path},
-                asset_type="symbol",
-                filename=f"{symbol_name}.kicad_sym",
-                target_library=library,
-                target_name=symbol_name,
-            )
+        findings: list[dict[str, str]] = [
+            *symbol_findings,
+            *missing_metadata_findings({
+                "value": value,
+                "description": description,
+                "datasheet": datasheet,
+                "manufacturer": manufacturer,
+                "manufacturer_part_number": mpn,
+            }),
         ]
+        assets: list[dict[str, Any]] = []
+        if symbol_artifact is not None:
+            assets.append(
+                _staged_asset(
+                    session_id=session_id,
+                    artifact={**symbol_artifact, "relative_path": symbol_path},
+                    asset_type="symbol",
+                    filename=f"{symbol_name}.kicad_sym",
+                    target_library=library,
+                    target_name=symbol_name,
+                )
+            )
         footprint = component["footprint"]["selected"]
         if footprint:
             assets.append(
@@ -252,7 +337,11 @@ def build_folder_proposals(
                             target_name=Path(str(spice["relative_path"])).stem,
                         )
                     )
-        identity = [manufacturer.casefold(), mpn.casefold()] if manufacturer and mpn else [library, symbol_name, symbol_artifact["sha256"]]
+        identity = (
+            [manufacturer.casefold(), mpn.casefold()]
+            if manufacturer and mpn
+            else [library, symbol_name, symbol_artifact["sha256"] if symbol_artifact else str(source["sha256"])]
+        )
         proposals.append({
             "dedupe_key": hashlib.sha256("\0".join(identity).encode("utf-8")).hexdigest(),
             "reference": symbol_name,

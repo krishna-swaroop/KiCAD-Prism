@@ -262,6 +262,13 @@ fn direct_schematic_projector_is_typed_validated_and_fail_closed() {
             .unwrap_err();
     assert_eq!(numeric.kind, PlotProjectionErrorKind::NumericRange);
 
+    let mut empty_plot = plot.clone();
+    empty_plot.records.clear();
+    let empty =
+        project_schematic_plot_document_a0(&empty_plot, PlotDocumentProjectionLimits::default())
+            .unwrap_err();
+    assert_eq!(empty.kind, PlotProjectionErrorKind::ContractValidation);
+
     let mut invalid_plot = plot;
     let SchematicPlotRecord::SheetHeader(header) = &mut invalid_plot.records[0] else {
         panic!("sheet header");

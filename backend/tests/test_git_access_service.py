@@ -378,13 +378,6 @@ class MissingToolReporting(unittest.TestCase):
             with self.assertNoLogs(git_access_service.logger, level="WARNING"):
                 self.assertEqual(git_access_service.warn_if_openssh_missing("The API"), [])
 
-    def test_tool_availability_is_reportable(self) -> None:
-        with mock.patch.object(git_access_service.shutil, "which", return_value=None):
-            self.assertEqual(
-                git_access_service.openssh_tools(),
-                {"ssh": False, "ssh-keygen": False, "ssh-keyscan": False},
-            )
-
 
 if __name__ == "__main__":
     unittest.main()

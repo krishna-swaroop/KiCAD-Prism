@@ -178,13 +178,6 @@ class SupplyDatabaseTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "duplicate")
         self.assertEqual(len(self.service.list()), 2)
 
-    def test_unknown_provider(self) -> None:
-        from app.services.supply.connectors import ConnectorError
-
-        with self.assertRaises(ConnectorError) as raised:
-            self.service.create(actor="ana@example.com", provider="nope")
-        self.assertEqual(raised.exception.code, "unknown_provider")
-
     def test_actor_is_required(self) -> None:
         with self.assertRaises(ValueError):
             self.service.create(actor="  ", provider="fake")

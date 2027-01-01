@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
 from app.api._blocking import run_large_read
@@ -20,29 +20,27 @@ from app.api._helpers import (
     etag_matches,
     get_project_for_role_or_404,
     _row_to_project,
+    repository_file_headers,
     require_output_type,
     resolve_path_within_root,
     revision_cache_headers,
 )
+from app.api.ibom_page import ibom_page_response
 from app.api.projects_models import (
     CommitDistance,
     DetectedPaths,
     DocFileContent,
     ImportAccessHelp,
     JobStarted,
-    MonorepoStructure,
     ProjectBranches,
     ProjectCommentsSourceUrls,
     ProjectCommitSummary,
     ProjectCommits,
     ProjectConfigSaved,
     ProjectDeleted,
-    ProjectDescription,
     ProjectDescriptionUpdated,
-    ProjectName,
     ProjectNameUpdated,
     ProjectPathConfig,
-    ProjectReadme,
     ProjectReleases,
     ProjectSearchResults,
     SyncQueued,
@@ -67,6 +65,7 @@ from app.services import (
     project_outputs,
     project_service,
     project_settings_service,
+    report_links,
 )
 from app.services.workspace_service import ProjectHasSignedReleasesError, workspace
 from app.services.comments_url_service import build_comments_source_urls, resolve_comments_base_url
@@ -87,16 +86,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
 
-ARCHIVE_DIR_NAMES = {"archive", "archived", "old", "backup", "backups", "obsolete"}
 _FULL_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-
-
-class Monorepo(BaseModel):
-    name: str
-    path: str
-    project_count: int
-    last_synced: Optional[str] = None
-    repo_url: Optional[str] = None
 
 
 def _find_commit_ibom(
@@ -167,13 +157,6 @@ def _read_file_from_commit(
         raise HTTPException(status_code=400, detail="Binary file cannot be decoded") from error
 
 
-def _filter_projects_for_user(
-    projects: List[project_service.Project],
-    user: AuthenticatedUser,
-) -> List[project_service.Project]:
-    return [p for p in projects if workspace.is_folder_visible_to_role(p.folder_id, user.role)]
-
-
 def _load_project_readme_content(
     project: project_service.Project,
     commit: Optional[str] = None,
@@ -215,96 +198,6 @@ async def list_projects(user: AuthenticatedUser = Depends(require_viewer)):
     """Return all registered projects (both Type-1 and Type-2)."""
     rows = await asyncio.to_thread(workspace.get_all_projects, user.role)
     return [_row_to_project(r) for r in rows]
-
-@router.get("/monorepos", response_model=List[Monorepo])
-async def list_monorepos(user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    List all monorepos with their metadata.
-    Uses workspace DB — no subprocess calls.
-    """
-    repos, counts = await asyncio.to_thread(
-        lambda: (workspace.get_repositories("multi"), workspace.get_project_counts_by_repo())
-    )
-    result = []
-    for repo in repos:
-        abs_path = workspace._abs_clone_path(repo["clone_path"])
-        result.append(Monorepo(
-            name=repo["name"],
-            path=abs_path,
-            project_count=counts.get(repo["id"], 0),
-            last_synced=repo.get("last_synced_at"),
-            repo_url=repo.get("url"),
-        ))
-    return result
-
-@router.get("/monorepos/{repo_name}/structure", response_model=MonorepoStructure, summary="Folders and projects under one monorepo path")
-def get_monorepo_structure(
-    repo_name: str,
-    subpath: str = "",
-    user: AuthenticatedUser = Depends(require_viewer),
-):
-    """
-    Get folder structure for a monorepo at a given subpath.
-    Returns folders and projects at that level.
-    """
-    repo_path = os.path.join(project_service.MONOREPOS_ROOT, repo_name)
-    if not os.path.exists(repo_path) or not os.path.isdir(repo_path):
-        raise HTTPException(status_code=404, detail="Monorepo not found")
-    
-    current_path = resolve_path_within_root(repo_path, subpath, invalid_detail="Invalid path")
-    if not current_path.exists() or not current_path.is_dir():
-        raise HTTPException(status_code=404, detail="Path not found")
-    
-    folders = []
-    projects = []
-    
-    all_rows = workspace.get_all_projects(user.role)
-    all_registered = [_row_to_project(r) for r in all_rows]
-    repo_projects = {p.sub_path: p for p in all_registered if p.parent_repo == repo_name}
-    
-    for item_path in current_path.iterdir():
-        if not item_path.is_dir():
-            continue
-
-        item_name = item_path.name
-        if item_name.startswith(".") or item_name.lower() in ARCHIVE_DIR_NAMES:
-            continue
-
-        relative_path = os.path.relpath(item_path, repo_path)
-
-        # Count items in folder (for display)
-        try:
-            child_names = os.listdir(item_path)
-            item_count = len(child_names)
-        except OSError:
-            child_names = []
-            item_count = 0
-
-        folders.append({
-            "name": item_name,
-            "path": relative_path,
-            "item_count": item_count
-        })
-
-        if any(name.endswith(".kicad_pro") for name in child_names):
-            project = repo_projects.get(relative_path)
-            if project:
-                custom_display_name = path_config_service.get_project_display_name(str(item_path))
-                projects.append({
-                    "id": project.id,
-                    "name": project.name,
-                    "display_name": custom_display_name,
-                    "relative_path": relative_path,
-                    "has_thumbnail": project_service.get_project_thumbnail_path(project.id) is not None,
-                    "last_modified": project.last_modified
-                })
-    
-    return {
-        "repo_name": repo_name,
-        "current_path": subpath,
-        "folders": folders,
-        "projects": projects
-    }
 
 @router.get("/search", response_model=ProjectSearchResults, summary="Search projects by name, description or repository")
 async def search_projects(
@@ -446,7 +339,7 @@ async def sync_project_endpoint(project_id: str, user: AuthenticatedUser = Depen
 
 class WorkflowRequest(BaseModel):
     type: str # design, manufacturing, render
-    author: Optional[str] = "anonymous"
+    author: Optional[str] = None  # named in the commit of the outputs; the caller when left out
     force: bool = False
 
 @router.post(
@@ -467,13 +360,18 @@ async def trigger_workflow(
     if request.type not in valid_types:
         raise HTTPException(status_code=400, detail="Invalid workflow type")
         
+    author = " ".join((request.author or "").split())[:100]
+    if author in ("", "anonymous"):
+        author = user.name or user.email
+
     with caller_errors((ValueError, 400), unexpected="Workflow failed to start"):
         await asyncio.to_thread(get_project_for_role_or_404, project_id, user.role)
         job_id = await asyncio.to_thread(
             project_service.start_workflow_job,
             project_id,
             request.type,
-            request.author,
+            user.email,
+            author=author,
             force=request.force,
         )
         return {"job_id": job_id}
@@ -912,27 +810,12 @@ def _download_file_response(
         raise HTTPException(status_code=400, detail="Cannot download directory")
 
     disposition = "inline" if inline else "attachment"
-    return FileResponse(file_path, filename=file_path.name, content_disposition_type=disposition)
-
-@router.get("/{project_id}/readme", response_model=ProjectReadme, summary="The project README text")
-async def get_project_readme(
-    project_id: str,
-    commit: str = None,
-    user: AuthenticatedUser = Depends(require_viewer),
-):
-    """
-    Get README content from project root.
-    If commit is provided, fetch from that commit; otherwise use working directory.
-    For Type-2 projects, uses parent repo with relative path prefix.
-    """
-    def _load():
-        project = get_project_for_role_or_404(project_id, user.role)
-        return _load_project_readme_content(project, commit)
-
-    content = await asyncio.to_thread(_load)
-    if content is None:
-        raise HTTPException(status_code=404, detail="README not found")
-    return {"content": content}
+    return FileResponse(
+        file_path,
+        filename=file_path.name,
+        content_disposition_type=disposition,
+        headers=repository_file_headers(file_path.name),
+    )
 
 @router.get(
     "/{project_id}/asset/{asset_path:path}",
@@ -952,12 +835,24 @@ async def get_project_asset(
     """
     def _load():
         project = get_project_for_role_or_404(project_id, user.role)
-        return _asset_response(project, asset_path, commit, request)
+        if not report_links.is_page(asset_path):
+            return asset_response(project, asset_path, commit, request)
+        # A browser opening a page is sent to an address its files load from; anything else gets the page here.
+        # That address does not follow links out of a report, so it names where the page really is.
+        page = asset_path if commit else report_links.real_path(project.path, asset_path)
+        url = None
+        if page and report_links.is_page(page):
+            url = report_links.report_url(project_id, page, commit=commit, role=user.role)
+        if url and "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse(url, status_code=307, headers={"Cache-Control": "no-store", "Vary": "Accept"})
+        response = asset_response(project, asset_path, commit, request)
+        response.headers.add_vary_header("Accept")
+        return response
 
     return await run_large_read(_load)
 
 
-def _asset_response(
+def asset_response(
     project: project_service.Project, asset_path: str, commit: Optional[str], request: Request
 ):
     if commit:
@@ -979,7 +874,7 @@ def _asset_response(
     if file_path.is_dir():
         raise HTTPException(status_code=400, detail="Cannot serve directory")
 
-    return FileResponse(file_path)
+    return FileResponse(file_path, headers=repository_file_headers(file_path.name))
 
 @router.get("/{project_id}/docs", response_model=List[file_service.FileItem], summary="List the documentation folder")
 async def get_docs_files(
@@ -1315,17 +1210,18 @@ def _ibom_response(project: project_service.Project, commit: Optional[str], requ
     if commit:
         config = project_outputs.path_config_at(project, commit)
         commit_file = _find_commit_ibom(project, commit, config)
-        return commit_file_response(
-            commit_file,
-            inline=True,
-            headers=revision_cache_headers(commit),
-            request=request,
+        return ibom_page_response(
+            request, lambda: commit_file.content, commit_file.blob_sha, revision_cache_headers(commit)
         )
 
     path = project_service.find_ibom_file(project.path)
     if not path:
         raise HTTPException(status_code=404, detail="iBoM not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=60"})
+    page = Path(path)
+    stat = page.stat()
+    return ibom_page_response(
+        request, page.read_bytes, f"{stat.st_mtime_ns}-{stat.st_size}", {"Cache-Control": "private, max-age=60"}
+    )
 
 
 # Path Configuration Endpoints
@@ -1433,20 +1329,6 @@ class ProjectDescriptionRequest(BaseModel):
     description: str
 
 
-@router.get("/{project_id}/name", response_model=ProjectName, summary="The project's display name and fallback name")
-def get_project_name(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    Get the display name for a project.
-    Returns custom name from .prism.json or fallback name.
-    """
-    project = get_project_for_role_or_404(project_id, user.role)
-    
-    return {
-        "display_name": project.display_name,
-        "fallback_name": project.name
-    }
-
-
 @router.put(
     "/{project_id}/name",
     dependencies=[Depends(require_designer)],
@@ -1467,28 +1349,20 @@ async def update_project_name(
 
     def _update():
         project = get_project_for_role_or_404(project_id, user.role)
-        config = project_service.path_config_for(project)
-        config.project_name = display_name
-        project_service.save_path_config_for(project, config)
-        workspace.update_project(project_id, display_name=display_name)
+        try:
+            project_settings_service.merge_fields(
+                project,
+                {"project_name": display_name},
+                display_name=display_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Project not found") from exc
 
     await asyncio.to_thread(_update)
     
     return {
         "display_name": display_name,
         "message": "Project name updated successfully"
-    }
-
-
-@router.get("/{project_id}/description", response_model=ProjectDescription, summary="The project description")
-def get_project_description(project_id: str, user: AuthenticatedUser = Depends(require_viewer)):
-    """
-    Get project description from project registry.
-    """
-    project = get_project_for_role_or_404(project_id, user.role)
-
-    return {
-        "description": project.description
     }
 
 
@@ -1511,12 +1385,14 @@ async def update_project_description(
         next_description = request.description.strip()
         if not next_description:
             next_description = f"Project {project.name}"
-        updated = workspace.update_project(project_id, description=next_description)
-        if not updated:
-            raise HTTPException(status_code=404, detail="Project not found")
-        config = project_service.path_config_for(project)
-        config.description = next_description
-        project_service.save_path_config_for(project, config)
+        try:
+            project_settings_service.merge_fields(
+                project,
+                {"description": next_description},
+                description=next_description,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Project not found") from exc
         return next_description
 
     next_description = await asyncio.to_thread(_update)

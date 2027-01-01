@@ -26,6 +26,7 @@ from app.services.catalog.klc_validation import CatalogKlcValidation
 from app.services.catalog.locking import CatalogLockOperations
 from app.services.catalog.runtime import CatalogRuntime
 from app.services.catalog.metadata_batch_application import CatalogMetadataBatchApplication
+from app.services.catalog.metadata_batch_creation import CatalogMetadataBatchCreation
 from app.services.catalog.metadata_batch_staging import CatalogMetadataBatchStaging
 from app.services.catalog.metadata_batch_workflow import CatalogMetadataBatchWorkflow
 from app.services.catalog.metadata_batches import CatalogMetadataBatches
@@ -196,6 +197,7 @@ def build_catalog_collaborators(
     metadata_batches = CatalogMetadataBatches()
     metadata_batch_staging = CatalogMetadataBatchStaging()
     metadata_batch_application = CatalogMetadataBatchApplication()
+    metadata_batch_creation = CatalogMetadataBatchCreation(component_writer, asset_files, asset_imports, asset_links)
     metadata_batch_workflow = CatalogMetadataBatchWorkflow(
         catalog_locks,
         revision_kernel,
@@ -205,6 +207,7 @@ def build_catalog_collaborators(
         metadata_batches,
         metadata_batch_staging,
         metadata_batch_application,
+        metadata_batch_creation,
     )
     return CatalogCollaborators(
         catalog_locks=catalog_locks,

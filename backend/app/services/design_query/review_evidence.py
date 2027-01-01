@@ -1061,33 +1061,55 @@ def _component_identity(
 
 
 def _build_net_aliases(changes: Iterable[Mapping[str, Any]]) -> dict[str, str]:
-    canonical: dict[str, str] = {}
+    copper_new_to_olds: dict[str, set[str]] = {}
+    all_old_to_news: dict[str, set[str]] = {}
+    all_new_to_olds: dict[str, set[str]] = {}
+    old_nets: set[str] = set()
+    new_nets: set[str] = set()
+
     for change in changes:
         if change.get("domain") != "pcb":
             continue
-        if object_kind(change) not in PCB_COPPER_KINDS:
+        is_copper = object_kind(change) in PCB_COPPER_KINDS
+        pair = string_field_pair(change, ("Net", "name") if is_copper else ("Net",))
+        if pair:
+            old_name = pair["old"].strip()
+            new_name = pair["new"].strip()
+            if old_name:
+                old_nets.add(old_name)
+            if new_name:
+                new_nets.add(new_name)
+            if old_name and new_name and old_name != new_name:
+                all_old_to_news.setdefault(old_name, set()).add(new_name)
+                all_new_to_olds.setdefault(new_name, set()).add(old_name)
+                if is_copper:
+                    copper_new_to_olds.setdefault(new_name, set()).add(old_name)
             continue
-        pair = string_field_pair(change, ("Net", "name"))
-        if not pair:
+        net = _text(change.get("net")).strip()
+        if not net:
             continue
-        new_name = pair["new"].strip()
-        old_name = pair["old"].strip()
-        if not new_name or not old_name or new_name == old_name:
-            continue
-        canonical[new_name] = old_name
+        kind = change.get("kind")
+        if kind == "removed":
+            old_nets.add(net)
+        elif kind == "added":
+            new_nets.add(net)
+        else:
+            old_nets.add(net)
+            new_nets.add(net)
 
-    def resolve(name: str) -> str:
-        seen = {name}
-        current = name
-        while current in canonical:
-            following = canonical[current]
-            if following in seen:
-                break
-            seen.add(following)
-            current = following
-        return current
-
-    return {name: resolve(name) for name in canonical}
+    aliases: dict[str, str] = {}
+    for new_name, copper_olds in copper_new_to_olds.items():
+        if len(copper_olds) != 1:
+            continue
+        old_name = next(iter(copper_olds))
+        if len(all_new_to_olds.get(new_name, ())) != 1:
+            continue
+        if len(all_old_to_news.get(old_name, ())) != 1:
+            continue
+        if new_name in old_nets or old_name in new_nets:
+            continue
+        aliases[new_name] = old_name
+    return aliases
 
 
 def _canonical_net_name(

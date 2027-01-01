@@ -72,7 +72,7 @@ export function PickList({ id, items, active, onActive, onPick, empty, className
             {rows.length === 0 && <li className="px-2.5 py-2 text-xs text-muted-foreground">{empty ?? "Nothing matches."}</li>}
             {rows.map(({ item, index, header }) => (
                 <li key={item.key} role="presentation">
-                    {header && <div className="px-2.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{item.group}</div>}
+                    {header && item.group && <div className="px-2.5 pb-0.5 pt-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{item.group}</div>}
                     <div role="option" data-index={index} aria-selected={index === active} tabIndex={-1}
                         className={cn("cursor-pointer px-2.5 py-1", index === active ? "bg-accent text-accent-foreground" : "hover:bg-accent/60")}
                         // Before an input's blur, so the click picks.

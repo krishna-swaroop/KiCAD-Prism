@@ -11,8 +11,6 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
-#[cfg(feature = "measurement")]
-use std::time::Instant;
 
 /// Resource ceilings for allocation-bounded structural scans.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -240,23 +238,6 @@ pub fn scan_form_spans_with_limits(
     let mut spans = scan_form_spans_unsorted(source, selector, limits)?;
     spans.sort_by_key(|span| span.range.start);
     Ok(spans)
-}
-
-/// Test-only timing split for select-all scan and source-order sorting.
-#[cfg(feature = "measurement")]
-#[doc(hidden)]
-pub fn measure_form_span_sort(
-    source: &str,
-    selector: &Selector,
-    limits: ProjectionLimits,
-) -> Result<(Vec<FormSpan>, u128, u128), Error> {
-    let scan_started = Instant::now();
-    let mut spans = scan_form_spans_unsorted(source, selector, limits)?;
-    let scan_ns = scan_started.elapsed().as_nanos();
-    let sort_started = Instant::now();
-    spans.sort_by_key(|span| span.range.start);
-    let sort_ns = sort_started.elapsed().as_nanos();
-    Ok((spans, scan_ns, sort_ns))
 }
 
 /// Materialize only one previously selected form.
@@ -812,42 +793,6 @@ pub fn scan_reader_form_spans<R: Read>(
     let mut spans = scanner.finish()?;
     spans.sort_by_key(|span| span.range.start);
     Ok(spans)
-}
-
-/// Test-only timing split for streaming select-all scan and source-order sort.
-#[cfg(feature = "measurement")]
-#[doc(hidden)]
-pub fn measure_reader_form_span_sort<R: Read>(
-    mut reader: R,
-    selector: &Selector,
-    limits: ProjectionLimits,
-) -> Result<(Vec<FormSpan>, u128, u128), Error> {
-    selector.validate()?;
-    let scan_started = Instant::now();
-    let mut scanner = StreamingProjection::new(selector, limits);
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let count = reader.read(&mut buffer).map_err(|_| {
-            Error::at(
-                ErrorPhase::Lex,
-                ErrorKind::Io,
-                "Failed to read S-expression source",
-                scanner.position,
-            )
-        })?;
-        if count == 0 {
-            break;
-        }
-        for byte in &buffer[..count] {
-            scanner.feed(*byte)?;
-        }
-    }
-    let mut spans = scanner.finish()?;
-    let scan_ns = scan_started.elapsed().as_nanos();
-    let sort_started = Instant::now();
-    spans.sort_by_key(|span| span.range.start);
-    let sort_ns = sort_started.elapsed().as_nanos();
-    Ok((spans, scan_ns, sort_ns))
 }
 
 /// Seek and read only one selected form from an indexed native source.

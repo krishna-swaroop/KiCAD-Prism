@@ -19,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.api._helpers import accel_file_response, etag_matches
+from app.api._helpers import _accepts_gzip, _compressible, accel_file_response, etag_matches, gzip_served_path
 from app.core.errors import caller_errors
 from app.core.security import AuthenticatedUser, require_catalog_browser, require_catalog_writer
 from app.services.catalog import models as catalog_models
@@ -306,9 +306,20 @@ def model_glb(key: str, request: Request = None, user: AuthenticatedUser = Depen
     path = catalog_service.part_relations.model_glb_path(key)
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="Model not found")
-    etag = f'"glb-{key}"'
+    media_type = "model/gltf-binary"
+    compressible = _compressible(media_type)
+    wants_gzip = (
+        request is not None
+        and compressible
+        and "range" not in request.headers
+        and _accepts_gzip(request)
+    )
+    etag = f'"glb-{key}-gzip"' if wants_gzip else f'"glb-{key}"'
     # Content-addressed: the key names the STEP and the converter, so the bytes never change.
     headers = {"Cache-Control": "private, max-age=31536000, immutable", "ETag": etag}
+    if compressible:
+        headers["Vary"] = "Accept-Encoding"
     if request is not None and etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
-    return accel_file_response(request, path, media_type="model/gltf-binary", headers=headers)
+    served = gzip_served_path(request, path, media_type, f"glb-{key}", headers) if request is not None else path
+    return accel_file_response(request, served, media_type=media_type, headers=headers)

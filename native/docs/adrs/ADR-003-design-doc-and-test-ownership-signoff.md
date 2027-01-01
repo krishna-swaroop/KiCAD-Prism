@@ -3,6 +3,12 @@
 Status: accepted
 Date: 2026-05-31
 
+> **Amendment (Wave 3 PR 3.4, 2026-12-25):** the Python package, its
+> `docs/design/api/` pages, `docs/design/quality-signoff-status.md`, the
+> interface design manifest and the `L99_signoff` gate this ADR describes were
+> removed from this repository. This ADR remains the historical record of that
+> signoff policy.
+
 ## Context
 
 `kicad-monkey` is being released as a public library package. Downstream tools,
@@ -18,16 +24,16 @@ promoted public contract is the narrower, reviewable set recorded in
 
 Design documentation is part of release signoff.
 
-Every promoted public class in `kicad_monkey.kicad_api_contract` must have a
-machine-readable design section under `docs/design/api/*.html`:
+Every promoted public class in `kicad_monkey.kicad_api_contract` had to have a
+machine-readable design section under the removed `docs/design/api/*.html` pages:
 
 - section attribute: `data-interface="<ClassName>"`;
 - section attributes for Rack stratum, test file, and test target;
 - rationale, purpose, test requirements, and working definition.
 
-Major public interfaces that are not sufficiently described by class export
-status are listed in `docs/contracts/interface_design_manifest.v0.json`. The
-manifest is explicit because major-interface ownership is a design decision,
+Major public interfaces that were not sufficiently described by class export
+status were listed in the removed `docs/contracts/interface_design_manifest.v0.json`.
+The manifest was explicit because major-interface ownership is a design decision,
 not only an AST property.
 
 `docs/design/index.html` is the master human and machine entry point.

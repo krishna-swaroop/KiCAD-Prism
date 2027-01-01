@@ -146,11 +146,18 @@ def top_level_symbol_blocks(text: str) -> list[tuple[str, str]]:
     return blocks
 
 
+def symbol_unit_base(name: str) -> str | None:
+    """The parent symbol name if ``name`` is a ``<symbol>_<unit>_<style>`` block."""
+
+    base = _UNIT_SUFFIX.sub("", name)
+    return base if base != name else None
+
+
 def is_unit_of_listed_symbol(name: str, names: set[str] | frozenset[str]) -> bool:
     """Whether ``name`` is a ``<symbol>_<unit>_<style>`` block of a symbol in ``names``."""
 
-    base = _UNIT_SUFFIX.sub("", name)
-    return base != name and base in names
+    base = symbol_unit_base(name)
+    return base is not None and base in names
 
 
 def library_symbols(text: str) -> list[tuple[str, str]]:
@@ -235,6 +242,13 @@ def with_symbol_library_version(payload: bytes) -> bytes:
     return payload[: match.start(2)] + version.encode("ascii") + payload[match.end(2):]
 
 
+def format_symbol_library(version: str, generator: str, blocks: Sequence[str]) -> bytes:
+    """Format top-level symbol ``blocks`` as a standalone ``.kicad_sym`` payload."""
+
+    body = "\n  ".join(blocks)
+    return f"(kicad_symbol_lib (version {version}) (generator {generator})\n  {body}\n)\n".encode("utf-8")
+
+
 def single_symbol_library(
     text: str,
     symbol_name: str,
@@ -252,9 +266,8 @@ def single_symbol_library(
         raise ValueError("Selected symbol was not found in the library")
     unit_pattern = re.compile(rf"^{re.escape(symbol_name)}_\d+_\d+$")
     unit_blocks = [block for name, block in parsed if unit_pattern.match(name)]
-    body = "\n  ".join([base_block, *unit_blocks])
     version, generator = library_header(text)
-    return f"(kicad_symbol_lib (version {version}) (generator {generator})\n  {body}\n)\n".encode("utf-8")
+    return format_symbol_library(version, generator, [base_block, *unit_blocks])
 
 
 def symbol_properties(block: str) -> dict[str, str]:
@@ -395,6 +408,7 @@ __all__ = [
     "footprint_name",
     "form_end",
     "form_starts",
+    "format_symbol_library",
     "is_unit_of_listed_symbol",
     "iter_forms",
     "library_header",
@@ -406,6 +420,7 @@ __all__ = [
     "symbol_library_version",
     "symbol_names",
     "symbol_properties",
+    "symbol_unit_base",
     "top_level_symbol_blocks",
     "with_symbol_library_version",
 ]

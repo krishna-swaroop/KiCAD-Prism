@@ -8,8 +8,7 @@ use crate::embedded_resource::decoded_data;
 use crate::embedded_resource::{encoded_data, metadata_from_span};
 use crate::sexpr::{
     Error, ErrorKind, ErrorPhase, Lexer, Patch, Position, Sexp, Token, TokenKind,
-    apply_patches_with_limit, build_with_limit, decode_quoted, decode_quoted_with_limit,
-    is_teardrop_numeric_key,
+    apply_patches_with_limit, build_with_limit, decode_quoted, is_teardrop_numeric_key,
 };
 use crate::sexpr_projection::{FormSpan, ProjectionLimits, Selector, scan_form_spans_with_limits};
 use crate::{KiCadPaper, KiCadTextEffects, KiCadTitleBlock};

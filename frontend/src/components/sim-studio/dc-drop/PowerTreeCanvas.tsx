@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Background, MarkerType, Panel, ReactFlow, ReactFlowProvider, useReactFlow,
-    type Edge, type FinalConnectionState, type Node, type NodeChange,
+    Background, Panel, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type FinalConnectionState, type Node, type NodeChange,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Info, LayoutGrid, Loader2, Plus, Sparkles } from "lucide-react";
@@ -15,18 +14,22 @@ import {
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useHotkeys } from "@/hooks/use-hotkeys";
-import { cn } from "@/lib/utils";
+
+import type { SignoffCheck } from "../signoff/signoff-model";
+import { useLatest } from "../use-latest";
 
 import type { BoardIndex } from "./board-index";
-import { netLeaf } from "./board-index";
 import type { Candidates, Pick, PickContext } from "./candidates";
 import { ElementInspector } from "./ElementInspector";
 import { ElementPalette } from "./element-palette";
+import { channelsOf, flowsOf, railLinks, voltsOf } from "./power-tree-flow";
+import { arrange, foldLoads, linkTap, railSpans, SIZE } from "./power-tree-layout";
 import {
-    addPicked, autoArrange, connect, parseNode, removeElement, setSolved, treeOf, updateElement,
-    type ElementKind, type Point, type TreeState,
+    addPicked, autoArrange, connect, nodeId, parseNode, removeElement, setSolved, treeOf, updateElement,
+    type ElementKind, type Point, type TreeElement, type TreeState,
 } from "./power-tree-model";
-import { EDGE_STROKE, ELEMENT_STYLE, NODE_TYPES, type ElementNodeData } from "./power-tree-nodes";
+import { ELEMENT_STYLE, NODE_TYPES, type ElementNodeData, type FoldNodeData } from "./power-tree-nodes";
+import { EDGE_TYPES, wireWidth, type WireData } from "./power-tree-wires";
 
 export type TreeEdit = (state: TreeState, board: BoardIndex) => TreeState | { state: TreeState; node: string };
 
@@ -45,7 +48,14 @@ type Props = {
     inferring: boolean;
     /** Nodes to bring into view (search); `seq` re-triggers the same set. */
     focus: { nodes: string[]; seq: number } | null;
+    /** Per element, how many facts it lacks. */
+    gaps: Map<string, number>;
+    /** Per element, its sign-off checks. */
+    checks: Map<string, SignoffCheck[]>;
+    onCheck: (check: SignoffCheck, element: TreeElement) => void;
 };
+
+const NO_CHECKS: SignoffCheck[] = [];
 
 const ADD: { kind: ElementKind; key: string; title: string }[] = [
     { kind: "source", key: "s", title: "Add an input supply: a connector that feeds a rail" },
@@ -71,45 +81,112 @@ interface PaletteState {
     from?: string;
 }
 
-function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus }: Props) {
+function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, checks, onCheck }: Props) {
     const flow = useReactFlow();
     const wrapper = useRef<HTMLDivElement>(null);
     const { elements, edges } = useMemo(() => treeOf(state), [state]);
-    const fallback = useMemo(() => autoArrange(state).layout.positions, [state]);
+    const { flows, folds, foldOf, wires, places, away } = useMemo(() => {
+        const links = railLinks(elements, board);
+        const flows = flowsOf(elements, links);
+        const folds = foldLoads(elements, flows);
+        const foldOf = new Map([...folds.values()].flatMap(({ fold }) => fold?.loads.map((load) => [load.node, fold.node] as const) ?? []));
+        const { positions: places, away } = arrange(elements, links, folds, flows);
+        const wires = [
+            ...edges.flatMap((edge) => (foldOf.has(edge.target) || away.has(edge.source) ? [] : [{ ...edge, part: undefined as string | undefined }])),
+            ...links.map(({ from, to, part }) => ({ id: `${from}->${to}`, source: nodeId("rail", from), target: nodeId("rail", to), part })),
+            ...[...folds.values()].flatMap(({ fold }) => (fold ? [{ id: fold.node, source: nodeId("rail", fold.rail), target: fold.node, part: undefined }] : [])),
+        ];
+        return { flows, folds, foldOf, wires, places, away };
+    }, [elements, edges, board]);
     const [dragging, setDragging] = useState<Record<string, Point>>({});
     // The canvas is controlled, so React Flow's measured sizes must be fed
     // back into every node it is given, or it keeps rebuilt nodes hidden.
     const [measured, setMeasured] = useState<Record<string, { width: number; height: number }>>({});
 
-    const railLabel = useMemo(() => {
-        const labels = new Map(state.setup.rails.map((rail) => [rail.id, `${netLeaf(rail.net.slice(rail.net.indexOf(":") + 1))}`]));
-        return (id?: string) => (id ? labels.get(id) ?? id : "?");
-    }, [state.setup.rails]);
+    const channels = useMemo(() => channelsOf(elements, state.setup, board), [elements, state.setup, board]);
 
-    const nodes: Node[] = useMemo(() => elements.map((element) => ({
-        id: element.node,
-        type: element.kind,
-        position: dragging[element.node] ?? state.layout.positions[element.node] ?? fallback[element.node] ?? { x: 0, y: 0 },
-        data: { element, railLabel } satisfies ElementNodeData,
-        selected: element.node === selected,
-        draggable: canEdit,
-        ...(measured[element.node] ? { measured: measured[element.node] } : {}),
-    })), [elements, dragging, state.layout.positions, fallback, railLabel, selected, canEdit, measured]);
+    const latestCheck = useLatest(onCheck);
+    const openCheck = useCallback((check: SignoffCheck, element: TreeElement) => latestCheck.current(check, element), [latestCheck]);
 
-    const flowEdges: Edge[] = useMemo(() => edges.map((edge) => {
-        const lit = selected !== null && (edge.source === selected || edge.target === selected);
-        const color = lit ? "hsl(var(--primary))" : EDGE_STROKE;
-        return {
-            id: edge.id, source: edge.source, target: edge.target, type: "smoothstep",
-            style: { stroke: color, strokeWidth: lit ? 2 : 1.5 },
-            markerEnd: { type: MarkerType.ArrowClosed, color, width: 14, height: 14 },
-        };
-    }), [edges, selected]);
+    const latestSelect = useLatest(onSelect);
+    const pickNode = useCallback((node: string) => latestSelect.current(node), [latestSelect]);
+
+    const placeOf = useCallback((node: string): Point => dragging[node] ?? state.layout.positions[node] ?? places[node] ?? { x: 0, y: 0 },
+        [dragging, state.layout.positions, places]);
+    const spans = useMemo(() => railSpans(wires,
+        (node) => ({ top: placeOf(node).y, height: SIZE[node.startsWith("fold:") ? "load" : parseNode(node).kind].height }),
+        (node) => node.startsWith("rail:")), [wires, placeOf]);
+
+    const nodes: Node[] = useMemo(() => {
+        const volts = voltsOf(elements);
+        const dataOf = (element: TreeElement): ElementNodeData => ({
+            element, canEdit, onCheck: openCheck,
+            part: (element.component && board?.parts.get(element.component)?.value) || "",
+            channel: channels.get(element.node),
+            flow: flows.get(element.node),
+            volts: [volts.get(element.input_rail ?? ""), volts.get(element.output_rail ?? "")],
+            away: elements.find((item) => item.kind === "rail" && item.id === away.get(element.node)),
+            onSelect: pickNode,
+            height: spans.get(element.node)?.height,
+            gaps: gaps.get(element.node) ?? 0,
+            checks: checks.get(element.node) ?? NO_CHECKS,
+        });
+        const common = (id: string) => ({ id, draggable: canEdit, ...(measured[id] ? { measured: measured[id] } : {}) });
+        return [
+            ...elements.flatMap((element) => {
+                if (foldOf.has(element.node)) return [];
+                const { x, y } = placeOf(element.node);
+                return [{
+                    ...common(element.node), type: element.kind, data: dataOf(element), selected: element.node === selected,
+                    position: { x, y: spans.get(element.node)?.top ?? y },
+                }];
+            }),
+            ...[...folds.values()].flatMap(({ fold }) => (fold ? [{
+                ...common(fold.node), type: "fold", position: placeOf(fold.node),
+                data: { loads: fold.loads.map(dataOf), selected, onSelect: pickNode } satisfies FoldNodeData,
+            }] : [])),
+        ];
+    }, [elements, folds, foldOf, flows, channels, away, spans, placeOf, board, gaps, checks, openCheck, pickNode, selected, canEdit, measured]);
+
+    const flowEdges: Edge[] = useMemo(() => {
+        const picked = selected && (foldOf.get(selected) ?? selected);
+        // The selection's supply path, and what it feeds itself.
+        const lit = new Set(wires.flatMap((wire) => (wire.source === picked ? [wire.id] : [])));
+        const path = picked ? [picked] : [];
+        for (const node of path) {
+            for (const wire of wires) {
+                if (wire.target !== node || lit.has(wire.id)) continue;
+                lit.add(wire.id);
+                path.push(wire.source);
+            }
+        }
+        // A wire carries what its element draws, or gives.
+        const carried = wires.map(({ source, target }) => {
+            const loads = target.startsWith("fold:") ? [...folds.values()].find(({ fold }) => fold?.node === target)?.fold?.loads.map((load) => load.node) : undefined;
+            const all = (loads ?? [target]).map((node) => flows.get(node));
+            // What a feeder gives its rail: the rail's current, shared.
+            const share = !source.startsWith("rail:") ? elements.filter((item) => `rail:${item.kind === "source" ? item.rail : item.kind === "converter" ? item.output_rail : ""}` === target).length : 1;
+            return { amps: all.reduce((sum, item) => sum + (item?.amps ?? 0), 0) / share, known: all.every((item) => item?.known) };
+        });
+        const largest = Math.max(0, ...carried.map((item) => item.amps));
+        return wires.map(({ id, source, target, part }, index) => {
+            const { amps, known } = carried[index];
+            const span = target.startsWith("rail:") && source.startsWith("rail:") ? spans.get(target) : undefined;
+            return {
+                id, source, target, type: "wire", zIndex: lit.has(id) ? 1 : 0,
+                data: { from: source.startsWith("rail:") ? "bar" : "element", arrow: !target.startsWith("rail:"), part, y: span && linkTap(span) } satisfies WireData,
+                style: {
+                    stroke: lit.has(id) ? "hsl(var(--primary))" : "hsl(var(--foreground) / 0.55)", strokeWidth: wireWidth(amps, largest),
+                    ...(known ? {} : { strokeDasharray: "5 4" }),
+                },
+            };
+        });
+    }, [elements, wires, folds, foldOf, flows, spans, selected]);
 
     useEffect(() => {
         if (!focus?.nodes.length) return;
-        void flow.fitView({ nodes: focus.nodes.map((id) => ({ id })), padding: 0.6, maxZoom: 1.4, duration: 300 });
-    }, [focus, flow]);
+        void flow.fitView({ nodes: focus.nodes.map((id) => ({ id: foldOf.get(id) ?? id })), padding: 0.6, maxZoom: 1.4, duration: 300 });
+    }, [focus, flow]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const centre = (): Point => {
         const box = wrapper.current?.getBoundingClientRect();
@@ -129,14 +206,15 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         if (!open) return;
         const at = open.at ?? centre();
         void onEdit((current, b) => {
-            const placed = addPicked(current, b, pick, at);
-            if (!open.from) return placed;
+            let placed = addPicked(current, b, pick);
             // Dragged off an output: wire the new rail to it, when the rail could be committed.
             try {
-                return connect(placed.state, b, open.from, placed.node);
-            } catch {
-                return placed;
-            }
+                if (open.from) placed = connect(placed.state, b, open.from, placed.node);
+            } catch { /* It stays unwired. */ }
+            // The tree finds the place of what is wired.
+            const { state: next, node } = placed;
+            if (treeOf(next).edges.some((edge) => edge.source === node || edge.target === node)) return placed;
+            return { node, state: { ...next, layout: { ...next.layout, positions: { ...next.layout.positions, [node]: at } } } };
         }).catch(() => undefined);
     };
     // A connection dropped on empty canvas: offer what that end can feed or draw from.
@@ -163,7 +241,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
             });
         }
     };
-    const arrange = () => {
+    const rearrange = () => {
         if (!canEdit) return;
         void onEdit((current) => autoArrange(current)).then(() => window.setTimeout(() => void flow.fitView({ padding: 0.15, duration: 300 }), 50));
     };
@@ -177,7 +255,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
     useHotkeys([
         ...ADD.map((item) => ({ combo: item.key, handler: () => add(item.kind) })),
         { combo: "shift+i", handler: () => canEdit && onInfer(elements.length ? "add" : "replace") },
-        { combo: "a", handler: arrange },
+        { combo: "a", handler: rearrange },
         { combo: "delete", handler: remove },
         { combo: "backspace", handler: remove },
         { combo: "escape", handler: () => onSelect(null), allowInInputs: true },
@@ -202,7 +280,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
     };
     const onNodeDragStop = (_event: unknown, _node: Node, moved: Node[]) => {
         const positions = Object.fromEntries(moved.map((node) => [node.id, { x: Math.round(node.position.x), y: Math.round(node.position.y) }]));
-        void onEdit((current) => ({ ...current, layout: { ...current.layout, positions: { ...fallback, ...current.layout.positions, ...positions } } }))
+        void onEdit((current) => ({ ...current, layout: { ...current.layout, positions: { ...current.layout.positions, ...positions } } }))
             .finally(() => setDragging({}));
     };
 
@@ -210,13 +288,14 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
     const notes = state.layout.notes ?? [];
 
     return (
-        <div ref={wrapper} className="theme-light relative h-full min-h-0 bg-background" data-testid="power-tree-canvas">
+        <div ref={wrapper} className="relative h-full min-h-0 bg-background" data-testid="power-tree-canvas">
             <ReactFlow
                 nodes={nodes}
                 edges={flowEdges}
                 nodeTypes={NODE_TYPES}
-                colorMode="light"
+                edgeTypes={EDGE_TYPES}
                 nodesConnectable={canEdit}
+                connectOnClick={false}
                 elementsSelectable
                 onNodesChange={onNodesChange}
                 onNodeDragStop={onNodeDragStop}
@@ -225,7 +304,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                     if (!connection.source || !connection.target) return;
                     void onEdit((current, b) => connect(current, b, connection.source, connection.target)).catch(() => undefined);
                 }}
-                onNodeClick={(_event, node) => onSelect(node.id)}
+                onNodeClick={(_event, node) => node.type !== "fold" && onSelect(node.id)}
                 onPaneClick={() => { onSelect(null); setPalette(null); }}
                 deleteKeyCode={null}
                 fitView
@@ -233,7 +312,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 minZoom={0.15}
                 proOptions={{ hideAttribution: true }}
             >
-                <Background gap={16} />
+                <Background gap={24} color="hsl(var(--border))" />
                 <Panel position="top-left">
                     <FloatingToolbar label="Add elements">
                         {ADD.map((item) => {
@@ -241,7 +320,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                             return (
                                 <ToolbarButton key={item.kind} title={`${item.title} (${item.key.toUpperCase()})`} aria-label={`Add ${style.label}`}
                                     disabled={!canEdit} onClick={() => add(item.kind)}>
-                                    <style.icon className={cn("size-3.5", style.text)} aria-hidden /> {style.label}
+                                    <style.icon className="size-3.5" aria-hidden /> {style.label}
                                 </ToolbarButton>
                             );
                         })}
@@ -251,20 +330,24 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 <Panel position="bottom-right">
                     <FloatingToolbar label="Arrange">
                         <InferMenu canEdit={canEdit} empty={elements.length === 0} inferring={inferring} onInfer={onInfer} />
-                        <ToolbarButton title="Auto-arrange (A)" disabled={!canEdit || elements.length === 0} onClick={arrange}>
+                        <ToolbarButton title="Auto-arrange (A)" disabled={!canEdit || elements.length === 0} onClick={rearrange}>
                             <LayoutGrid className="size-4" aria-hidden /> Arrange
                         </ToolbarButton>
                         {notes.length > 0 && <NotesButton notes={notes} />}
                     </FloatingToolbar>
                 </Panel>
                 {element && (
-                    <Panel position="top-right">
+                    // Short of the toolbar at the bottom.
+                    <Panel position="top-right" className="flex max-h-[calc(100%-5.5rem)] flex-col">
                         <ElementInspector
+                            key={element.node}
                             element={element}
                             setup={state.setup}
                             board={board}
                             candidates={candidates}
                             canEdit={canEdit}
+                            checks={checks.get(element.node) ?? NO_CHECKS}
+                            onCheck={(check) => onCheck(check, element)}
                             onPatch={(patch) => void onEdit((current, b) => updateElement(current, b, element.node, patch))
                                 .catch(() => undefined)}
                             onSolved={(solved) => void onEdit((current) => setSolved(current, element.id, solved)).catch(() => undefined)}

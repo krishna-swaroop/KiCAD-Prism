@@ -94,29 +94,6 @@ class LocalArtifactStore:
         with path.open("rb") as stream:
             return self.put_stream(stream, **kwargs)
 
-    def add_reference(
-        self,
-        sha256: str,
-        *,
-        owner_type: str,
-        owner_id: str,
-        role: str = "",
-        released: bool = False,
-    ) -> None:
-        self.initialize()
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO catalog_artifact_references (
-                    id, artifact_sha256, owner_type, owner_id, role, released
-                ) VALUES (%s, %s, %s, %s, %s, %s)
-                ON CONFLICT (artifact_sha256, owner_type, owner_id, role)
-                DO UPDATE SET removed_at = NULL, released = EXCLUDED.released
-                """,
-                (str(uuid.uuid4()), sha256, owner_type, owner_id, role, released),
-            )
-            conn.commit()
-
     def create_snapshot(
         self,
         *,

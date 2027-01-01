@@ -476,5 +476,5 @@ def check_inputs(args) -> int:
             stale += 1
             print(f"{case.id}: STALE goldens; fixtures.json names another source root or project")
     total = len(fx.select(cases, args.cases))
-    print(f"inputs: {total - stale} of {total} case(s) match their goldens" + ("" if not stale else "; recapture: python -m prism_parity capture --cases <id>"))
+    print(f"inputs: {total - stale} of {total} case(s) match their goldens" + ("" if not stale else "; update the stale golden in the same PR"))
     return 1 if stale else 0

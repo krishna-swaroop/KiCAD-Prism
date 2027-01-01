@@ -55,7 +55,7 @@ class InMemoryJobService:
                 if (
                     row["kind"] == kind
                     and row["artifact_key"] == artifact_key
-                    and row["status"] not in TERMINAL
+                    and row["status"] in {"queued", "running", "retry_wait"}
                 ):
                     return {**copy.deepcopy(row), "deduplicated": True}
         job_id = str(uuid.uuid4())

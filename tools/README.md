@@ -197,9 +197,6 @@ changed) is not computed yet: every file carries an empty `groups` list, and the
 plugin shows a plain row for it. The plugin's group rows and cross-probe are kept
 for when that detail comes back.
 
-The agent caches the result keyed on the mtimes of the files git reports as
-dirty, so any edit invalidates it by itself and reopening the dialog is instant.
-
 Debuggable with curl:
 
 ```bash
@@ -383,8 +380,7 @@ since traces and vias are keyed by geometry rather than uuid).
 schematic Python API at all. KiCad 9's IPC API (`kipy`, from the `kicad-python`
 package) can *read* the schematic selection but not set it — `add_to_selection`
 exists for board documents only. Rather than ship a row that throws on first click,
-schematic rows render identically but stay inert. `crossprobe.schematic_probe_available()`
-is the single place to flip when the API gains the capability.
+schematic rows render identically but stay inert.
 
 ## Theming
 

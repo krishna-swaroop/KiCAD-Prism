@@ -2,7 +2,7 @@ import os
 import hashlib
 import json
 import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 from urllib.parse import quote
 
 from git import Repo
@@ -38,6 +38,7 @@ class Project(BaseModel):
     # before Prism recorded it, which are the only project in their directory.
     project_file: Optional[str] = None
     import_branch: Optional[str] = Field(default=None, exclude=True)
+    path_settings: Optional[Dict[str, Any]] = Field(default=None, exclude=True)
     parent_repo: Optional[str] = None  # Parent monorepo name
     repo_url: Optional[str] = None  # Original Git URL
     # The repository's real git origin, asked of git rather than trusting `url`
@@ -144,6 +145,7 @@ def _workspace_row_to_project(row: dict) -> Project:
         # the workspace, reading the other converter, showed the right one.
         project_file=row.get("project_file_rel") or None,
         import_branch=row.get("import_branch"),
+        path_settings=row.get("path_settings"),
         parent_repo=row.get("parent_repo"),
         repo_url=row.get("repo_url"),
         import_type=row.get("import_type"),
@@ -156,9 +158,12 @@ def _workspace_row_to_project(row: dict) -> Project:
 def start_workflow_job(
     project_id: str,
     workflow_type: str,
-    author: str = "anonymous",
+    requested_by: str,
+    *,
+    author: str,
     force: bool = False,
 ) -> str:
+    """Queue the workflow for the account ``requested_by``; ``author`` is the name its commit gives."""
     if workflow_type not in {"design", "manufacturing", "render"}:
         raise ValueError(f"Unknown workflow type: {workflow_type}")
     row = workspace.get_project_by_id(project_id)
@@ -186,7 +191,7 @@ def start_workflow_job(
         },
         subject=JobSubject.of_project(row, project_id),
         artifact_key=active_key,
-        requested_by=author,
+        requested_by=requested_by,
     )
     return str(queued["job_id"])
 
@@ -340,39 +345,14 @@ def find_ibom_file(project_path: str) -> Optional[str]:
             return os.path.join(resolved.design_outputs_dir, file)
     return None
 
-def get_subsheets(project_path: str, main_schematic: str) -> List[str]:
-    """Find all .kicad_sch files using path config."""
-    subsheets = []
-    main_name = os.path.basename(main_schematic)
-    
-    # Get path config
-    resolved = path_config_service.resolve_paths(project_path)
-    config = path_config_service.get_path_config(project_path)
-    
-    # Check root directory for other schematic files
-    for file in os.listdir(project_path):
-        if file.endswith(".kicad_sch") and file != main_name:
-            subsheets.append(file)
-            
-    # Check configured subsheets directory
-    if resolved.subsheets_dir and os.path.isdir(resolved.subsheets_dir):
-        for file in os.listdir(resolved.subsheets_dir):
-            if file.endswith(".kicad_sch"):
-                # Return path relative to project root
-                subsheet_rel = os.path.join(config.subsheets or "Subsheets", file)
-                subsheets.append(subsheet_rel)
-                
-    return subsheets
-
-
 KICAD_WORKFLOW = JobKind(
     "kicad_workflow",
     run_kicad_workflow_job_v3,
-    # DRC is the heaviest kicad-cli load this job runs (1.1 GiB); ERC follows
-    # it sequentially in the same job.
-    resources={"prism_worker": 1, "workflow": 1, **memory_units(1280)},
+    # DRC is the heaviest kicad-cli load this job runs: 2.0 GiB on
+    # a 70 MB board when the jobset checks schematic parity. ERC follows it
+    # sequentially in the same job.
+    resources={"prism_worker": 1, "workflow": 1, **memory_units(2304)},
     lock=repository_lock("write"),
     max_attempts=1,
 )
 JOB_KINDS = (KICAD_WORKFLOW,)
-

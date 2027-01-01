@@ -210,12 +210,23 @@ def open_bundle(project_id: str, revision_key: str, generator_digest: str, bundl
     return dataclasses.replace(archive, verified=verified)
 
 
+def _invalidate_design_query_caches(
+    project_id: str, revision_key: str, generator_digest: str, archive: Path | None = None
+) -> None:
+    from app.services.design_query import board_summary, index as design_index
+
+    design_index.invalidate_bundle(project_id, revision_key, generator_digest, archive_path=archive)
+    board_summary.invalidate_bundle(project_id, revision_key, generator_digest, archive_path=archive)
+
+
 def delete(project_id: str, revision_key: str, generator_digest: str) -> None:
-    archive_path(project_id, revision_key, generator_digest).unlink(missing_ok=True)
+    path = archive_path(project_id, revision_key, generator_digest)
+    path.unlink(missing_ok=True)
     marker_path(project_id, revision_key, generator_digest).unlink(missing_ok=True)
     models_record_path(project_id, revision_key, generator_digest).unlink(missing_ok=True)
     shutil.rmtree(cache_dir(project_id, revision_key, generator_digest), ignore_errors=True)
     _remove_empty(revision_dir(project_id, revision_key))
+    _invalidate_design_query_caches(project_id, revision_key, generator_digest, path)
 
 
 def _remove_empty(directory: Path) -> None:
@@ -246,7 +257,12 @@ def remove_other_generators(project_id: str, revision_key: str, keep_digest: str
             else:
                 item.unlink(missing_ok=True)
             removed.append(digest)
-    return sorted(set(removed))
+    unique_removed = sorted(set(removed))
+    for digest in unique_removed:
+        _invalidate_design_query_caches(
+            project_id, revision_key, digest, archive_path(project_id, revision_key, digest)
+        )
+    return unique_removed
 
 
 # ---------------------------------------------------------------- unpacked cache

@@ -11,6 +11,7 @@ import type { User } from "@/types/auth";
 import type { SupplyDashboard } from "@/types/supply";
 import { AlertRow } from "./alert-row";
 import { ALERT_KIND_LABEL } from "./alert-kinds";
+import { LoadError } from "./load-error";
 import { acknowledgeSupplyAlert, snoozeSupplyAlert } from "./supply-api";
 import { useConnectorSubmit } from "./use-connector-submit";
 import { useSupplyAlerts } from "./use-supply-parts";
@@ -66,12 +67,7 @@ export function AlertList({ user, dashboard, feedsFailing = false, kind, onKind,
       </div>
       {status === "loading" ? <Skeleton className="h-32 w-full" aria-label="Loading alerts" /> : null}
       {status === "error" ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {error}
-            <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={error} onRetry={retry} />
       ) : null}
       {actionError ? <Alert variant="destructive"><AlertDescription>{actionError}</AlertDescription></Alert> : null}
       {status === "ready" && data ? (

@@ -377,54 +377,6 @@ async def fetch_post_json(
         return None
 
 
-async def fetch_delete(
-    session: aiohttp.ClientSession,
-    url: str,
-    metrics: list[RequestMetric],
-    endpoint: str,
-) -> None:
-    try:
-        network_delay_ms = await apply_network_delay()
-    except aiohttp.ClientConnectionError as exc:
-        metrics.append(
-            RequestMetric(
-                endpoint=endpoint,
-                status=0,
-                latency_ms=0.0,
-                bytes_in=0,
-                error=str(exc),
-            )
-        )
-        return
-    start = time.perf_counter()
-    try:
-        async with session.delete(url, timeout=aiohttp.ClientTimeout(total=120)) as resp:
-            body = await resp.read()
-            latency_ms = (time.perf_counter() - start) * 1000
-            metrics.append(
-                RequestMetric(
-                    endpoint=endpoint,
-                    status=resp.status,
-                    latency_ms=latency_ms,
-                    bytes_in=len(body),
-                    error=None if resp.status < 400 else body[:200].decode("utf-8", "replace"),
-                    network_delay_ms=network_delay_ms,
-                )
-            )
-    except Exception as exc:  # noqa: BLE001
-        latency_ms = (time.perf_counter() - start) * 1000
-        metrics.append(
-            RequestMetric(
-                endpoint=endpoint,
-                status=0,
-                latency_ms=latency_ms,
-                bytes_in=0,
-                error=str(exc),
-                network_delay_ms=network_delay_ms,
-            )
-        )
-
-
 async def fetch_bytes(
     session: aiohttp.ClientSession,
     url: str,
@@ -560,7 +512,7 @@ async def run_design_compare_job(
             metrics,
             "projects.design_compare.result",
         )
-        if isinstance(result, dict) and result.get("schema") == "prism.design_compare_bundle_v1":
+        if isinstance(result, dict) and result.get("schema") == "prism.design_compare_bundle_v2":
             await asyncio.gather(
                 *(
                     fetch_json(

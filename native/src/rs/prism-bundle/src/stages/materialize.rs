@@ -8,8 +8,10 @@ use prism_kicad_contracts::generated::materialization_document::{
     BindingSourceKind, MaterialOperation, MaterializationDocumentA1, SurfaceMaterial,
     SurfaceOperation,
 };
-use prism_kicad_contracts::generated::materialization_request::MaterializationRequestA0;
-use prism_kicad_core::board_materialization::{copper_zone_fill_operations, materialize_project};
+use prism_kicad_contracts::generated::materialization_request::MaterialProduct;
+use prism_kicad_core::board_materialization::{
+    copper_zone_fill_operations, materialize_project, whole_board_request,
+};
 use prism_kicad_materialization_pack::{PackLimits, PackReader, encode_pack};
 use std::collections::{BTreeMap, HashSet};
 
@@ -21,42 +23,32 @@ pub const OPERATION_LIMIT: &str = "too_many_operations";
 /// Default tile edge: 10 mm, in nanometres.
 pub const DEFAULT_TILE_SIZE_NM: i64 = 10_000_000;
 
-/// Every product the materializer knows; a bundle always holds all of them.
-const ALL_PRODUCTS: [&str; 7] = [
-    "components",
-    "copper",
-    "dielectric",
-    "holes",
-    "paste",
-    "silkscreen",
-    "solder_mask",
-];
+/// Largest board and project text, together.
+const MAX_SOURCE_BYTES: u64 = 4 << 30;
 
-fn request(
-    products: &[&str],
-    tile_size_nm: i64,
-    max_operations: u32,
-) -> Result<MaterializationRequestA0, String> {
-    let value = serde_json::json!({
-        "type": "kicad_monkey.materialization.request",
-        "version": "a0",
-        "products": products,
-        "tile_size_nm": tile_size_nm,
-        "max_source_bytes": "4294967296",
-        "max_operations": max_operations,
-        "max_points": u32::MAX,
-    });
-    serde_json::from_value(value).map_err(|error| error.to_string())
-}
+/// Every product the materializer knows; a bundle always holds all of them.
+const ALL_PRODUCTS: [MaterialProduct; 7] = [
+    MaterialProduct::Components,
+    MaterialProduct::Copper,
+    MaterialProduct::Dielectric,
+    MaterialProduct::Holes,
+    MaterialProduct::Paste,
+    MaterialProduct::Silkscreen,
+    MaterialProduct::SolderMask,
+];
 
 fn materialize(
     board: &str,
     project: &str,
-    products: &[&str],
     tile_size_nm: i64,
     max_operations: u32,
 ) -> Result<MaterializationDocumentA1, String> {
-    let request = request(products, tile_size_nm, max_operations)?;
+    let request = whole_board_request(
+        ALL_PRODUCTS.to_vec(),
+        tile_size_nm,
+        MAX_SOURCE_BYTES,
+        max_operations,
+    );
     materialize_project(board, Some(project), &request).map_err(|error| error.to_string())
 }
 
@@ -102,8 +94,7 @@ pub fn materialize_and_compare(
                 fill_signatures_from_surfaces(&operations)
             })
         });
-        let document_result =
-            materialize(board, project, &ALL_PRODUCTS, tile_size_nm, max_operations);
+        let document_result = materialize(board, project, tile_size_nm, max_operations);
         let saved_result = saved_handle.map(|handle| {
             handle
                 .join()

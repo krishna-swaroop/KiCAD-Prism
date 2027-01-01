@@ -45,7 +45,6 @@ export interface HighlightedNetEntry {
 }
 
 interface SelectionInspectorProps {
-    open: boolean;
     /** The inspected object; null shows the highlighted nets on their own. */
     selection: PrismSelection | null;
     semanticIndex: PrismSemanticIndex | null;
@@ -54,7 +53,6 @@ interface SelectionInspectorProps {
      * projection). When omitted the inspector shows the base index.
      */
     components?: SemanticComponent[] | null;
-    onOpenChange: (open: boolean) => void;
     onClear: () => void;
     onImportComponent?: () => void;
     canImportComponent?: boolean;
@@ -68,7 +66,6 @@ interface SelectionInspectorProps {
     onNavigateLabelInstance?: (direction: -1 | 1) => void;
     onFocusLabelInstance?: (uuid: string) => void;
     navigatingLabelInstance?: boolean;
-    embedded?: boolean;
     /** Layer name -> swatch color, so the Layer row can show the layer's color. */
     layerColors?: Record<string, string>;
     /**
@@ -396,10 +393,7 @@ function HighlightedNetsSection({
     );
 }
 
-const inspectorAsideClassName = (embedded: boolean): string => cn(
-    "flex h-full flex-col bg-background",
-    embedded ? "w-full" : "relative z-30 w-96 shrink-0 border-l shadow-lg",
-);
+const INSPECTOR_ASIDE_CLASS = "flex h-full flex-col bg-background w-full";
 
 function InspectorFooter({ onClear }: { onClear: () => void }) {
     return (
@@ -411,14 +405,12 @@ function InspectorFooter({ onClear }: { onClear: () => void }) {
 }
 
 /** The panel with nothing inspected: only the highlight collection. */
-function HighlightsOnlyInspector({ embedded, onOpenChange, footer, children }: {
-    embedded: boolean;
-    onOpenChange: (open: boolean) => void;
+function HighlightsOnlyInspector({ footer, children }: {
     footer: ReactNode;
     children: ReactNode;
 }) {
     return (
-        <aside className={inspectorAsideClassName(embedded)} aria-label="Selection inspector">
+        <aside className={INSPECTOR_ASIDE_CLASS} aria-label="Selection inspector">
             <header className="shrink-0 border-b bg-card/70 px-3 py-2">
                 <div className="flex items-center justify-between gap-3">
                     <nav aria-label="Selection breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -426,11 +418,6 @@ function HighlightsOnlyInspector({ embedded, onOpenChange, footer, children }: {
                         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate text-foreground">Highlighted nets</span>
                     </nav>
-                    {!embedded && (
-                        <Button variant="ghost" size="icon-sm" aria-label="Close selection inspector" onClick={() => onOpenChange(false)}>
-                            <X className="h-4 w-4" />
-                        </Button>
-                    )}
                 </div>
             </header>
             <ScrollArea className="themed-scrollbar min-h-0 flex-1">
@@ -442,11 +429,9 @@ function HighlightsOnlyInspector({ embedded, onOpenChange, footer, children }: {
 }
 
 export function SelectionInspector({
-    open,
     selection,
     semanticIndex,
     components,
-    onOpenChange,
     onClear,
     onImportComponent,
     canImportComponent = false,
@@ -457,7 +442,6 @@ export function SelectionInspector({
     onNavigateLabelInstance,
     onFocusLabelInstance,
     navigatingLabelInstance = false,
-    embedded = false,
     layerColors,
     netStatistics,
     viewContext,
@@ -465,8 +449,6 @@ export function SelectionInspector({
     onInspectHighlightedNet,
     onRemoveHighlightedNet,
 }: SelectionInspectorProps) {
-    if (!open) return null;
-    const asideClassName = inspectorAsideClassName(embedded);
     const footer = <InspectorFooter onClear={onClear} />;
     const highlightedSection = highlightedNets.length > 0 && (
         <HighlightedNetsSection
@@ -483,7 +465,7 @@ export function SelectionInspector({
         // reviewer can see, inspect and prune what they have accumulated.
         if (!highlightedSection) return null;
         return (
-            <HighlightsOnlyInspector embedded={embedded} onOpenChange={onOpenChange} footer={footer}>
+            <HighlightsOnlyInspector footer={footer}>
                 {highlightedSection}
             </HighlightsOnlyInspector>
         );
@@ -509,7 +491,7 @@ export function SelectionInspector({
         : undefined;
 
     return (
-        <aside className={asideClassName} aria-label="Selection inspector">
+        <aside className={INSPECTOR_ASIDE_CLASS} aria-label="Selection inspector">
             <header className="shrink-0 border-b bg-card/70 px-3 py-2">
                 <div className="flex items-center justify-between gap-3">
                     <nav aria-label="Selection breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -519,11 +501,6 @@ export function SelectionInspector({
                         <ChevronRight className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate font-mono text-foreground">{title}</span>
                     </nav>
-                    {!embedded && (
-                        <Button variant="ghost" size="icon-sm" aria-label="Close selection inspector" onClick={() => onOpenChange(false)}>
-                            <X className="h-4 w-4" />
-                        </Button>
-                    )}
                 </div>
                 <div className="mt-2.5 flex items-center gap-2.5">
                     <div className="border bg-primary/10 p-2 text-primary">

@@ -123,12 +123,6 @@ describe("FabricationViewer, placement", () => {
         expect(screen.queryByRole("button", { name: "Parts & filters" })).not.toBeInTheDocument();
     });
 
-    it("has no Parts & filters section: the toolbar's Parts button is the switch", async () => {
-        await openViewer();
-        await waitFor(() => expect(markers()).toBeInTheDocument());
-        expect(screen.queryByRole("button", { name: "Parts & filters" })).not.toBeInTheDocument();
-    });
-
     it("lists the parts and what the BOM check found", async () => {
         await openViewer();
         expect(await placementButton()).toHaveTextContent("Placement (3)");

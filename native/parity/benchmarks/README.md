@@ -1,5 +1,7 @@
 # Benchmarks: today's Python producers vs the native bundle
 
+Only `bench_native.py` still runs. The other scripts named below timed code that no longer exists and were removed on 2026-12-25; their results stay as a record.
+
 `bench_python.py` times today's Python producers on the parity cases: wall time per call and peak RSS. It covers the production entry points (`prod:*`) and every capture module (`golden:<member>`). It is the **baseline** the native bundle is compared with after Wave 4. Run it before any C-step removes a Python path, so the baseline exists.
 
 - Run it on a quiet machine: no builds or other heavy processes. The report records the load average at the start and at the end.
@@ -223,7 +225,8 @@ Measured in throwaway containers of the worker image (`egse-prism-prism-worker`,
 - **Both parse budgets are missed in the container, and the miss is accepted for now (2026-10-22).** Two causes:
   - **The parse inputs:** most of the remaining peak is the board's decode cache that the producers share (about 450 MB) and the semantic index's inputs.
   - **glibc's allocator:** the same parse spends 8–12 s in the kernel on Linux, against about 1 s on macOS. `MALLOC_ARENA_MAX` and `GLIBC_TUNABLES` (mmap/trim thresholds, `arena_max=4`) recovered some time (10.2–10.8 s at best) but no memory.
-- **Not tried:** a different global allocator (mimalloc/jemalloc, a new dependency), a slimmer decode cache, or a measurement on the production host.
+  - **Update (2026-12-31):** most of that time was the image's own `MALLOC_ARENA_MAX=2`, set for the Python processes and inherited here: every thread waited on two arenas. `prism-kicad` now gets eight. With `--threads 4`, parsing vme-wren (70 MB) goes from 9.2–13.4 s to 3.8–7.5 s and jetson-agx-thor-baseboard (85 MB) from 15.5 s to 5.6–11.6 s; their peaks go from 1.46 to 1.61 GiB and from 2.13 to 2.40 GiB. No cap at all is no faster, and a run near a lowered memory limit then aborts at `RLIMIT_AS`. A comparison that parses a source tree keeps two arenas: with no cap, the second board peaks at 4.2 GiB instead of 3.5 GiB.
+- **Not tried:** a slimmer decode cache, or a measurement on the production host.
 
 ### Large designs and Design Comparison
 

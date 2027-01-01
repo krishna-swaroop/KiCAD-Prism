@@ -13,7 +13,7 @@ export function reviewCountOf(review: SupplyReviewQueue): number {
     : 0;
   const pinned = (review.other_numbers ?? []).length;
   const matched = review.matched ? review.matched.aliases.length + review.matched.parts.length : 0;
-  return review.counts.unresolved + review.counts.near + review.counts.aliases + (review.choices?.length ?? 0) + approve + pinned + matched;
+  return review.counts.unresolved + review.counts.near + (review.choices?.length ?? 0) + approve + pinned + matched;
 }
 
 /** How many items wait on the Review page; undefined until known. The same read as the page, so a decision there counts here. */

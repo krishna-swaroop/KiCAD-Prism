@@ -86,7 +86,9 @@ def _names(loggers: Iterable[str] | None) -> list[str]:
 
 
 def _read_setting() -> dict[str, Any] | None:
-    with connect() as conn:
+    from app.services.postgres_database import database
+
+    with database.read_connection() as conn:
         row = conn.execute(
             "SELECT value FROM ws_ops_settings WHERE key = %s", (SETTING_KEY,)
         ).fetchone()
@@ -229,17 +231,6 @@ def start_poller() -> None:
             target=_poll, name="runtime-logging", daemon=True
         )
         _POLLER.start()
-
-
-def _stop_poller() -> None:
-    """Stop the poller for a test that inspects levels directly."""
-
-    global _POLLER
-    with _POLLER_LOCK:
-        thread, _POLLER = _POLLER, None
-        _STOP.set()
-    if thread is not None and thread.is_alive():
-        thread.join(timeout=POLL_SECONDS + 5)
 
 
 __all__ = [

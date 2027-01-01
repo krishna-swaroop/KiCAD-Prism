@@ -22,7 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:  # pragma: no cover - import bootstrap
     sys.path.insert(0, str(REPO_ROOT))
 
-from app.services import kicad_project_locator, path_config_service, project_service  # noqa: E402
+from fastapi import HTTPException  # noqa: E402
+
+from app.api._helpers import resolve_path_within_root  # noqa: E402
+from app.services import file_service, kicad_project_locator, path_config_service, project_service  # noqa: E402
 from app.services.path_config_service import PathConfig  # noqa: E402
 
 
@@ -113,6 +116,69 @@ class SettingsPathsStayInRepoTests(unittest.TestCase):
         (self.repo / ".git").rename(self.repo / "not-git")
         self.assertEqual(path_config_service.repository_root(self.project), self.project)
         self.assertIsNone(self._resolve(readme="../README.md").readme_path)
+
+
+    def test_a_page_that_cannot_resolve_is_refused_not_an_error(self) -> None:
+        os.symlink("loop.md", self.project / "loop.md")
+        for path in ("loop.md", "loop.md/page.md", "bad\0name.md", "x" * 400, "../../server/secret.env", "linked.md"):
+            with self.subTest(path=path), self.assertRaises(HTTPException) as refused:
+                resolve_path_within_root(str(self.project), path, invalid_detail="Invalid file path")
+            self.assertEqual((refused.exception.status_code, refused.exception.detail), (400, "Invalid file path"))
+
+
+    def test_a_listing_leaves_out_links_that_cannot_be_opened(self) -> None:
+        docs = self.repo / "docs"
+        (docs / "part").mkdir()
+        (docs / "part" / "one.md").write_text("One\n")
+        for name, target in {
+            "loop.md": "loop.md", "missing.md": "nowhere.md", "secret.md": self.outside / "secret.env",
+            "server": self.outside, "all": ".", "part/up": "..", "same.md": "guide.md", "again": "part",
+        }.items():
+            os.symlink(target, docs / name)
+        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertEqual(listed, {"guide.md", "same.md", "part", "part/one.md", "again", "again/one.md"})
+        for item in file_service.get_files_recursive(str(docs)):
+            resolve_path_within_root(str(docs), item.path, invalid_detail="Invalid file path")
+
+    def test_folders_that_link_to_each_other_do_not_multiply(self) -> None:
+        docs = self.repo / "web"
+        names = [f"f{index}" for index in range(12)]
+        for name in names:
+            (docs / name).mkdir(parents=True)
+            (docs / name / "page.md").write_text("Page\n")
+        for name in names:
+            for other in names:
+                if other != name:
+                    os.symlink(f"../{other}", docs / name / f"to-{other}")
+        with patch.object(file_service, "LINKED_ENTRY_LIMIT", 500):
+            listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"{name}/page.md" for name in names}, listed)
+        self.assertLessEqual(len(listed), 2 * len(names) + 500)
+
+    def test_a_long_chain_of_linked_folders_ends(self) -> None:
+        docs = self.repo / "chain"
+        for index in range(1500):
+            (docs / f"f{index}").mkdir(parents=True)
+            os.symlink(f"../f{index + 1}", docs / f"f{index}" / "next")
+        with patch.object(file_service, "LINKED_ENTRY_LIMIT", 5000):
+            listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"f{index}" for index in range(1500)}, listed)
+        self.assertLessEqual(len(listed), 1500 + 5000)
+
+    def test_every_link_to_a_shared_folder_is_listed(self) -> None:
+        docs = self.repo / "shared-docs"
+        for name in ("shared", "revA", "revB"):
+            (docs / name).mkdir(parents=True)
+        (docs / "shared" / "one.png").write_text("png")
+        for name in ("revA", "revB"):
+            os.symlink("../shared", docs / name / "images")
+        os.symlink("revB", docs / "latest")
+        listed = {item.path for item in file_service.get_files_recursive(str(docs))}
+        self.assertLessEqual({f"{name}/images/one.png" for name in ("revA", "revB", "latest")}, listed)
+
+    def test_a_docs_folder_that_is_a_link_still_lists(self) -> None:
+        os.symlink("docs", self.repo / "linked-docs")
+        self.assertEqual(len(file_service.get_files_recursive(str(self.repo / "linked-docs"))), 1)
 
 
 if __name__ == "__main__":

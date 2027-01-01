@@ -1,7 +1,8 @@
 """The ``design_bundle`` job (ADR §4.4, cli-spec.md §9.1).
 
 One job runs every stage of one bundle key, in order, and is deduplicated on
-the bundle key. It resumes from the stored archive: a stage only moves from
+the bundle key. Step 5 needs only stage parse, so it runs beside steps 3 and
+4. The job resumes from the stored archive: a stage only moves from
 ``pending`` to final, so a retried job runs only the stages still pending.
 
 ```text
@@ -34,16 +35,22 @@ retry.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from app.services.ops import stats as ops_stats
 from app.core.config import settings
-from app.services import event_log, kicad_libraries, kicad_library_store, kicad_tools, model_files, project_revision
+from app.services import (
+    event_log, kicad_libraries, kicad_library_store, kicad_tools, kicad_variables, model_files, project_revision,
+)
 from app.services.design_bundle import (
     cli,
     design_keys,
@@ -59,7 +66,7 @@ from app.services.design_bundle.archive import Archive
 from app.services.design_bundle.effective_config import ProjectKey, ProjectRef, key_at_commit
 from app.services.design_bundle.generator import Generator
 from app.services.job_kinds import JobKind, JobSubject, memory_units, repository_lock
-from app.services.job_runtime import JobContext, JobResult, PermanentJobError, RetryableJobError
+from app.services.job_runtime import JobCancelled, JobContext, JobResult, PermanentJobError, RetryableJobError
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +343,27 @@ def prepare_sources(
 # --------------------------------------------------------------------- run
 
 
+@dataclass(frozen=True)
+class _PartInputs:
+    """What the parts are exported from, read from the archive stage ``parse`` left."""
+
+    sources: Path
+    libraries: kicad_libraries.Snapshot
+    found: kicad_variables.Referenced
+    fingerprints: dict[str, str | None]
+    references: model_files.References
+
+
+@dataclass(frozen=True)
+class _Parts:
+    """The exported parts, and the library files they were exported with."""
+
+    inputs: _PartInputs
+    files: Mapping[str, str]
+    glb: Path
+    cache_hit: bool
+
+
 class _Run:
     """One attempt of one bundle key."""
 
@@ -539,38 +567,77 @@ class _Run:
         self.cli(args, "board")
         return self._reopen("board")
 
-    def models(self, archive: Archive) -> Archive:
-        sources = self._sources(archive, ["sources/"])
+    @contextmanager
+    def parts_ahead(self, archive: Archive) -> Iterator[Callable[[], _Parts]]:
+        """Export the parts on another thread while the block builds stage ``board``.
+
+        The export needs only what stage ``parse`` left, so it need not wait for
+        the refill. What it reads from the archive is read here first: the block
+        replaces the archive. The block takes the export's result, or its error,
+        by calling what this yields; leaving the block stops an export still running.
+        """
+
+        stop = threading.Event()
+
+        def cancel() -> None:
+            if stop.is_set():
+                raise JobCancelled("The component models are no longer needed")
+            self.cancel()
+
+        # The pin is the process's, not a thread's: held here so that it outlives the export.
+        with kicad_libraries.pinned(kicad_libraries.current()) as libraries:
+            inputs = self._part_inputs(archive, libraries)
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="bundle-glb") as pool:
+                # In a copy of this context, as ``kicad_steps.upgrade_sources`` does.
+                future = pool.submit(contextvars.copy_context().run, self._export_parts, inputs, cancel)
+                try:
+                    yield future.result
+                finally:
+                    stop.set()
+
+    def _part_inputs(self, archive: Archive, libraries: kicad_libraries.Snapshot) -> _PartInputs:
+        found = stage_models.referenced_variables(archive)
+        return _PartInputs(
+            sources=self._sources(archive, ["sources/"]), libraries=libraries, found=found,
+            fingerprints=libraries.fingerprints(found.variables), references=stage_models.model_references(archive),
+        )
+
+    def _export_parts(self, inputs: _PartInputs, cancel: Callable[[], None]) -> _Parts:
+        # Before the export: a file that changes during it differs from the record afterwards.
+        files = model_files.look(inputs.references, inputs.libraries)
+        try:
+            with kicad_tools.recording() as runs:
+                try:
+                    glb, hit = stage_models.export_components_glb(
+                        inputs.sources, self.key.record(), self.generator, self.work, cancel=cancel,
+                        libraries=inputs.fingerprints, files=files.digests,
+                        reuse=files.complete and not self.context.payload.get("force"),
+                    )
+                finally:
+                    self._kicad_step("glb", runs)
+        except kicad_steps.KicadStepFailed as error:
+            raise RetryableJobError(str(error), code="glb-export-failed", retry_after_seconds=30) from error
+        return _Parts(inputs, files.digests, glb, hit)
+
+    def models(self, archive: Archive, exported: Callable[[], _Parts] | None = None) -> Archive:
+        """Stage ``models``, with the parts :meth:`parts_ahead` is exporting, or exporting them now."""
+
         self.context.progress(stage="bundle-glb", message="Exporting component models", percent=85, force=True)
         # One answer to "which library is behind each path variable" for the whole stage: the key,
         # the export, prism-kicad's --model-dir and the record all read it, so a library that
         # publishes meanwhile is seen as a change by the next read and never half-applied here.
         with kicad_libraries.pinned(kicad_libraries.current()) as libraries:
-            found = stage_models.referenced_variables(archive)
-            fingerprints = libraries.fingerprints(found.variables)
-            # Before the export: a file that changes during it differs from the record afterwards.
-            files = model_files.look(stage_models.model_references(archive), libraries)
-            try:
-                with kicad_tools.recording() as runs:
-                    try:
-                        glb, hit = stage_models.export_components_glb(
-                            sources, self.key.record(), self.generator, self.work, cancel=self.cancel,
-                            libraries=fingerprints, files=files.digests,
-                            reuse=files.complete and not self.context.payload.get("force"),
-                        )
-                    finally:
-                        self._kicad_step("glb", runs)
-            except kicad_steps.KicadStepFailed as error:
-                raise RetryableJobError(str(error), code="glb-export-failed", retry_after_seconds=30) from error
-            self.details["models_cache_hit"] = hit
-            ops_stats.incr("bundle.models_cache.hit" if hit else "bundle.models_cache.miss")
+            parts = exported() if exported else self._export_parts(self._part_inputs(archive, libraries), self.cancel)
+            found = parts.inputs.found
+            self.details["models_cache_hit"] = parts.cache_hit
+            ops_stats.incr("bundle.models_cache.hit" if parts.cache_hit else "bundle.models_cache.miss")
             args = ["bundle", "build", "--stage", "models", "--in", str(self.archive_path), "-o", str(self.archive_path),
-                    "--models-glb", str(glb), "--models-tool", self._tool_version(), "--revision-key", self.revision_key,
+                    "--models-glb", str(parts.glb), "--models-tool", self._tool_version(), "--revision-key", self.revision_key,
                     *stage_models.hlr_args(), *cli.limits("models")]
             self.cli(args, "models")
             record = {
-                "variables": fingerprints,
-                "files": dict(files.digests),
+                "variables": parts.inputs.fingerprints,
+                "files": dict(parts.files),
                 "sheets": libraries.fingerprints(found.sheets),
                 "models": dict(found.models),
                 "sheetRefs": dict(found.sheets),
@@ -662,6 +729,11 @@ def run_design_bundle_job(context: JobContext) -> JobResult:
     _remove_superseded(run)
     if payload.get("refresh_models") and manifest_rules.models_built(archive.manifest):
         archive = run.models(archive)  # a library changed: the models stage again, nothing else
+    if _pending(archive, "board") and _pending(archive, "models"):
+        with run.parts_ahead(archive) as exported:
+            archive = run.board(archive)
+            if _pending(archive, "models"):
+                archive = run.models(archive, exported)
     while (stage := manifest_rules.next_stage(archive.manifest)) is not None:
         archive = run.board(archive) if stage == "board" else run.models(archive)
     run.publish(archive, "models")
@@ -694,6 +766,10 @@ def _rerender_thumbnail_at_head(row: Mapping[str, Any], commit: str, requested_b
         start_thumbnail_job(project_id, requested_by=requested_by)
     except Exception:  # noqa: BLE001 - a thumbnail is cosmetic; the next library change tries again
         logger.warning("design bundle: could not queue %s's thumbnail", project_id, exc_info=True)
+
+
+def _pending(archive: Archive, stage: str) -> bool:
+    return manifest_rules.statuses(archive.manifest)[stage] == "pending"
 
 
 def completion_message(statuses: Mapping[str, str]) -> str:
@@ -797,14 +873,18 @@ DESIGN_BUNDLE = JobKind(
     run_design_bundle_job,
     # cli-spec.md §7.4: while legacy consumers still run, a bundle build also
     # holds one semantic_compile unit, sharing the legacy memory budget.
-    # 2304 MiB is the measured prism-kicad parse peak (2.0-2.1 GiB) with a
-    # small margin; the build must not share the worker with a Release Studio
-    # build on the 7.75 GiB deployment (see job_kinds.memory_units).
+    # Measured peaks: 2.6 GiB in stage parse (an 85 MB board), and for some
+    # seconds 2.9-3.0 GiB with a refill beside a GLB export (vme-wren). 2816 MiB
+    # is deliberately just under the second: one unit more and a build could no
+    # longer run beside a Release Studio build within the 6 GiB budget of a
+    # 12 GiB worker, and that budget is only half the container's memory.
+    # The build must not share the worker with a Release Studio build on the
+    # 7.75 GiB deployment (see job_kinds.memory_units).
     resources={
         "prism_worker": 1,
         "design_bundle": 1,
         "semantic_compile": 1,
-        **memory_units(2304),
+        **memory_units(2816),
     },
     lock=repository_lock("read"),
     max_attempts=settings.PRISM_DESIGN_BUNDLE_MAX_ATTEMPTS,

@@ -3,7 +3,6 @@ import { Download } from "lucide-react";
 import { toast } from "sonner";
 import { useSearchParams } from "react-router-dom";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PartsFilter, SupplyInsightsPage } from "@/types/supply";
@@ -12,6 +11,7 @@ import { downloadCsv } from "@/lib/csv";
 import { ForecastInsightsSection, useForecastInsights } from "./forecast-insights";
 import { insightsShown } from "./insights-shown";
 import { LeadAndPricesSection, LifecycleSection, SourcingSection, TradeSection } from "./insights-sections";
+import { LoadError } from "./load-error";
 import { MarketSection } from "./market-section";
 import { getRiskCsv, getSupplyInsights } from "./supply-api";
 import { useLoaded } from "./use-loaded";
@@ -88,12 +88,7 @@ export function InsightsView({ user = null }: { user?: User | null }) {
   if (loaded.status === "loading") return <Skeleton className="m-4 h-48" aria-label="Loading the insights" />;
   if (loaded.status === "error" || !loaded.data || !shown) {
     return (
-      <Alert variant="destructive" className="m-4">
-        <AlertDescription className="flex items-center justify-between gap-3">
-          {loaded.error}
-          <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-        </AlertDescription>
-      </Alert>
+      <LoadError error={loaded.error} onRetry={loaded.retry} className="m-4" />
     );
   }
   const page = loaded.data;

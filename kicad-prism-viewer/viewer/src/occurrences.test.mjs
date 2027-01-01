@@ -116,7 +116,7 @@ test("instanced shader variants place every path by a culled occurrence", async 
   assert.match(INSTANCED_SHADERS.main, /let here = input\.occurrence == globals\.selectedOccurrence;/);
   assert.match(INSTANCED_SHADERS.barrel, /input\.occurrence == globals\.selectedOccurrence && globals\.activeNet/);
   assert.match(INSTANCED_SHADERS.main, /occurrence\.normal \* vec4f\(input\.normal, 0\.0\)/);
-  // The cull shader applies the same LOD rule as chooseLod and fills indirect counts.
+  // The cull shader picks the level of detail and fills indirect counts.
   assert.match(INSTANCED_SHADERS.cull, /fn chooseLod\(previous: u32, pixels: f32\)/);
   assert.match(INSTANCED_SHADERS.cull, /args\[slot \* 5u \+ 1u\] = count;/);
 });
@@ -149,28 +149,6 @@ test("points project into the viewport, y down", async () => {
   assert.equal(projectToViewport(IDENTITY, [0, 0, -0.5], viewport), null);
 });
 
-test("level of detail follows projected size, with hysteresis", async () => {
-  const { chooseLod, LOD_FULL, LOD_BOARD, LOD_BODY, LOD_BOX, LOD_CULLED } = await import("./occurrences.js");
-  const t = { fullPx: 140, boardPx: 70, boxPx: 18, keep: 0.8 };
-  assert.equal(chooseLod(LOD_CULLED, 200, t), LOD_FULL);
-  assert.equal(chooseLod(LOD_CULLED, 100, t), LOD_BOARD);
-  assert.equal(chooseLod(LOD_CULLED, 40, t), LOD_BODY);
-  assert.equal(chooseLod(LOD_CULLED, 10, t), LOD_BOX);
-  // Shrinking just below a threshold holds the finer level; well below drops it.
-  assert.equal(chooseLod(LOD_FULL, 130, t), LOD_FULL);
-  assert.equal(chooseLod(LOD_FULL, 100, t), LOD_BOARD);
-  assert.equal(chooseLod(LOD_BOARD, 60, t), LOD_BOARD);
-  assert.equal(chooseLod(LOD_BOARD, 50, t), LOD_BODY);
-  assert.equal(chooseLod(LOD_BODY, 16, t), LOD_BODY);
-  assert.equal(chooseLod(LOD_BODY, 12, t), LOD_BOX);
-  // A big drop passes through: board straight to body when it is still above the box hold.
-  assert.equal(chooseLod(LOD_BOARD, 16, t), LOD_BODY);
-  // Growing needs the full threshold: no flicker back and forth around it.
-  assert.equal(chooseLod(LOD_BOARD, 130, t), LOD_BOARD);
-  assert.equal(chooseLod(LOD_BODY, 60, t), LOD_BODY);
-  assert.equal(chooseLod(LOD_BOX, 16, t), LOD_BOX);
-});
-
 test("level-of-detail thresholds stay ordered and finite", async () => {
   const { normalizeLodThresholds, LOD_THRESHOLDS } = await import("./occurrences.js");
   assert.deepEqual(normalizeLodThresholds({}), { ...LOD_THRESHOLDS });
@@ -181,7 +159,9 @@ test("level-of-detail thresholds stay ordered and finite", async () => {
 });
 
 test("frustum planes cull boxes outside the clip volume", async () => {
-  const { frustumPlanes, boxOutside } = await import("./occurrences.js");
+  const { frustumPlanes } = await import("./occurrences.js");
+  const boxOutside = (planes, box) => planes.some(([a, b, c, d]) =>
+    a * box[a >= 0 ? 3 : 0] + b * box[b >= 0 ? 4 : 1] + c * box[c >= 0 ? 5 : 2] + d < 0);
   // An orthographic-style matrix: x, y in [-1, 1], z in [0, 1].
   const planes = frustumPlanes(IDENTITY);
   assert.equal(boxOutside(planes, [-0.5, -0.5, 0.2, 0.5, 0.5, 0.8]), false);

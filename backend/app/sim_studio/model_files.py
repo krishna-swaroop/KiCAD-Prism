@@ -85,9 +85,13 @@ def path(project_id: str, sha256: str) -> Path:
 
 
 def _models(setup: Mapping[str, Any]) -> Iterable[tuple[str, Mapping[str, Any]]]:
+    """Every model of the setup with the path to its owner."""
+
     for ref, item in (setup.get("components") or {}).items():
         model = (item or {}).get("model") or {}
-        yield ref, model
+        yield f"/components/{ref}", model
+    for position, part in enumerate(setup.get("library") or []):
+        yield f"/library/{position}", part.get("model") or {}
 
 
 def pins(setup: Mapping[str, Any]) -> dict[str, str]:
@@ -97,23 +101,23 @@ def pins(setup: Mapping[str, Any]) -> dict[str, str]:
     """
 
     out: dict[str, str] = {}
-    for ref, model in _models(setup):
+    for owner, model in _models(setup):
         for name, sha in ((model.get("file_sha256") or {}).items()):
             if out.get(name, sha) != sha:
-                raise ValueError(f"{ref}: model file {name!r} is pinned to two different files in this setup.")
+                raise ValueError(f"{owner.rpartition('/')[2]}: model file {name!r} is pinned to two different files in this setup.")
             out[name] = sha
     return out
 
 
 def unpinned(setup: Mapping[str, Any]) -> list[tuple[str, str]]:
-    """(component, file) a model reads without a pinned hash."""
+    """(path to the model's owner, file) a model reads without a pinned hash."""
 
     out = []
-    for ref, model in _models(setup):
+    for owner, model in _models(setup):
         ac = model.get("ac") or {}
         named = [ac.get("file")] + [p.get("file") for p in ac.get("points") or []]
         pinned = model.get("file_sha256") or {}
-        out += [(ref, name) for name in named if name and name not in pinned]
+        out += [(owner, name) for name in named if name and name not in pinned]
     return out
 
 

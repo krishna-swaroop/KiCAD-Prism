@@ -13,11 +13,13 @@ from dataclasses import dataclass
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import threading
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from git import Repo
-from git.exc import GitCommandError
+from git.exc import GitCommandError, GitError
+from gitdb.exc import ODBError
 
 from app.core import errors
 from app.services import (
@@ -95,6 +97,225 @@ def _cached_is_ancestor(
             while len(_ANCESTRY_CACHE) > _ANCESTRY_CACHE_MAX:
                 _ANCESTRY_CACHE.popitem(last=False)
     return result
+
+
+def _store_ancestry_entries(repo_key: str, newer: str, entries: dict[str, bool]) -> None:
+    if not entries:
+        return
+    with _ANCESTRY_LOCK:
+        for older, is_anc in entries.items():
+            key = (repo_key, older, newer)
+            _ANCESTRY_CACHE[key] = is_anc
+            _ANCESTRY_CACHE.move_to_end(key)
+        while len(_ANCESTRY_CACHE) > _ANCESTRY_CACHE_MAX:
+            _ANCESTRY_CACHE.popitem(last=False)
+
+
+def _resolve_commit_tokens(repo_root: Path, tokens: list[str]) -> tuple[dict[str, str], list[str]]:
+    """Classify candidate tokens via one ``git cat-file --batch-check`` call.
+
+    Returns ``(peeled, invalid)`` where ``peeled`` maps each token that peels to
+    a commit to its 40-char commit SHA, and ``invalid`` lists tokens that are
+    missing, ambiguous, or non-commit objects. Returns ``({}, [])`` if git
+    itself fails so callers fall back without caching.
+    """
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "cat-file", "--batch-check=%(objecttype) %(objectname)"],
+        input="\n".join(f"{tok}^{{commit}}" for tok in tokens) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return {}, []
+    lines = proc.stdout.splitlines()
+    if len(lines) != len(tokens):
+        return {}, []
+    peeled: dict[str, str] = {}
+    invalid: list[str] = []
+    for tok, line in zip(tokens, lines):
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "commit" and _FULL_SHA_RE.fullmatch(parts[1]):
+            peeled[tok] = parts[1]
+        else:
+            invalid.append(tok)
+    return peeled, invalid
+
+
+def _rev_list_outside(repo_root: Path, commits: list[str], exclude: str) -> Optional[set[str]]:
+    """Return commits reachable from ``commits`` but not ``exclude``, or ``None`` on error."""
+    proc = subprocess.run(
+        ["git", "-C", str(repo_root), "rev-list", "--stdin"],
+        input="\n".join([*(f"{c}^{{commit}}" for c in commits), f"^{exclude}"]) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    return set(proc.stdout.split())
+
+
+def _prefill_ancestry(
+    repo_root: Path,
+    repo_key: str,
+    commits: Iterable[str],
+    newer: str,
+    local_ancestry: dict[tuple[str, str], bool],
+) -> None:
+    """Batch-check ancestry of ``commits`` against validated commit ``newer``.
+
+    Classifies and peels candidate tokens via ``git cat-file --batch-check``
+    before calling ``git rev-list --stdin`` so annotated tags are evaluated
+    against their peeled commit SHA and missing/non-commit tokens are recorded
+    as ``False`` in ``local_ancestry`` only, never cached in ``_ANCESTRY_CACHE``.
+    """
+    if not _FULL_SHA_RE.fullmatch(newer):
+        return
+    sha_candidates: list[str] = []
+    other_safe: list[str] = []
+    seen: set[str] = set()
+    for commit in commits:
+        if not commit or commit in seen:
+            continue
+        seen.add(commit)
+        if commit == newer:
+            local_ancestry[(commit, newer)] = True
+            _store_ancestry_entries(repo_key, newer, {commit: True})
+        elif _FULL_SHA_RE.fullmatch(commit):
+            sha_candidates.append(commit)
+        elif "\x00" not in commit and not any(ch.isspace() for ch in commit) and not commit.startswith("-"):
+            other_safe.append(commit)
+
+    missing_cache: list[str] = []
+    if sha_candidates:
+        with _ANCESTRY_LOCK:
+            for commit in sha_candidates:
+                key = (repo_key, commit, newer)
+                cached = _ANCESTRY_CACHE.get(key)
+                if cached is not None:
+                    _ANCESTRY_CACHE.move_to_end(key)
+                    local_ancestry[(commit, newer)] = cached
+                else:
+                    missing_cache.append(commit)
+
+    if len(missing_cache) >= 2:
+        peeled, invalid = _resolve_commit_tokens(repo_root, sorted(missing_cache))
+        for commit in invalid:
+            local_ancestry[(commit, newer)] = False
+        if peeled:
+            unique_targets = sorted(set(peeled.values()))
+            outside = _rev_list_outside(repo_root, unique_targets, newer)
+            if outside is not None:
+                resolved = {commit: target not in outside for commit, target in peeled.items()}
+                for commit, is_anc in resolved.items():
+                    local_ancestry[(commit, newer)] = is_anc
+                _store_ancestry_entries(repo_key, newer, resolved)
+
+    if len(other_safe) >= 2:
+        peeled, invalid = _resolve_commit_tokens(repo_root, sorted(other_safe))
+        for tok in invalid:
+            local_ancestry[(tok, newer)] = False
+        if peeled:
+            outside = _rev_list_outside(repo_root, sorted(set(peeled.values())), newer)
+            if outside is not None:
+                for tok, target in peeled.items():
+                    local_ancestry[(tok, newer)] = target not in outside
+
+
+def _blobs_via_repo(
+    repo: Repo,
+    commit_sha: str,
+    project_dir: str,
+    tree_cache: dict[bytes, dict[str, str]],
+) -> Optional[dict[str, str]]:
+    """Read semantic-source blob SHAs at ``commit_sha`` via ``repo``'s object db.
+
+    Returns ``None`` when ``commit_sha`` cannot be resolved (so callers never
+    cache transient/missing-object errors). Returns ``{}`` when the commit
+    exists and ``project_dir`` is absent or not a directory there.
+    """
+    try:
+        tree = repo.commit(commit_sha).tree
+    except (ValueError, GitError, ODBError, OSError):
+        return None
+    if project_dir:
+        try:
+            target = tree / project_dir
+        except KeyError:
+            return {}
+        except (ValueError, GitError, ODBError, OSError):
+            return None
+        if getattr(target, "type", None) != "tree":
+            return {}
+        tree = target
+    cached = tree_cache.get(tree.binsha)
+    if cached is not None:
+        return dict(cached)
+    prefix = f"{project_dir}/" if project_dir else ""
+    out: dict[str, str] = {}
+    try:
+        for item in tree.traverse():
+            if item.type != "blob":
+                continue
+            path = item.path.encode("utf-8", errors="surrogateescape").decode("utf-8", errors="replace")
+            if prefix:
+                if not path.startswith(prefix):
+                    continue
+                rel = path[len(prefix):]
+            else:
+                rel = path
+            if project_revision.SEMANTIC_SOURCES.includes(rel):
+                out[rel] = item.hexsha
+    except (ValueError, GitError, ODBError, OSError):
+        return None
+    tree_cache[tree.binsha] = out
+    return dict(out)
+
+
+def _prefill_blobs(
+    repo_key: str,
+    project_dir: str,
+    commits: Iterable[str],
+    repo_getter: Callable[[], Repo],
+    local_blobs: dict[str, dict[str, str]],
+) -> None:
+    """Batch-load semantic-source blob maps via one persistent ``Repo`` odb."""
+    missing: list[str] = []
+    seen: set[str] = set()
+    with _BLOBS_LOCK:
+        for commit in commits:
+            if not commit or commit in seen or not _FULL_SHA_RE.fullmatch(commit):
+                continue
+            seen.add(commit)
+            key = (repo_key, commit, project_dir)
+            cached = _BLOBS_CACHE.get(key)
+            if cached is not None:
+                _BLOBS_CACHE.move_to_end(key)
+                local_blobs[commit] = cached
+            else:
+                missing.append(commit)
+    if len(missing) < 2:
+        return
+    repo = repo_getter()
+    tree_cache: dict[bytes, dict[str, str]] = {}
+    loaded: dict[str, dict[str, str]] = {}
+    for commit in missing:
+        entries = _blobs_via_repo(repo, commit, project_dir, tree_cache)
+        if entries is None:
+            local_blobs[commit] = {}
+        else:
+            local_blobs[commit] = entries
+            loaded[commit] = entries
+    if not loaded:
+        return
+    with _BLOBS_LOCK:
+        for commit, entries in loaded.items():
+            key = (repo_key, commit, project_dir)
+            _BLOBS_CACHE[key] = entries
+            _BLOBS_CACHE.move_to_end(key)
+        while len(_BLOBS_CACHE) > _BLOBS_CACHE_MAX:
+            _BLOBS_CACHE.popitem(last=False)
 
 
 def _cached_blobs_at(
@@ -185,6 +406,14 @@ def _design_key(project: Any, commit: Optional[str]) -> Optional[str]:
     if not commit:
         return None
     return design_keys.of_commit(str(project.id), commit)
+
+
+def _design_keys(project: Any, commits: Iterable[str]) -> dict[str, Optional[str]]:
+    """Batch :func:`_design_key` across distinct commits in one database query."""
+    wanted = [commit for commit in dict.fromkeys(commits) if commit]
+    if not wanted:
+        return {}
+    return design_keys.of_commits(str(project.id), wanted)
 
 
 def _project_relative_path(project: Any) -> Optional[str]:
@@ -405,70 +634,110 @@ def resolve_displayed_bindings(
             repo_holder.append(Repo(repo_root))
         return repo_holder[0]
 
-    ancestry: dict[tuple[str, str], bool] = {}
+    try:
+        anchor_commits: set[str] = set()
+        freehand_commits: set[str] = set()
+        missing_stored_dk: set[str] = set()
+        stored: dict[str, str] = {}
+        for comment in comments:
+            origin = comment.get("anchor") or {}
+            origin_commit = origin.get("commit")
+            origin_dk = origin.get("designKey")
+            if origin_commit:
+                anchor_commits.add(origin_commit)
+                if origin_dk:
+                    stored[origin_commit] = origin_dk
+                else:
+                    missing_stored_dk.add(origin_commit)
+                if not comment.get("elementId"):
+                    freehand_commits.add(origin_commit)
+            for binding in manual_bindings.get(comment["id"], []):
+                binding_commit = binding.get("commit")
+                if binding_commit:
+                    anchor_commits.add(binding_commit)
+                    if not binding.get("elementId"):
+                        freehand_commits.add(binding_commit)
 
-    def is_ancestor(older: str, newer: str) -> bool:
-        key = (older, newer)
-        if key not in ancestry:
-            ancestry[key] = _cached_is_ancestor(repo_key, older, newer, _get_repo)
-        return ancestry[key]
+        ancestry: dict[tuple[str, str], bool] = {}
+        _prefill_ancestry(repo_root, repo_key, anchor_commits, sha, ancestry)
 
-    stored = {
-        (comment.get("anchor") or {}).get("commit"): (comment.get("anchor") or {}).get("designKey")
-        for comment in comments
-        if (comment.get("anchor") or {}).get("designKey")
-    }
-    keys: dict[str, Optional[str]] = {}
+        def is_ancestor(older: str, newer: str) -> bool:
+            key = (older, newer)
+            if key not in ancestry:
+                ancestry[key] = _cached_is_ancestor(repo_key, older, newer, _get_repo)
+            return ancestry[key]
 
-    def design_key(commit: str) -> Optional[str]:
-        if commit not in keys:
-            keys[commit] = stored.get(commit) or _design_key(project, commit)
-        return keys[commit]
+        ancestral_freehand = [commit for commit in freehand_commits if commit != sha and is_ancestor(commit, sha)]
 
-    def same_design(older: str, newer: str) -> bool:
-        older_key = design_key(older)
-        return older_key is not None and older_key == design_key(newer)
+        keys: dict[str, Optional[str]] = dict(stored)
+        dk_need: set[str] = set(missing_stored_dk)
+        if ancestral_freehand:
+            dk_need.update(ancestral_freehand)
+            dk_need.add(sha)
+        uncached_dk = dk_need - keys.keys()
+        if uncached_dk:
+            keys.update(_design_keys(project, uncached_dk))
 
-    blobs: dict[str, dict[str, str]] = {}
+        def design_key(commit: str) -> Optional[str]:
+            if commit not in keys:
+                keys[commit] = stored.get(commit) or _design_key(project, commit)
+            return keys[commit]
 
-    def blobs_at(commit: str) -> dict[str, str]:
-        if commit not in blobs:
-            blobs[commit] = _cached_blobs_at(repo_root, repo_key, commit, project_dir)
-        return blobs[commit]
+        def same_design(older: str, newer: str) -> bool:
+            older_key = design_key(older)
+            return older_key is not None and older_key == design_key(newer)
 
-    def drawn_on_present_for(context: str) -> Callable[[dict, str], bool]:
-        def drawn_on_present(binding: dict, newer: str) -> bool:
-            older = blobs_at(binding["commit"])
-            path = _drawn_on(project, binding, context, list(older))
-            return path is not None and path in older and path in blobs_at(newer)
-        return drawn_on_present
+        blobs: dict[str, dict[str, str]] = {}
+        sha_dk = keys.get(sha)
+        blob_need = [
+            commit for commit in ancestral_freehand
+            if not ((commit_dk := keys.get(commit)) is not None and commit_dk == sha_dk)
+        ]
+        if blob_need:
+            blob_need.append(sha)
+            _prefill_blobs(repo_key, project_dir, blob_need, _get_repo, blobs)
 
-    result: list[dict] = []
-    for comment in comments:
-        resolved = dict(comment)
-        origin = comment.get("anchor") or {}
-        original_commit = origin.get("commit")
-        bindings = list(manual_bindings.get(comment["id"], []))
-        if original_commit:
-            bindings.insert(0, {
-                "sequence": 0, "commit": original_commit,
-                "elementId": comment.get("elementId"), "filePath": comment.get("filePath"),
-                "location": comment["location"],
-                "relativePoint": (comment.get("metadata") or {}).get("anchorRelativePoint"),
-            })
-        if not bindings:
-            resolved["anchorResolution"] = {"state": "unresolved", "reason": "unpinned"}
-        else:
-            resolved["anchorResolution"] = comment_anchor_bindings.select_binding(
-                bindings, sha, is_ancestor, same_design, drawn_on_present_for(str(comment.get("context") or "")),
-            )
-        result.append(resolved)
-    found = {
-        comment["id"]: key
-        for comment in comments
-        if (origin := comment.get("anchor") or {}).get("commit") and not origin.get("designKey")
-        and (key := design_key(origin["commit"]))
-    }
-    if found and record_design_keys is not None:
-        record_design_keys(found)
-    return result
+        def blobs_at(commit: str) -> dict[str, str]:
+            if commit not in blobs:
+                blobs[commit] = _cached_blobs_at(repo_root, repo_key, commit, project_dir)
+            return blobs[commit]
+
+        def drawn_on_present_for(context: str) -> Callable[[dict, str], bool]:
+            def drawn_on_present(binding: dict, newer: str) -> bool:
+                older = blobs_at(binding["commit"])
+                path = _drawn_on(project, binding, context, list(older))
+                return path is not None and path in older and path in blobs_at(newer)
+            return drawn_on_present
+
+        result: list[dict] = []
+        for comment in comments:
+            resolved = dict(comment)
+            origin = comment.get("anchor") or {}
+            original_commit = origin.get("commit")
+            bindings = list(manual_bindings.get(comment["id"], []))
+            if original_commit:
+                bindings.insert(0, {
+                    "sequence": 0, "commit": original_commit,
+                    "elementId": comment.get("elementId"), "filePath": comment.get("filePath"),
+                    "location": comment["location"],
+                    "relativePoint": (comment.get("metadata") or {}).get("anchorRelativePoint"),
+                })
+            if not bindings:
+                resolved["anchorResolution"] = {"state": "unresolved", "reason": "unpinned"}
+            else:
+                resolved["anchorResolution"] = comment_anchor_bindings.select_binding(
+                    bindings, sha, is_ancestor, same_design, drawn_on_present_for(str(comment.get("context") or "")),
+                )
+            result.append(resolved)
+        found = {
+            comment["id"]: key
+            for comment in comments
+            if (origin := comment.get("anchor") or {}).get("commit") and not origin.get("designKey")
+            and (key := design_key(origin["commit"]))
+        }
+        if found and record_design_keys is not None:
+            record_design_keys(found)
+        return result
+    finally:
+        if repo_holder:
+            repo_holder[0].close()

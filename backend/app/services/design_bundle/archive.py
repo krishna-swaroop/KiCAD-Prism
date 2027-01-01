@@ -169,6 +169,13 @@ class _Snapshot:
     def size(self) -> int:
         return os.fstat(self._file.fileno()).st_size
 
+    def stat_stamp(self) -> tuple[int, int, int] | None:
+        try:
+            info = os.fstat(self._file.fileno())
+        except (OSError, ValueError):
+            return None
+        return (info.st_mtime_ns, info.st_size, info.st_ino)
+
     def read_at(self, offset: int, length: int) -> bytes:
         if hasattr(os, "pread"):
             return os.pread(self._file.fileno(), length, offset)
@@ -195,6 +202,12 @@ class Archive:
     @property
     def manifest_sha256(self) -> str:
         return hashlib.sha256(self.manifest_bytes).hexdigest()
+
+    def stat_stamp(self) -> tuple[int, int, int] | None:
+        """Stat stamp of the opened snapshot file descriptor, or ``None`` if unavailable or closed."""
+
+        snap = self.snapshot
+        return snap.stat_stamp() if snap is not None else None
 
     def member(self, path: str) -> Mapping[str, Any] | None:
         return next((m for m in self.manifest["members"] if m["path"] == path), None)

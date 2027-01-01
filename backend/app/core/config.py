@@ -238,6 +238,18 @@ class Settings(PipelineSettings, DesignBundleSettings, SimStudioSettings, Supply
         description="Sliding window for authentication attempt rate limiting."
     )
 
+    # Left unset, Prism derives it, see TRUSTED_PROXY_COUNT below.
+    TRUSTED_PROXY_COUNT_OVERRIDE: int | None = Field(
+        default=None,
+        ge=1,
+        le=10,
+        alias="TRUSTED_PROXY_COUNT",
+        description=(
+            "Reverse proxies in front of the backend, Prism's own frontend included. "
+            "Sign-in limits read the client address that many entries from the end of X-Forwarded-For."
+        ),
+    )
+
     PASSWORD_AUTH_ENABLED: bool = Field(
         default=False,
         description="Enable local email/password login in addition to (or instead of) OIDC."
@@ -934,6 +946,17 @@ class Settings(PipelineSettings, DesignBundleSettings, SimStudioSettings, Supply
         if self.SESSION_COOKIE_SECURE_OVERRIDE is not None:
             return self.SESSION_COOKIE_SECURE_OVERRIDE
         return self.PUBLIC_BASE_URL.strip().lower().startswith("https://")
+
+    @property
+    def TRUSTED_PROXY_COUNT(self) -> int:
+        """Proxies whose X-Forwarded-For entries can be believed.
+
+        The frontend container is always one. It serves plain HTTP only, so an
+        HTTPS deployment has a TLS proxy in front of it as well.
+        """
+        if self.TRUSTED_PROXY_COUNT_OVERRIDE is not None:
+            return self.TRUSTED_PROXY_COUNT_OVERRIDE
+        return 2 if self.SESSION_COOKIE_SECURE else 1
 
     @property
     def BASE_URL_IS_LOCAL(self) -> bool:

@@ -41,17 +41,3 @@ export function pickTube(tubes, point, project, pxPerMm, slackPx = 5) {
   });
   return best;
 }
-
-/** Arc length along a tube's samples to (sample, t), in mm. */
-export function arcTo(samplesMm, sample, t) {
-  let length = 0;
-  const point = (i) => [samplesMm[i * 3], samplesMm[i * 3 + 1], samplesMm[i * 3 + 2]];
-  for (let i = 0; i < sample; i += 1) {
-    const a = point(i);
-    const b = point(i + 1);
-    length += Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  }
-  const a = point(sample);
-  const b = point(sample + 1);
-  return length + t * Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-}

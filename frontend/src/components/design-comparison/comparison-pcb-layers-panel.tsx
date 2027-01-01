@@ -1,34 +1,15 @@
 import { Layers3 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PcbLayerList, PcbSideSwitch } from "@/components/ecad-viewer-controls";
+import { PcbLayerList, PcbPresetSelect, PcbSideSwitch } from "@/components/ecad-viewer-controls";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "@/components/ui/select";
+import type { PcbLayerPreset } from "@/lib/ecad-viewer";
 import { cn } from "@/lib/utils";
-import type { ECadViewerElement, EcadPcbLayerState } from "@/types/ecad-viewer";
-
-const PCB_PRESETS = [
-    ["copper", "All copper"],
-    ["outer-copper", "Outer copper"],
-    ["inner-copper", "Inner copper"],
-    ["drawings", "Drawings"],
-    ["all", "Show all"],
-    ["none", "Hide all"],
-] as const;
+import type { EcadPcbLayerState } from "@/types/ecad-viewer";
 
 export type ComparisonPcbLayersPanelProps = {
     layers: EcadPcbLayerState[];
     onToggleVisibility: (names: readonly string[], visible: boolean) => void;
-    onApplyPreset: (
-        preset: Parameters<
-            NonNullable<ECadViewerElement["applyPcbLayerPreset"]>
-        >[0],
-    ) => void;
+    onApplyPreset: (preset: PcbLayerPreset) => void;
     onHighlight?: (name: string | null) => void;
     className?: string;
 };
@@ -89,32 +70,7 @@ export function ComparisonPcbLayersPanel({
         >
             <div className="flex items-center gap-2 border-b p-3">
                 <PcbSideSwitch layers={layers} onApplyPreset={onApplyPreset} />
-                <Select
-                    value=""
-                    onValueChange={(value) =>
-                        onApplyPreset(
-                            value as Parameters<
-                                NonNullable<
-                                    ECadViewerElement["applyPcbLayerPreset"]
-                                >
-                            >[0],
-                        )
-                    }
-                >
-                    <SelectTrigger
-                        className="h-8 min-w-0 flex-1 text-xs"
-                        aria-label="Layer preset"
-                    >
-                        <SelectValue placeholder="Presets" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {PCB_PRESETS.map(([value, label]) => (
-                            <SelectItem key={value} value={value}>
-                                {label}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
+                <PcbPresetSelect onApplyPreset={onApplyPreset} />
             </div>
             <ScrollArea className="min-h-0 flex-1">
                 <div className="p-2">

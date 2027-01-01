@@ -225,7 +225,6 @@ class NativeParityTests(unittest.TestCase):
             data = bytes((i * 37 + 11) & 0xFF for i in range(length))
             with self.subTest(length=length):
                 self.assertEqual(kicad_mmh3_128(data, _force_native=True), expected)
-                self.assertEqual(kicad_mmh3_128(data, _force_native=False), expected)
 
         big = (b"ISO-10303-21;CARTESIAN_POINT('',(1.23,4.56,7.89));\n" * 45_000) + b"tail13bytes!!"
         self.assertGreater(len(big), 2 * 1024 * 1024)

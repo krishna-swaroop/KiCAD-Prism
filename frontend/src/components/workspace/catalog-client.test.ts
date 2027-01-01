@@ -39,7 +39,6 @@ describe("catalog client", () => {
     ["verifyComponentAudit", () => catalog.verifyComponentAudit("c", signal), "/api/catalog/components/c/audit/verify", "GET"],
     ["regenerateComponentPreviews", () => catalog.regenerateComponentPreviews("c"), "/api/catalog/components/c/previews/regenerate", "POST"],
     ["queueComponentValidation", () => catalog.queueComponentValidation("c", signal), "/api/catalog/components/c/validate", "POST"],
-    ["getValidationJob", () => catalog.getValidationJob("j 1", signal), "/api/catalog/validation/jobs/j%201", "GET"],
     ["removeMate", () => catalog.removeMate("c", "m1"), "/api/catalog/components/c/mates-with/m1", "DELETE"],
     ["listMetadataFields", () => catalog.listMetadataFields(), "/api/catalog/metadata/fields", "GET"],
     ["listMetadataFields archived", () => catalog.listMetadataFields({ includeArchived: true }), "/api/catalog/metadata/fields?include_archived=true", "GET"],

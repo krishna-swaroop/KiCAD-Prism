@@ -88,3 +88,44 @@ test("hiding every part keeps the renderer's mask one word per part", () => {
   assert.ok(Math.min(...ids) > 0, "0 is no feature");
   assert.equal(featureMaskCapacityFor(ids), 512);
 });
+
+test("manifest carries net classes (converted from nm to mm) and stack fabrication flags from the pack header", () => {
+  const manifest = analyticSceneManifest({
+    ...HEADER,
+    stack: {
+      ...HEADER.stack,
+      copper_finish: "ENIG",
+      edge_plating: true,
+      impedance_controlled: true,
+    },
+    net_classes: [
+      {
+        name: "USB_DIFF",
+        constituents: ["USB_DIFF"],
+        track_width_nm: 180000,
+        clearance_nm: 150000,
+        diff_pair_width_nm: 160000,
+        diff_pair_gap_nm: 140000,
+        via_diameter_nm: 500000,
+        via_drill_nm: 250000,
+      },
+    ],
+  });
+
+  assert.deepEqual(manifest.stackup, {
+    copper_finish: "ENIG",
+    edge_plating: true,
+    impedance_controlled: true,
+  });
+  assert.deepEqual(manifest.netClasses, [
+    {
+      name: "USB_DIFF",
+      track_width: 0.18,
+      clearance: 0.15,
+      diff_pair_width: 0.16,
+      diff_pair_gap: 0.14,
+      via_diameter: 0.5,
+      via_drill: 0.25,
+    },
+  ]);
+});

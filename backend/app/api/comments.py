@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.api._helpers import etag_matches, get_project_for_role_or_404
-from app.api.pagination import page_comments, page_key
+from app.api.pagination import DEFAULT_LIMIT, MAX_LIMIT, decode_cursor, encode_cursor, page_key
 from app.api.comments_models import (
     CommentAttachmentUploadView,
     CommentHistoryEntry,
@@ -385,6 +385,13 @@ async def get_comments(
         displayed = _normalize_commit(revision, "revision") if revision else None
         actor = _read_actor(user)
         actor_key = _actor_etag_key(actor, user)
+        wanted_status = (status or "").strip().upper()
+        has_paging = limit is not None or bool(page_cursor)
+        page_scope = f"comments:{project.id}:{wanted_status}"
+        # Validate cursor before the If-None-Match fast path so `If-None-Match: *`
+        # cannot return 304 on an invalid cursor.
+        start = decode_cursor(page_cursor, page_scope) if page_cursor else 0
+        size = max(1, min(limit or DEFAULT_LIMIT, MAX_LIMIT)) if has_paging else None
         if request.headers.get("if-none-match"):
             state = comments_store.get_etag_state_if_bootstrapped(project.id)
             if state is not None:
@@ -402,7 +409,18 @@ async def get_comments(
                     if displayed:
                         validate_displayed_revision(project, displayed)
                     return candidate_etag, None
-        listing = comments_store.get_comments_file(project.id, project.path)
+        if wanted_status or has_paging:
+            listing, has_more = comments_store.get_comments_page(
+                project.id,
+                project.path,
+                status=wanted_status or None,
+                limit=size,
+                offset=start,
+            )
+            if has_more and size is not None:
+                listing["nextCursor"] = encode_cursor(page_scope, start + size)
+        else:
+            listing = comments_store.get_comments_file(project.id, project.path)
         tracker_fp = comments_store.get_tracker_policy_fingerprint(project.id)
         etag = _comments_etag(
             project.id,
@@ -415,7 +433,6 @@ async def get_comments(
             if displayed:
                 validate_displayed_revision(project, displayed)
             return etag, None
-        listing = page_comments(listing, project_id=project.id, status=status, limit=limit, cursor=page_cursor)
         if displayed:
             bindings = comments_store.get_anchor_bindings(
                 project.id, [comment["id"] for comment in listing["comments"]],

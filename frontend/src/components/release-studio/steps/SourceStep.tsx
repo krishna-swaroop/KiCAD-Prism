@@ -50,6 +50,7 @@ export function SourceStep({
         new Set(["default", ...(source?.variants ?? [])].filter(Boolean)),
     );
     const selectedVariant = variantOptions.includes(variant) ? variant : "default";
+    const organizationPresets = new Set(source?.organization_bom_presets);
     return (
         <div className="space-y-5">
             <h3 className="text-lg font-semibold">Source</h3>
@@ -108,7 +109,7 @@ export function SourceStep({
                             {(source?.bom_presets ?? []).map((item) => (
                                 <SelectItem key={item} value={item}>
                                     {item}
-                                    {source?.organization_bom_presets?.includes(item) ? " (organization)" : ""}
+                                    {organizationPresets.has(item) ? " (organization)" : ""}
                                 </SelectItem>
                             ))}
                         </SelectContent>

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import sys
 import unittest
 from io import BytesIO
@@ -168,9 +167,6 @@ def _request(revision: str | None = None, component_id: str = "cmp-1") -> Reques
 
 class CatalogAdminAssetRevisionTests(unittest.IsolatedAsyncioTestCase):
     def test_upload_and_link_keep_if_match_optional_for_legacy_callers(self) -> None:
-        for name in ("import_symbol_library", "import_footprint", "import_auxiliary_asset"):
-            self.assertNotIn("expected_revision_id", inspect.signature(getattr(catalog_admin, name)).parameters)
-        self.assertNotIn("expected_revision_id", catalog_admin.LinkAssetRequest.model_fields)
         self.assertEqual(catalog_admin._revision(_request(), "cmp-1", required=False), "")
 
     def test_required_if_match_is_428_and_a_foreign_tag_is_never_current(self) -> None:

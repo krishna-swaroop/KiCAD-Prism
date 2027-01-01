@@ -254,13 +254,13 @@ once it has data, and every bar opens the parts behind it.
 ![Supply Review: parts a distributor lists in several packagings, and the maker matches Prism made on its own, each with an Undo](../../../assets/screenshots/supply-review.png)
 
 Review collects what Prism couldn't settle on its own. Go through it every
-week: an unsettled spelling or listing means a part's stock isn't counted.
+week: an unsettled listing means a part's stock isn't counted.
 
 | List | What is waiting | Who decides |
 | --- | --- | --- |
 | **Needs a choice** | Part numbers several makers use. | Anyone who tracks parts |
 | **To approve** | Alternates, waivers, dismissals and alerts to switch off. A proposer can withdraw a waiver while it waits. | QA |
-| **Pinned under another number**, **Manufacturer spellings**, **Listings waiting** | Distributor listings and maker names to confirm. | QA |
+| **Pinned under another number**, **Listings waiting** | Distributor listings to confirm. | QA |
 | **Several listings at a distributor** | Which packaging to read. | Anyone who tracks parts |
 | **Matched by Prism** | Matches Prism made on its own. Keep one with **Accept**, all of them with **Accept all**, or undo a wrong one. | QA |
 | **Work items** | Open decisions (see [Work items](#work-items)). | QA |

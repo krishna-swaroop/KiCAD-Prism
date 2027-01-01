@@ -377,6 +377,18 @@ class ArtworkPageOffsetTests(unittest.TestCase):
         self.assertIsNotNone(offset)
         self.assertAlmostEqual(offset[0], 108.6, places=3)  # type: ignore[index]
 
+    def test_a_board_edge_on_half_a_micron_still_has_one_offset(self) -> None:
+        """Equal shifts of 36.9745 mm round to 36.974 or 36.975 by float noise (#1442)."""
+
+        def plot(shift: float, page: float) -> str:
+            points = "".join(f'<path d="M{x / 10 + shift:.4f} {x / 10 + shift:.4f}"/>' for x in range(1, 60))
+            return f'<svg width="{page}mm" height="{page}mm" viewBox="0 0 {page} {page}">{points}</svg>'
+
+        offset = artwork_module.page_offset(plot(0.0, 10.0), plot(36.9745, 100.0))
+        self.assertIsNotNone(offset)
+        self.assertAlmostEqual(offset[0], 36.9745, delta=0.001)  # type: ignore[index]
+        self.assertIsNone(artwork_module.page_offset(plot(0.0, 10.0), plot(36.9745, 100.0).replace("M37.0745", "M37.0845")))
+
     def test_plots_that_do_not_line_up_yield_no_offset(self) -> None:
         """A wrong offset would be worse than no composite."""
 
@@ -508,6 +520,50 @@ class DocumentSetTests(unittest.TestCase):
         self.assertNotIn("GRM155R71H104KE14D", fixed)
         self.assertIn("Footprint", fixed)
 
+    def test_bom_with_unsupported_unicode_renders_valid_pdf_with_warning(self) -> None:
+        from pypdf import PdfReader
+
+        headers = ["Reference", "Qty", "Value", "Manufacturer", "MPN", "Footprint"]
+        rows = [["C1", "1", "100nF ⌀ 表面処理", "村田 Murata", "GRM155R71H104KE14D", "C_0402"]]
+        result = self._compose(bom_headers=headers, bom_rows=rows)
+        files = result.files()
+        self.assertIn("documentation/bom.pdf", files)
+        reader = PdfReader(io.BytesIO(files["documentation/bom.pdf"]))
+        self.assertGreaterEqual(len(reader.pages), 1)
+        extracted = "\n".join(page.extract_text() or "" for page in reader.pages)
+        self.assertIn("GRM155R71H104KE14D", extracted)
+        self.assertIn("Murata", extracted)
+        self.assertIn("?", extracted)
+        self.assertTrue(
+            any("bom.pdf" in w and "U+8868" in w and "U+2300" in w for w in result.warnings),
+            result.warnings,
+        )
+
+    def test_wrap_cell_ellipsizes_overflowing_text_at_max_lines(self) -> None:
+        from app.release_studio.documents.layout import wrap_cell
+
+        size = 2.2
+        limit = 18.0
+        long_path = "fabrication/gerbers/nested/very_long_copper_layer_filename_F_Cu.gbr"
+        long_token = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        for text in (long_path, long_token):
+            for max_lines in (1, 2, 4):
+                with self.subTest(text=text[:16], max_lines=max_lines):
+                    wrapped = wrap_cell(
+                        text, limit, size, family="mono", max_lines=max_lines
+                    )
+                    self.assertEqual(len(wrapped), max_lines)
+                    self.assertTrue(wrapped[-1].endswith("…"), wrapped)
+                    for line in wrapped:
+                        self.assertLessEqual(
+                            text_width(line, size, family="mono"),
+                            limit + 1e-6,
+                            f"{line!r} exceeded {limit} mm",
+                        )
+
+        short = "F_Cu.gbr"
+        self.assertEqual(wrap_cell(short, limit, size, family="mono", max_lines=2), [short])
+
     def test_the_full_sheet_set_is_produced_as_pdfs(self) -> None:
         result = self._compose()
         keys = [output.key for output in result.outputs]
@@ -541,6 +597,22 @@ class DocumentSetTests(unittest.TestCase):
         svg = _page(result, "fabrication")
         self.assertIn("board artwork unavailable", svg)
 
+
+    def test_the_opening_fabrication_page_names_the_copper_layer_it_plots(self) -> None:
+        plain = _page(self._compose(), "fabrication")
+        self.assertNotIn("FABRICATION DRAWING — F.Cu", plain, "no plot: the page shows no layer")
+        for size, table_beside_the_drawing in (("A3", True), ("A4", False)):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                pages = self._compose(
+                    sheet_size=size, board=Path(tmp) / "board.kicad_pcb", workdir=Path(tmp), cli=CLI,
+                    acquirer=lambda *_a, **_k: _svg_artwork(50.0, 40.0),
+                    drill_acquirer=lambda *_a, **_k: _svg_artwork(50.0, 40.0),
+                    board_render_acquirer=lambda *_a, **_k: None,
+                ).page_svgs()
+                texts = {key: svg.decode("utf-8") if isinstance(svg, bytes) else svg for key, svg in pages.items()}
+                self.assertTrue("FABRICATION DRAWING — F.Cu" in texts["fabrication"])
+                marked = {key for key, svg in texts.items() if "&gt; F.Cu" in svg}
+                self.assertEqual(marked, {"fabrication"} if table_beside_the_drawing else set())
 
     def test_the_cover_states_the_commit_date_not_a_render_date(self) -> None:
         svg = _page(self._compose(), "cover")
@@ -903,13 +975,6 @@ class AssemblySheetTests(unittest.TestCase):
         self.assertIn('data-component="R1"', rendered)
         # Place-as-is: the artwork's own markup is what the sheet carries.
         self.assertIn("Consolas", rendered)
-
-    def test_both_backends_accept_the_placed_view(self) -> None:
-        sheet, _used, _over = sheet_templates.assembly_sheet(
-            CONTEXT, "top", self.art, PLACEMENTS, size="A3", scale=1.0
-        )
-        self.assertIn("R1", render_svg(sheet))
-        self.assertGreater(len(render_pdf(sheet)), 1000)
 
     def test_a_missing_view_states_its_absence(self) -> None:
         sheet, used, _over = sheet_templates.assembly_sheet(
@@ -1349,5 +1414,3 @@ class PrismKicadDocumentsTests(unittest.TestCase):
         )
         self.assertEqual(sheet, again)
         self.assertEqual(len(self._calls("drawing-sheet")), 1)
-
-

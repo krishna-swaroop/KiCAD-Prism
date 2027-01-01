@@ -302,17 +302,20 @@ pub fn board_outline(layers: &[FabricationLayer]) -> Option<BoardOutline> {
         let mut max_y = f64::NEG_INFINITY;
         let mut any = false;
         for op in &parsed.ops {
-            let mut pts = Vec::with_capacity(op.points.len());
-            for pt in &op.points {
-                let x = round_dp(pt.x_mm(), 4);
-                let y = round_dp(-pt.y_mm(), 4);
-                min_x = min_x.min(x);
-                max_x = max_x.max(x);
-                min_y = min_y.min(y);
-                max_y = max_y.max(y);
-                any = true;
-                pts.push([x, y]);
+            if op.points.is_empty() {
+                continue;
             }
+            let (x0, y0, x1, y1) = op.bounds((0.0, 0.0));
+            min_x = min_x.min(x0);
+            max_x = max_x.max(x1);
+            min_y = min_y.min(-y1);
+            max_y = max_y.max(-y0);
+            any = true;
+            let pts: Vec<[f64; 2]> = op
+                .points
+                .iter()
+                .map(|pt| [round_dp(pt.x_mm(), 4), round_dp(-pt.y_mm(), 4)])
+                .collect();
             if pts.len() >= 2 {
                 segments.push(pts);
             }

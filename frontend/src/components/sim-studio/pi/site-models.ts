@@ -1,6 +1,8 @@
+import type { ComponentAssignment, SimSetup } from "../types";
+
 /**
  * Part models for decoupling sites. The capacitance comes from the part's
- * board value when it states one; ESR and ESL are never assumed.
+ * board value when it states one; ESR and ESL are only ever given or taken as typical by someone.
  */
 
 const PREFIX: Record<string, number> = { p: 1e-12, n: 1e-9, u: 1e-6, U: 1e-6, "µ": 1e-6, m: 1e-3 };
@@ -25,13 +27,37 @@ export interface RlcInput {
 }
 
 /** The setup component of a capacitor with an RLC model, keeping any derating it had. */
-export function rlcComponent(input: RlcInput, previous?: { model?: { derating?: unknown } } | null) {
+export function rlcComponent(input: RlcInput, previous?: ComponentAssignment | null): ComponentAssignment {
     const ac: Record<string, unknown> = {
         kind: "rlc", capacitance_f: input.capacitance_f, esr_ohm: input.esr_ohm, esl_h: input.esl_h,
     };
     if (input.dielectric) ac.dielectric = input.dielectric;
     const derating = previous?.model?.derating;
     return { source: "override", model: { kind: "capacitor", ac, ...(derating ? { derating } : {}) } };
+}
+
+/** The parts that only join two rails, by the letters of their reference, and what the contract calls them. */
+const JOINING: Record<string, string> = { R: "shunt", F: "resistor", FB: "ferrite-bead", L: "inductor", NT: "jumper", JP: "jumper" };
+
+export interface SeriesInput {
+    resistance_ohm: number;
+    inductance_h: number;
+}
+
+/** What a part between two rails is, or nothing for one that is no such part ("main:R42" is a shunt). */
+export function joiningKind(component: string): string | undefined {
+    return JOINING[/^[A-Za-z]+/.exec(component.slice(component.indexOf(":") + 1))?.[0].toUpperCase() ?? ""];
+}
+
+/** The inductance taken for such a part when nobody gives one; a coil's has to be given (backend `rail_links.body_h`). */
+export function bodyInductance(component: string): number | undefined {
+    const kind = joiningKind(component);
+    return kind === "ferrite-bead" || kind === "inductor" ? undefined : 5e-10;
+}
+
+/** The setup component of a part that joins two rails. */
+export function seriesComponent(component: string, input: SeriesInput): ComponentAssignment {
+    return { source: "override", model: { kind: joiningKind(component) ?? "resistor", ac: { kind: "series", ...input } } };
 }
 
 /** A model read from a stored file: Touchstone (`.sNp`) or a SPICE R/L/C subcircuit. */
@@ -50,7 +76,7 @@ export function isTouchstone(name: string): boolean {
 }
 
 /** The setup component of a capacitor read from a stored file, its hash pinned. */
-export function fileComponent(input: FileInput) {
+export function fileComponent(input: FileInput): ComponentAssignment {
     const ac = isTouchstone(input.name)
         ? { kind: "touchstone", file: input.name, ...(input.mount ? { mount: input.mount } : {}) }
         : { kind: "spice", file: input.name, ...(input.subcircuit ? { subcircuit: input.subcircuit } : {}) };
@@ -75,11 +101,45 @@ export interface AvpInput {
 }
 
 /** The setup component of a regulator with a one-phase network or an AVP model. */
-export function regulatorComponent(input: { network: NetworkInput } | { avp: AvpInput }) {
+export function regulatorComponent(input: { network: NetworkInput } | { avp: AvpInput }): ComponentAssignment {
     const ac = "network" in input
         ? { kind: "vrm", phases: [{ percent: 100, ...input.network }] }
         : { kind: "vrm-avp", ...input.avp };
     return { source: "override", model: { kind: "regulator", ac } };
+}
+
+type DeviceModel = NonNullable<ComponentAssignment["model"]>;
+export type Derating = NonNullable<DeviceModel["derating"]>;
+
+/** The setup with one model for every part in `refs` (null removes it); each keeps its own derating. */
+export function withModel(setup: SimSetup, refs: string[], model: DeviceModel | null): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) {
+        const derating = components[ref]?.model?.derating;
+        if (model) components[ref] = { source: "override", model: { ...model, ...(derating ? { derating } : {}) } };
+        else delete components[ref];
+    }
+    return { ...setup, components };
+}
+
+/** The setup with where the parts' models came from; `ignored` leaves a part open in the run. */
+export function withModelSource(setup: SimSetup, refs: string[], source: ComponentAssignment["source"]): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) if (components[ref] || source === "ignored") components[ref] = { ...components[ref], source };
+    return { ...setup, components };
+}
+
+/** The setup with one list of derating points for the parts that have a model; an empty list removes it. */
+export function withDerating(setup: SimSetup, refs: string[], change: Derating): SimSetup {
+    const components = { ...setup.components };
+    for (const ref of refs) {
+        const item = components[ref];
+        if (!item?.model) continue;
+        const { derating: before, ...model } = item.model;
+        const derating = Object.fromEntries(Object.entries({ ...before, ...change }).filter(([, points]) => points?.length)) as Derating;
+        components[ref] = { ...item, model: { ...model, kind: item.model.kind, ...(Object.keys(derating).length ? { derating } : {}) } };
+    }
+    return { ...setup, components };
 }
 
 const fmt = (v: number, units: [number, string][]) => {
@@ -100,6 +160,7 @@ export function modelLabel(model: { ac?: Record<string, unknown> } | null | unde
     }
     if (ac.kind === "vrm-avp") return `AVP · ${fmt(Number(ac.r_droop_ohm), OHM)} droop`;
     if (ac.kind === "touchstone" || ac.kind === "spice") return `${ac.kind === "spice" ? "SPICE" : "Touchstone"} · ${String(ac.file)}`;
+    if (ac.kind === "series") return [fmt(Number(ac.resistance_ohm), OHM), fmt(Number(ac.inductance_h), HENRY)].join(" · ");
     if (ac.kind !== "rlc") return String(ac.kind);
     return [
         fmt(Number(ac.capacitance_f), [[1e-6, "µF"], [1e-9, "nF"], [1e-12, "pF"]]),

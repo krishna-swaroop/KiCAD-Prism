@@ -2,33 +2,31 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { FileInput } from "@/components/ui/file-input";
 
 import * as api from "../api";
-import type { SimSetup } from "../types";
+import { Choice, DraftText, Row } from "../dc-drop/fact-fields";
+import type { ComponentAssignment } from "../types";
 
 import { fileComponent, isTouchstone } from "./site-models";
+
+type Mount = "series-through" | "shunt-through";
+const MOUNTS: [Mount, string][] = [["series-through", "Series-through"], ["shunt-through", "Shunt-through"]];
 
 const ACCEPT = ".s1p,.s2p,.ts,.cir,.ckt,.sp,.spi,.lib,.mod,.sub";
 
 /** A site's model from a vendor file: Touchstone or a SPICE R/L/C subcircuit, stored and pinned by hash. */
-export function FileModelForm({ projectId, site, same, canEdit, boardId, onSave }: {
+export function FileModelForm({ projectId, model: before, canEdit, onModel }: {
     projectId: string;
-    site: api.PiSite;
-    same: api.PiSite[];
+    model: ComponentAssignment["model"] | null;
     canEdit: boolean;
-    boardId: string;
-    onSave: (change: (setup: SimSetup) => SimSetup) => Promise<void>;
+    onModel: (model: NonNullable<ComponentAssignment["model"]>) => void;
 }) {
-    const current = site.model?.ac?.kind === "touchstone" || site.model?.ac?.kind === "spice" ? site.model.ac : null;
+    const current = before?.ac?.kind === "touchstone" || before?.ac?.kind === "spice" ? before.ac : null;
     const [file, setFile] = useState<File | null>(null);
-    const [mount, setMount] = useState<"series-through" | "shunt-through">(
+    const [mount, setMount] = useState<Mount>(
         current?.mount === "shunt-through" ? "shunt-through" : "series-through");
     const [subcircuit, setSubcircuit] = useState(String(current?.subcircuit ?? ""));
-    const [all, setAll] = useState(false);
     const [busy, setBusy] = useState(false);
     const name = file?.name ?? (current ? String(current.file) : "");
     const twoPort = /\.s2p$/i.test(name);
@@ -37,16 +35,11 @@ export function FileModelForm({ projectId, site, same, canEdit, boardId, onSave 
         setBusy(true);
         try {
             const stored = await api.uploadModelFile(projectId, file, file.name);
-            const model = fileComponent({
+            onModel(fileComponent({
                 name: stored.name, sha256: stored.sha256,
                 mount: twoPort ? mount : undefined,
                 subcircuit: !isTouchstone(stored.name) && subcircuit ? subcircuit : undefined,
-            });
-            await onSave((setup) => {
-                const components = { ...setup.components };
-                for (const target of all ? same : [site]) components[`${boardId}:${target.part}`] = model;
-                return { ...setup, components };
-            });
+            }).model!);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : String(error));
         } finally {
@@ -54,38 +47,11 @@ export function FileModelForm({ projectId, site, same, canEdit, boardId, onSave 
         }
     };
     return (
-        <form className="grid grid-cols-2 gap-x-3 gap-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-            <Label className="col-span-2 flex flex-col gap-1 font-normal">File
-                <Input type="file" accept={ACCEPT} className="h-7 text-xs" disabled={!canEdit || busy}
-                    onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-            </Label>
-            {current && !file && <div className="col-span-2 truncate font-mono text-muted-foreground">{String(current.file)}</div>}
-            {twoPort && (
-                <Label className="flex flex-col gap-1 font-normal">Measured
-                    <Select value={mount} onValueChange={(v) => setMount(v as typeof mount)} disabled={!canEdit || busy}>
-                        <SelectTrigger size="sm" className="h-7 text-xs"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="series-through" className="text-xs">Series-through</SelectItem>
-                            <SelectItem value="shunt-through" className="text-xs">Shunt-through</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </Label>
-            )}
-            {name && !isTouchstone(name) && (
-                <Label className="flex flex-col gap-1 font-normal">Subcircuit
-                    <Input className="h-7 text-xs" value={subcircuit} placeholder="first" disabled={!canEdit || busy}
-                        onChange={(event) => setSubcircuit(event.target.value)} />
-                </Label>
-            )}
-            {same.length > 1 && (
-                <Label className="col-span-2 flex items-center gap-1.5 font-normal">
-                    <Checkbox checked={all} onCheckedChange={(v) => setAll(v === true)} disabled={!canEdit || busy} />
-                    All {same.length} × {site.value || site.part}
-                </Label>
-            )}
-            <div className="col-span-2">
-                <Button type="submit" size="xs" disabled={!canEdit || busy || !file}>Save</Button>
-            </div>
+        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+            <FileInput accept={ACCEPT} aria-label="Model file" className="h-7 overflow-hidden rounded-md" value={file} onValueChange={setFile} disabled={!canEdit || busy} placeholder={name || undefined} />
+            {twoPort && <Row label="Measured" wide><Choice label="Measured" value={mount} options={MOUNTS} disabled={!canEdit || busy} onChange={setMount} /></Row>}
+            {name && !isTouchstone(name) && <Row label="Subcircuit" wide><DraftText label="Subcircuit" value={subcircuit} placeholder="First in the file" disabled={!canEdit || busy} onChange={setSubcircuit} /></Row>}
+            <Button type="submit" size="xs" disabled={!canEdit || busy || !file}>Save</Button>
         </form>
     );
 }

@@ -37,7 +37,7 @@ class SimStudioSettings(BaseSettings):
     PRISM_SIM_SUCCEEDED_RUNS_KEPT: int = Field(
         default=3,
         description=(
-            "Succeeded Simulation Studio runs kept indefinitely per setup (the newest). Failed and "
-            "cancelled runs are deleted, except a setup's latest run."
+            "Succeeded Simulation Studio runs kept indefinitely per analysis of a setup (the newest). Failed "
+            "and cancelled runs are deleted, except an analysis's latest run."
         ),
     )

@@ -365,6 +365,20 @@ class CatalogRevisionKernel:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    @staticmethod
+    def parent_asset_ids(conn: Any, revision_id: str) -> set[str]:
+        """Ids of the assets attached to the revision this one was cloned from."""
+        rows = conn.execute(
+            """
+            SELECT ra.asset_id
+            FROM component_revisions cr
+            JOIN revision_assets ra ON ra.revision_id = cr.parent_revision_id
+            WHERE cr.id = %s
+            """,
+            (revision_id,),
+        ).fetchall()
+        return {str(row["asset_id"]) for row in rows}
+
     def load_preview_evidence_for_revision(self, conn: Any, revision_id: str) -> list[dict[str, Any]]:
         rows = conn.execute(
             """

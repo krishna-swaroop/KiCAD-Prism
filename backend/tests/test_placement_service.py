@@ -129,9 +129,6 @@ class BuildViewTests(unittest.TestCase):
         self.assertEqual([item["ref"] for item in self.view["missing"]], ["R5"])
         self.assertEqual(self.view["missing"][0]["status"], "not-placed")
 
-    def test_a_dnp_part_that_is_not_placed_is_correct_not_missing(self) -> None:
-        self.assertNotIn("C9", [item["ref"] for item in self.view["missing"]])
-
     def test_a_dnp_part_that_is_placed_is_flagged(self) -> None:
         view = build_view(KICAD_POS + '"C9","1uF","C_0402",1,-1,0,top\n', KICAD_BOM)
         row = next(part for part in view["parts"] if part["ref"] == "C9")

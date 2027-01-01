@@ -313,7 +313,7 @@ class CollidingNetNameTests(unittest.TestCase):
         design_index.clear_cache()
         self.addCleanup(design_index.clear_cache)
         document = design_index.indexed(self._index())
-        design_index._store(("design-key-1", ""), document)
+        design_index._store(("design-key-1", "", ""), document)
         self.assertEqual(design_index.colliding_net_names_of("design-key-1"), frozenset({self.REAL}))
         self.assertEqual(design_index.colliding_net_names_of("another-key"), frozenset())
         self.assertEqual(design_index.colliding_net_names_of(None), frozenset())

@@ -1283,10 +1283,6 @@ export class AnalyticRenderer {
     return pipelineSet(pipelineContext(this.renderer, samples), format, pick, (descriptor) => this.device.createRenderPipeline(descriptor));
   }
 
-  static hasCachedPipelines(renderer, samples = renderer.sampleCount || 1) {
-    return Boolean(cachedPipelines(renderer, samples));
-  }
-
   /**
    * Compile the analytic pipelines off the frame, once per device and format
    * (V2a): started at boot, they compile while the pack is fetched, opened and
@@ -2105,6 +2101,7 @@ export class AnalyticRenderer {
       pass.setBindGroup(0, twin.bindGroup);
       this.encodeStencilled(pass, pipelines, twin, "blend", layerOffsets, !this.context?.flat);
       if (rect) pass.setScissorRect(this.viewport.x, this.viewport.y, this.viewport.width, this.viewport.height);
+      this.drawnLayers[slice.layerId] = 1;
       drawn += 1;
     }
     pass.setStencilReference(1);
@@ -2132,12 +2129,12 @@ export class AnalyticRenderer {
     return faint;
   }
 
-  /** A slice's twin for the on-top pass: its geometry, its own uniform. */
+  /** A slice's twin for the on-top pass: its geometry and result colours, its own uniform. */
   onTopTwin(slice) {
     this.onTopTwins ||= new Map();
     let twin = this.onTopTwins.get(slice);
     if (!twin) {
-      twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), field: null };
+      twin = { ...slice, uniform: this.device.createBuffer({ label: `analytic-on-top-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }) };
       twin.bindGroup = this.bindGroup(twin);
       this.onTopTwins.set(slice, twin);
     }

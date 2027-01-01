@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
 import subprocess
 import threading
 import uuid
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
+
+from psycopg.types.json import Jsonb
 
 from app.core import errors
 from app.core.config import settings
@@ -60,15 +61,6 @@ def _utc_now_iso() -> str:
 
 def _new_id(prefix: str = "") -> str:
     return f"{prefix}{uuid.uuid4().hex[:12]}"
-
-
-def _hash_file(path: Path) -> Optional[str]:
-    if not path.is_file():
-        return None
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
 
 
 def _git_origin(tree: str) -> str:
@@ -247,16 +239,6 @@ class WorkspaceService:
         )
         return repo_id
 
-    def get_repository_by_url(self, url: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_repositories WHERE url=%s", (url,)).fetchone()
-        return self._row_to_dict(row) if row else None
-
-    def get_repository(self, repo_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_repositories WHERE id=%s", (repo_id,)).fetchone()
-        return self._row_to_dict(row) if row else None
-
     def repository_clone_path(self, repository: Dict[str, Any]) -> str:
         """Absolute checkout path for a repository row.
 
@@ -421,13 +403,6 @@ class WorkspaceService:
         ).fetchone()
         return self._project_row_to_dict(row) if row else None
 
-    def get_project_counts_by_repo(self) -> Dict[str, int]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT repo_id, COUNT(*) AS project_count FROM ws_projects GROUP BY repo_id"
-            ).fetchall()
-        return {str(r["repo_id"]): int(r["project_count"]) for r in rows}
-
     def get_projects_by_repo(self, repo_id: str) -> List[Dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -464,6 +439,53 @@ class WorkspaceService:
             cur = conn.execute(f"UPDATE ws_projects SET {sets} WHERE id=%s", vals)
             conn.commit()
         return cur.rowcount > 0
+
+    def merge_project_path_settings(
+        self,
+        project_id: str,
+        patch: Dict[str, Any],
+        **kwargs: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically merge ``patch`` into ``ws_projects.path_settings``.
+
+        Additional whitelisted project columns (such as ``display_name`` or
+        ``description``) are updated in the same ``UPDATE`` statement so
+        concurrent writes to different settings keys cannot clobber each other.
+        Returns the merged ``path_settings`` dict, or ``None`` if no row matched.
+        """
+        allowed = {
+            "name", "display_name", "description", "folder_id",
+            "project_file_rel", "import_branch",
+            "schematic_rel", "pcb_rel", "thumbnail_rel", "jobset_rel",
+            "thumbnail_source", "thumbnail_digest", "thumbnail_media_type",
+            "thumbnail_size_bytes",
+            "has_3d_model", "has_ibom", "last_modified", "prism_json_hash",
+        }
+        fields = {k: v for k, v in kwargs.items() if k in allowed}
+        if "has_3d_model" in fields:
+            fields["has_3d_model"] = bool(fields["has_3d_model"])
+        if "has_ibom" in fields:
+            fields["has_ibom"] = bool(fields["has_ibom"])
+
+        sets = [
+            "path_settings = (CASE WHEN jsonb_typeof(path_settings) = 'object' "
+            "THEN path_settings ELSE '{}'::jsonb END) || %s::jsonb"
+        ]
+        vals: List[Any] = [Jsonb(patch)]
+        for k, v in fields.items():
+            sets.append(f"{k}=%s")
+            vals.append(v)
+        vals.append(project_id)
+
+        with self._connect() as conn:
+            row = conn.execute(
+                f"UPDATE ws_projects SET {', '.join(sets)} WHERE id=%s RETURNING path_settings",
+                vals,
+            ).fetchone()
+            conn.commit()
+        if not row:
+            return None
+        return dict(row.get("path_settings") or {})
 
     def move_project_to_folder(self, project_id: str, folder_id: Optional[str]) -> bool:
         try:
@@ -635,89 +657,6 @@ class WorkspaceService:
             for table, trigger in _RELEASE_IMMUTABLE_TRIGGERS:
                 conn.execute(f"ALTER TABLE {table} ENABLE TRIGGER {trigger}")
 
-    # ------------------------------------------------------------------
-    # Job CRUD
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _job_payload(fields: Dict[str, Any]) -> str:
-        return json.dumps(fields, separators=(",", ":"), sort_keys=True)
-
-    @staticmethod
-    def _row_to_job(row: Any) -> Dict[str, Any]:
-        raw_payload = row["payload"] or {}
-        payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
-        payload.update({
-            "job_id": row["id"],
-            "status": row["status"],
-            "message": row["message"],
-            "percent": row["percent"],
-            "type": payload.get("type") or row["kind"],
-            "created_at": row["created_at"],
-            "updated_at": row["updated_at"],
-        })
-        return payload
-
-    def create_job(self, job_id: str, kind: str, **fields: Any) -> None:
-        now = _utc_now_iso()
-        status = str(fields.pop("status", "running"))
-        message = str(fields.pop("message", ""))
-        percent = float(fields.pop("percent", 0) or 0)
-        fields.setdefault("type", kind)
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO ws_jobs
-                   (id,kind,status,message,percent,payload,created_at,updated_at)
-                   VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (id) DO UPDATE SET
-                     kind=EXCLUDED.kind, status=EXCLUDED.status,
-                     message=EXCLUDED.message, percent=EXCLUDED.percent,
-                     payload=EXCLUDED.payload, updated_at=EXCLUDED.updated_at""",
-                (job_id, kind, status, message, percent, self._job_payload(fields), now, now),
-            )
-            conn.commit()
-
-    def update_job(self, job_id: str, **fields: Any) -> bool:
-        with self._connect() as conn:
-            row = conn.execute("SELECT payload FROM ws_jobs WHERE id=%s", (job_id,)).fetchone()
-            if not row:
-                return False
-            raw_payload = row["payload"] or {}
-            payload = json.loads(raw_payload) if isinstance(raw_payload, str) else dict(raw_payload)
-            status = fields.pop("status", None)
-            message = fields.pop("message", None)
-            percent = fields.pop("percent", None)
-            payload.update(fields)
-            updates = ["payload=%s", "updated_at=%s"]
-            values: List[Any] = [self._job_payload(payload), _utc_now_iso()]
-            if status is not None:
-                updates.append("status=%s")
-                values.append(str(status))
-            if message is not None:
-                updates.append("message=%s")
-                values.append(str(message))
-            if percent is not None:
-                updates.append("percent=%s")
-                values.append(float(percent or 0))
-            values.append(job_id)
-            cur = conn.execute(f"UPDATE ws_jobs SET {', '.join(updates)} WHERE id=%s", values)
-            conn.commit()
-        return cur.rowcount > 0
-
-    def get_job(self, job_id: str, kind: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            if kind:
-                row = conn.execute("SELECT * FROM ws_jobs WHERE id=%s AND kind=%s", (job_id, kind)).fetchone()
-            else:
-                row = conn.execute("SELECT * FROM ws_jobs WHERE id=%s", (job_id,)).fetchone()
-        return self._row_to_job(row) if row else None
-
-    def delete_job(self, job_id: str) -> bool:
-        with self._connect() as conn:
-            cur = conn.execute("DELETE FROM ws_jobs WHERE id=%s", (job_id,))
-            conn.commit()
-        return cur.rowcount > 0
-
     def search_projects(self, query: str, limit: int = 100, user_role: Optional[Role] = None) -> List[Dict[str, Any]]:
         like = f"%{query}%"
         # One branch per column so each can use its trigram index (``m149``); an OR across the join cannot.
@@ -808,33 +747,6 @@ class WorkspaceService:
             conn.commit()
 
     # ------------------------------------------------------------------
-    # Portfolio CRUD
-    # ------------------------------------------------------------------
-
-    def upsert_portfolio(self, project_id: str, model_rel: Optional[str] = None,
-                         tags: Optional[List[str]] = None, scene_config: Optional[str] = None) -> None:
-        tags_json = json.dumps(tags or [])
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT INTO ws_project_portfolio (project_id,model_rel,tags,scene_config)
-                   VALUES (%s,%s,%s,%s)
-                   ON CONFLICT(project_id) DO UPDATE SET
-                     model_rel=excluded.model_rel, tags=excluded.tags, scene_config=excluded.scene_config""",
-                (project_id, model_rel, tags_json, scene_config),
-            )
-            conn.commit()
-
-    def get_portfolio(self, project_id: str) -> Optional[Dict[str, Any]]:
-        with self._connect() as conn:
-            row = conn.execute("SELECT * FROM ws_project_portfolio WHERE project_id=%s", (project_id,)).fetchone()
-        if not row:
-            return None
-        d = self._row_to_dict(row)
-        raw_tags = d.get("tags") or []
-        d["tags"] = json.loads(raw_tags) if isinstance(raw_tags, str) else raw_tags
-        return d
-
-    # ------------------------------------------------------------------
     # Folder CRUD
     # ------------------------------------------------------------------
 
@@ -921,7 +833,6 @@ class WorkspaceService:
         raw_roles = folder.get("allowed_roles") or []
         folder["allowed_roles"] = json.loads(raw_roles) if isinstance(raw_roles, str) else raw_roles
         return folder
-
 
 
     def delete_folder(self, folder_id: str, cascade: bool = True) -> bool:
@@ -1049,14 +960,6 @@ class WorkspaceService:
             "projects": [self._project_row_to_dict(p) for p in projects],
         }
 
-    def is_folder_visible_to_role(self, folder_id: Optional[str], user_role: Optional[Role]) -> bool:
-        if folder_id is None:
-            return True
-        f = self.get_folder(folder_id)
-        if not f:
-            return False
-        return self._is_folder_visible(f, user_role)
-
     # ------------------------------------------------------------------
     # Bootstrap (single query for workspace view)
     # ------------------------------------------------------------------
@@ -1070,68 +973,45 @@ class WorkspaceService:
 
     def get_bootstrap_data(self, user_role: Optional[Role] = None) -> Dict[str, Any]:
         role = user_role or "admin"
-        bypass_visibility = user_role is None
+        params = {"bypass": user_role is None, **folder_visibility_params(role)}
         with self._connect() as conn:
-            row = conn.execute(
-                f"""
-                WITH visible_folders AS (
-                    SELECT f.*
-                    FROM ws_folders f
+            # One snapshot, so the version is the version of these very rows. Plain rows,
+            # not one jsonb_agg: packing thousands of projects into a single value took
+            # Postgres longer than everything else in this read.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            state = conn.execute(
+                "SELECT version FROM ws_workspace_state WHERE id = 1"
+            ).fetchone()
+            folders = conn.execute(
+                f"""SELECT f.* FROM ws_folders f
                     WHERE %(bypass)s OR {folder_visible_sql("f")}
-                ),
-                project_rows AS (
-                    SELECT p.*, r.clone_path AS repo_clone_path, r.url AS repo_url,
+                    ORDER BY f.name""",
+                params,
+            ).fetchall()
+            # Only the columns the workspace shows: each one costs time on every project.
+            projects = conn.execute(
+                f"""SELECT p.id, p.name, p.display_name, p.description, p.relative_path,
+                           p.project_file_rel, p.folder_id, p.registered_at, p.last_modified,
+                           p.thumbnail_rel, p.thumbnail_digest,
+                           r.clone_path AS repo_clone_path, r.url AS repo_url,
                            r.name AS parent_repo, r.import_type,
-                           r.last_synced_at AS repo_last_synced,
-                           f.visibility_mode, f.allowed_roles
+                           r.last_synced_at AS repo_last_synced
                     FROM ws_projects p
                     JOIN ws_repositories r ON r.id = p.repo_id
                     LEFT JOIN ws_folders f ON f.id = p.folder_id
-                    WHERE f.id IS NULL
-                       OR %(bypass)s
-                       OR f.id IN (SELECT id FROM visible_folders)
-                ),
-                folder_counts AS (
-                    SELECT folder_id, COUNT(*) AS cnt
-                    FROM project_rows
-                    WHERE folder_id IS NOT NULL
-                    GROUP BY folder_id
-                )
-                SELECT
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(project_rows) ORDER BY name)
-                         FROM project_rows),
-                        '[]'::jsonb
-                    ) AS projects,
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(visible_folders) ORDER BY name)
-                         FROM visible_folders),
-                        '[]'::jsonb
-                    ) AS folders,
-                    COALESCE(
-                        (SELECT jsonb_agg(to_jsonb(folder_counts))
-                         FROM folder_counts),
-                        '[]'::jsonb
-                    ) AS counts,
-                    COALESCE(
-                        (SELECT version FROM ws_workspace_state WHERE id = 1),
-                        1
-                    ) AS version
-                """,
-                {"bypass": bypass_visibility, **folder_visibility_params(role)},
-            ).fetchone()
-        projects = [
-            self._project_row_to_dict(project)
-            for project in list(row["projects"] or [])
-        ]
+                    WHERE f.id IS NULL OR %(bypass)s OR {folder_visible_sql("f")}
+                    ORDER BY p.name""",
+                params,
+            ).fetchall()
+        counts = Counter(row["folder_id"] for row in projects if row["folder_id"])
         return {
-            "projects": projects,
+            "projects": [self._project_row_to_dict(row) for row in projects],
             "folders": self._build_folder_tree(
-                list(row["folders"] or []),
-                list(row["counts"] or []),
+                folders,
+                [{"folder_id": folder_id, "cnt": count} for folder_id, count in counts.items()],
                 None,
             ),
-            "version": int(row["version"] or 1),
+            "version": int(state["version"] or 1) if state else 1,
         }
 
 

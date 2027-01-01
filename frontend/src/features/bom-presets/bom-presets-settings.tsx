@@ -43,8 +43,13 @@ export function BomPresetsSettings() {
                 return false;
             } finally {
                 // A write refused because the preset changed elsewhere: show what it is now.
-                await read.refresh().catch(() => undefined);
-                setBusy(false);
+                try {
+                    await read.refresh();
+                } catch {
+                    // The list keeps what it last read.
+                } finally {
+                    setBusy(false);
+                }
             }
         },
         [read],

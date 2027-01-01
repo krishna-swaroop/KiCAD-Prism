@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
+import gzip
 import os
 import sys
 import unittest
@@ -322,7 +323,7 @@ class CommentLiveIdleBehaviorTests(unittest.IsolatedAsyncioTestCase):
 class GzipConfigExclusionTests(unittest.TestCase):
     def test_binary_and_zstd_types_are_excluded_from_gzip(self) -> None:
         self.assertIn("application/pdf", GZIP_EXCLUDED_CONTENT_TYPES)
-        self.assertIn("model/gltf-binary", GZIP_EXCLUDED_CONTENT_TYPES)
+        self.assertNotIn("model/gltf-binary", GZIP_EXCLUDED_CONTENT_TYPES)
         self.assertIn("application/zstd", GZIP_EXCLUDED_CONTENT_TYPES)
 
         payload = b"A" * 4096
@@ -341,7 +342,23 @@ class GzipConfigExclusionTests(unittest.TestCase):
         )
         client = TestClient(app)
         headers = {"Accept-Encoding": "gzip"}
-        self.assertIsNone(client.get("/glb", headers=headers).headers.get("content-encoding"))
+        with client.stream("GET", "/glb", headers=headers) as glb_gzip:
+            wire_glb = b"".join(glb_gzip.iter_raw())
+            self.assertEqual(glb_gzip.headers.get("content-encoding"), "gzip")
+            self.assertIn("accept-encoding", (glb_gzip.headers.get("vary") or "").lower())
+            self.assertLess(len(wire_glb), len(payload))
+            self.assertEqual(gzip.decompress(wire_glb), payload)
+
+        with client.stream("GET", "/glb", headers={"Accept-Encoding": "identity"}) as glb_plain:
+            raw_glb = b"".join(glb_plain.iter_raw())
+            self.assertIsNone(glb_plain.headers.get("content-encoding"))
+            self.assertEqual(raw_glb, payload)
+
+        with client.stream("GET", "/glb", headers={"Accept-Encoding": ""}) as glb_no_header:
+            raw_glb_no_header = b"".join(glb_no_header.iter_raw())
+            self.assertIsNone(glb_no_header.headers.get("content-encoding"))
+            self.assertEqual(raw_glb_no_header, payload)
+
         self.assertIsNone(client.get("/zst", headers=headers).headers.get("content-encoding"))
         self.assertEqual(client.get("/json", headers=headers).headers.get("content-encoding"), "gzip")
 

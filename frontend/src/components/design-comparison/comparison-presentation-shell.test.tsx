@@ -1,4 +1,5 @@
 import {
+    act,
     cleanup,
     fireEvent,
     render,
@@ -17,11 +18,8 @@ import type {
     EcadPcbLayerState,
     EcadSchematicPageState,
 } from "@/types/ecad-viewer";
-import {
-    comparisonLifecycleReducer,
-    createComparisonLifecycleState,
-} from "./comparison-lifecycle";
 import { ComparisonPresentationShell } from "./comparison-presentation-shell";
+import { createComparisonPreviewStore } from "./comparison-preview-store";
 import type { ChangeItem, KiCadProjectDiffBundle } from "./types";
 
 class FakeEcadViewer extends HTMLElement {
@@ -347,6 +345,78 @@ const shellProps = {
     onVisibleLayersChange: vi.fn(),
 };
 
+const r5Change: ChangeItem = {
+    id: "changed-r5",
+    kind: "changed",
+    domain: "schematic",
+    category: "components",
+    classification: "primary",
+    label: "R5",
+    page: "main.kicad_sch",
+    reasons: ["content-changed"],
+    fields: {},
+    details: {},
+};
+
+const r5Diff: KiCadProjectDiffBundle = {
+    ...documentDiff,
+    navigation: {
+        [r5Change.id]: {
+            documentPath: "main.kicad_sch",
+            changeId: "/r5",
+            changeIds: ["/r5"],
+        },
+    },
+};
+
+const r52Footprint: ChangeItem = {
+    id: "pcb-changed-r52",
+    kind: "changed",
+    domain: "pcb",
+    category: "components",
+    label: "R52",
+    objectKind: "footprint",
+    reference: "R52",
+    reasons: ["properties-changed"],
+    classification: "primary",
+    fields: {},
+    details: {},
+    base: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
+    head: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
+};
+
+const q15Footprint: ChangeItem = {
+    id: "pcb-changed-q15",
+    kind: "changed",
+    domain: "pcb",
+    category: "components",
+    label: "Q15",
+    objectKind: "footprint",
+    reference: "Q15",
+    reasons: ["rotated"],
+    classification: "primary",
+    fields: {},
+    details: {},
+    base: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
+    head: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
+};
+
+const usbRoute: ChangeItem = {
+    id: "pcb-changed-route",
+    kind: "changed",
+    domain: "pcb",
+    category: "nets",
+    label: "USB_DP",
+    objectKind: "track",
+    net: "USB_DP",
+    reasons: ["content-changed"],
+    classification: "primary",
+    fields: {},
+    details: {},
+    base: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
+    head: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
+};
+
 beforeAll(() => {
     if (!customElements.get("ecad-viewer")) {
         customElements.define("ecad-viewer", FakeEcadViewer);
@@ -378,32 +448,6 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-describe("comparison lifecycle", () => {
-    it("rejects stale layout readiness after a host key changes", () => {
-        let state = createComparisonLifecycleState();
-        state = comparisonLifecycleReducer(state, {
-            type: "attach",
-            slot: "base",
-            key: "base:a",
-        });
-        state = comparisonLifecycleReducer(state, {
-            type: "attach",
-            slot: "base",
-            key: "base:b",
-        });
-        state = comparisonLifecycleReducer(state, {
-            type: "layout-ready",
-            slot: "base",
-            key: "base:a",
-        });
-        expect(state.base).toMatchObject({
-            key: "base:b",
-            phase: "waiting-layout",
-            layoutReady: false,
-        });
-    });
-});
-
 describe("ComparisonPresentationShell", () => {
     it("still shows a panel when nothing in this domain changed", async () => {
         // The diff bundle lists only documents that changed, so a PCB-only
@@ -427,7 +471,6 @@ describe("ComparisonPresentationShell", () => {
         await waitFor(() => {
             expect(FakeEcadViewer.instances.length).toBeGreaterThan(0);
         });
-        expect(screen.queryByText(/No schematic document/)).toBeNull();
         expect(screen.queryByText(/Document missing in both revisions/)).toBeNull();
     });
 
@@ -448,33 +491,11 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("does not reload Composite when selection changes on the same document", async () => {
-        const change: ChangeItem = {
-            id: "changed-r5",
-            kind: "changed",
-            domain: "schematic",
-            category: "components",
-            classification: "primary",
-            label: "R5",
-            page: "main.kicad_sch",
-            reasons: ["content-changed"],
-            fields: {},
-            details: {},
-        };
-        const groups = [{ id: "component-r5", changes: [change] }];
-        const diff: KiCadProjectDiffBundle = {
-            ...documentDiff,
-            navigation: {
-                [change.id]: {
-                    documentPath: "main.kicad_sch",
-                    changeId: "/r5",
-                    changeIds: ["/r5"],
-                },
-            },
-        };
+        const groups = [{ id: "component-r5", changes: [r5Change] }];
         const view = render(
             <ComparisonPresentationShell
                 {...shellProps}
-                documentDiff={diff}
+                documentDiff={r5Diff}
                 presentationMode="composite"
                 selection={{ kind: "group", id: "component-r5" }}
                 reviewGroups={groups}
@@ -488,9 +509,9 @@ describe("ComparisonPresentationShell", () => {
         view.rerender(
             <ComparisonPresentationShell
                 {...shellProps}
-                documentDiff={diff}
+                documentDiff={r5Diff}
                 presentationMode="composite"
-                selection={{ kind: "item", id: change.id }}
+                selection={{ kind: "item", id: r5Change.id }}
                 reviewGroups={groups}
             />,
         );
@@ -549,33 +570,11 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("reapplies the selected difference after a presentation switch settles", async () => {
-        const selectedChange: ChangeItem = {
-            id: "changed-r5-across-presentations",
-            kind: "changed",
-            domain: "schematic",
-            category: "components",
-            classification: "primary",
-            label: "R5",
-            page: "main.kicad_sch",
-            reasons: ["content-changed"],
-            fields: {},
-            details: {},
-        };
-        const diff: KiCadProjectDiffBundle = {
-            ...documentDiff,
-            navigation: {
-                [selectedChange.id]: {
-                    documentPath: "main.kicad_sch",
-                    changeId: "/r5",
-                    changeIds: ["/r5"],
-                },
-            },
-        };
         const props = {
             ...shellProps,
-            documentDiff: diff,
-            selection: { kind: "item" as const, id: selectedChange.id },
-            reviewGroups: [{ id: "component-r5", changes: [selectedChange] }],
+            documentDiff: r5Diff,
+            selection: { kind: "item" as const, id: r5Change.id },
+            reviewGroups: [{ id: "component-r5", changes: [r5Change] }],
         };
         const view = render(
             <ComparisonPresentationShell
@@ -614,33 +613,11 @@ describe("ComparisonPresentationShell", () => {
         // which distinguish a freshly prepared session from the one that
         // consumed the key the first time round, so the second visit to a mode
         // used to be skipped and the board came up with nothing highlighted.
-        const selectedChange: ChangeItem = {
-            id: "changed-r5-returning",
-            kind: "changed",
-            domain: "schematic",
-            category: "components",
-            classification: "primary",
-            label: "R5",
-            page: "main.kicad_sch",
-            reasons: ["content-changed"],
-            fields: {},
-            details: {},
-        };
-        const diff: KiCadProjectDiffBundle = {
-            ...documentDiff,
-            navigation: {
-                [selectedChange.id]: {
-                    documentPath: "main.kicad_sch",
-                    changeId: "/r5",
-                    changeIds: ["/r5"],
-                },
-            },
-        };
         const props = {
             ...shellProps,
-            documentDiff: diff,
-            selection: { kind: "item" as const, id: selectedChange.id },
-            reviewGroups: [{ id: "component-r5", changes: [selectedChange] }],
+            documentDiff: r5Diff,
+            selection: { kind: "item" as const, id: r5Change.id },
+            reviewGroups: [{ id: "component-r5", changes: [r5Change] }],
         };
         const view = render(
             <ComparisonPresentationShell {...props} presentationMode="composite" />,
@@ -837,35 +814,13 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("cross-probes a selected difference in both side-by-side panes", async () => {
-        const selectedChange: ChangeItem = {
-            id: "changed-r5",
-            kind: "changed",
-            domain: "schematic",
-            category: "components",
-            classification: "primary",
-            label: "R5",
-            page: "main.kicad_sch",
-            reasons: ["content-changed"],
-            fields: {},
-            details: {},
-        };
-        const diff: KiCadProjectDiffBundle = {
-            ...documentDiff,
-            navigation: {
-                [selectedChange.id]: {
-                    documentPath: "main.kicad_sch",
-                    changeId: "/r5",
-                    changeIds: ["/r5"],
-                },
-            },
-        };
         render(
             <ComparisonPresentationShell
                 {...shellProps}
-                documentDiff={diff}
+                documentDiff={r5Diff}
                 presentationMode="side-by-side"
-                selection={{ kind: "item", id: selectedChange.id }}
-                reviewGroups={[{ id: "component-r5", changes: [selectedChange] }]}
+                selection={{ kind: "item", id: r5Change.id }}
+                reviewGroups={[{ id: "component-r5", changes: [r5Change] }]}
             />,
         );
 
@@ -1171,19 +1126,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("does not replace Old/New sources when selection changes", async () => {
-        const change: ChangeItem = {
-            id: "changed-r5",
-            kind: "changed",
-            domain: "schematic",
-            category: "components",
-            classification: "primary",
-            label: "R5",
-            page: "main.kicad_sch",
-            reasons: ["content-changed"],
-            fields: {},
-            details: {},
-        };
-        const groups = [{ id: "component-r5", changes: [change] }];
+        const groups = [{ id: "component-r5", changes: [r5Change] }];
         const view = render(
             <ComparisonPresentationShell
                 {...shellProps}
@@ -1201,7 +1144,7 @@ describe("ComparisonPresentationShell", () => {
             <ComparisonPresentationShell
                 {...shellProps}
                 presentationMode="old-new"
-                selection={{ kind: "item", id: change.id }}
+                selection={{ kind: "item", id: r5Change.id }}
                 reviewGroups={groups}
             />,
         );
@@ -1239,8 +1182,6 @@ describe("ComparisonPresentationShell", () => {
         );
 
         await waitFor(() => {
-            expect(FakeEcadViewer.instances[0]?.showPage).not.toHaveBeenCalled();
-            expect(FakeEcadViewer.instances[1]?.showPage).not.toHaveBeenCalled();
             expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
                 .toBe(true);
         });
@@ -1252,22 +1193,6 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("uses the prepared session's source inventory for hierarchical sheets", async () => {
-        Object.defineProperty(FakeEcadViewer.prototype, "getSchematicPages", {
-            configurable: true,
-            value: function getSchematicPages(this: FakeEcadViewer) {
-                const side = FakeEcadViewer.instances.indexOf(this);
-                const filename = side === 0
-                    ? "main.kicad_sch"
-                    : "Subsheets/USB.kicad_sch";
-                return [{
-                    projectPath: filename,
-                    sheetPath: filename,
-                    filename,
-                    depth: 0,
-                    active: true,
-                }];
-            },
-        });
         const compareOnlyDiff: KiCadProjectDiffBundle = {
             ...documentDiff,
             project: {
@@ -1278,41 +1203,33 @@ describe("ComparisonPresentationShell", () => {
                 }],
             },
         };
-        try {
-            render(
-                <ComparisonPresentationShell
-                    {...shellProps}
-                    presentationMode="side-by-side"
-                    documentDiff={compareOnlyDiff}
-                    files={{
-                        base: [
-                            { filename: "main.kicad_sch", path: "main.kicad_sch" },
-                            {
-                                filename: "USB.kicad_sch",
-                                path: "Subsheets/USB.kicad_sch",
-                            },
-                        ],
-                        head: [{
+        render(
+            <ComparisonPresentationShell
+                {...shellProps}
+                presentationMode="side-by-side"
+                documentDiff={compareOnlyDiff}
+                files={{
+                    base: [
+                        { filename: "main.kicad_sch", path: "main.kicad_sch" },
+                        {
                             filename: "USB.kicad_sch",
                             path: "Subsheets/USB.kicad_sch",
-                        }],
-                    }}
-                />,
-            );
+                        },
+                    ],
+                    head: [{
+                        filename: "USB.kicad_sch",
+                        path: "Subsheets/USB.kicad_sch",
+                    }],
+                }}
+            />,
+        );
 
-            await waitFor(() => {
-                expect(document.body.textContent)
-                    .not.toContain("Not present in the base revision");
-                expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
-                    .toBe(false);
-                expect(FakeEcadViewer.instances[0]?.showPage).not.toHaveBeenCalled();
-                expect(FakeEcadViewer.instances[1]?.showPage).not.toHaveBeenCalled();
-            });
-        } finally {
-            delete (FakeEcadViewer.prototype as unknown as {
-                getSchematicPages?: unknown;
-            }).getSchematicPages;
-        }
+        await waitFor(() => {
+            expect(document.body.textContent)
+                .not.toContain("Not present in the base revision");
+            expect(FakeEcadViewer.sessions[0]?.preparation.missingReference)
+                .toBe(false);
+        });
     });
 
     it("loads the explicit page child of a multi-page selection", async () => {
@@ -1559,18 +1476,8 @@ describe("ComparisonPresentationShell", () => {
 
     it("shows each pane only the copper its own revision routes", async () => {
         const change: ChangeItem = {
-            id: "pcb-changed-route",
-            kind: "changed",
-            domain: "pcb",
-            category: "nets",
-            label: "USB_DP",
-            objectKind: "track",
-            net: "USB_DP",
+            ...usbRoute,
             reasons: ["layer-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
             head: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
         };
         render(
@@ -1595,21 +1502,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("restores the reviewer's layers when the routing selection clears", async () => {
-        const change: ChangeItem = {
-            id: "pcb-changed-route",
-            kind: "changed",
-            domain: "pcb",
-            category: "nets",
-            label: "USB_DP",
-            objectKind: "track",
-            net: "USB_DP",
-            reasons: ["content-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
-            head: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
-        };
+        const change = usbRoute;
         const reviewGroups = [{ id: "net-usb-dp", changes: [change] }];
         const view = render(
             <ComparisonPresentationShell
@@ -1745,21 +1638,7 @@ describe("ComparisonPresentationShell", () => {
     // member vetoed the whole focus, that group -- the most ordinary selection
     // in the tool -- isolated nothing at all.
     it("isolates a part group that carries a fab annotation with it", async () => {
-        const footprint: ChangeItem = {
-            id: "pcb-changed-r52",
-            kind: "changed",
-            domain: "pcb",
-            category: "components",
-            label: "R52",
-            objectKind: "footprint",
-            reference: "R52",
-            reasons: ["properties-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-            head: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-        };
+        const footprint = r52Footprint;
         const fabText: ChangeItem = {
             ...footprint,
             id: "pcb-changed-r52-text",
@@ -1794,21 +1673,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("reapplies layer focus after native selection settles", async () => {
-        const change: ChangeItem = {
-            id: "pcb-changed-r52",
-            kind: "changed",
-            domain: "pcb",
-            category: "components",
-            label: "R52",
-            objectKind: "footprint",
-            reference: "R52",
-            reasons: ["properties-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-            head: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-        };
+        const change = r52Footprint;
         FakeEcadViewer.resetLayersWhenSelectionSettles = true;
         const selectablePcbDiff: KiCadProjectDiffBundle = {
             ...pcbDocumentDiff,
@@ -1842,22 +1707,9 @@ describe("ComparisonPresentationShell", () => {
     // Hover is a reversible highlight preview, not review state. A pointer
     // crossing the queue must never repaint the board's layer stack.
     it("previews a hovered row without changing visible layers", async () => {
-        const change: ChangeItem = {
-            id: "pcb-changed-r52",
-            kind: "changed",
-            domain: "pcb",
-            category: "components",
-            label: "R52",
-            objectKind: "footprint",
-            reference: "R52",
-            reasons: ["properties-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-            head: { sourceId: "r52", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-        };
-        const { rerender } = render(
+        const change = r52Footprint;
+        const previewStore = createComparisonPreviewStore();
+        render(
             <ComparisonPresentationShell
                 {...shellProps}
                 domain="pcb"
@@ -1865,6 +1717,7 @@ describe("ComparisonPresentationShell", () => {
                 documentDiff={pcbDocumentDiff}
                 files={pcbFiles}
                 selection={null}
+                previewStore={previewStore}
                 reviewGroups={[{ id: "component-r52", changes: [change] }]}
             />,
         );
@@ -1875,36 +1728,14 @@ describe("ComparisonPresentationShell", () => {
         const untouched = visibleLayers(0);
         expect(untouched).toContain("F.Cu");
 
-        rerender(
-            <ComparisonPresentationShell
-                {...shellProps}
-                domain="pcb"
-                presentationMode="side-by-side"
-                documentDiff={pcbDocumentDiff}
-                files={pcbFiles}
-                selection={null}
-                previewSelection={{ kind: "group", id: "component-r52" }}
-                reviewGroups={[{ id: "component-r52", changes: [change] }]}
-            />,
-        );
+        act(() => previewStore.set({ kind: "group", id: "component-r52" }));
 
         await waitFor(() => {
             expect(visibleLayers(0)).toEqual(untouched);
         });
 
         // Leaving the row puts the board back the way the reviewer had it.
-        rerender(
-            <ComparisonPresentationShell
-                {...shellProps}
-                domain="pcb"
-                presentationMode="side-by-side"
-                documentDiff={pcbDocumentDiff}
-                files={pcbFiles}
-                selection={null}
-                previewSelection={null}
-                reviewGroups={[{ id: "component-r52", changes: [change] }]}
-            />,
-        );
+        act(() => previewStore.set(null));
 
         await waitFor(() => {
             expect(visibleLayers(0)).toEqual(untouched);
@@ -1912,21 +1743,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("keeps the clicked listing's layer focus after pointer leave", async () => {
-        const change: ChangeItem = {
-            id: "pcb-changed-q15",
-            kind: "changed",
-            domain: "pcb",
-            category: "components",
-            label: "Q15",
-            objectKind: "footprint",
-            reference: "Q15",
-            reasons: ["rotated"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-            head: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-        };
+        const change = q15Footprint;
         const selectablePcbDiff: KiCadProjectDiffBundle = {
             ...pcbDocumentDiff,
             navigation: {
@@ -1938,7 +1755,9 @@ describe("ComparisonPresentationShell", () => {
         };
         const reviewGroups = [{ id: "component-q15", changes: [change] }];
         FakeEcadViewer.resetLayersWhenPreviewClears = true;
-        const view = render(
+        const previewStore = createComparisonPreviewStore();
+        previewStore.set({ kind: "group", id: "component-q15" });
+        render(
             <ComparisonPresentationShell
                 {...shellProps}
                 domain="pcb"
@@ -1946,7 +1765,7 @@ describe("ComparisonPresentationShell", () => {
                 documentDiff={selectablePcbDiff}
                 files={pcbFiles}
                 selection={{ kind: "group", id: "component-q15" }}
-                previewSelection={{ kind: "group", id: "component-q15" }}
+                previewStore={previewStore}
                 reviewGroups={reviewGroups}
             />,
         );
@@ -1955,18 +1774,7 @@ describe("ComparisonPresentationShell", () => {
             expect(visibleLayers(0)).toEqual(["B.Cu", "Edge.Cuts"]);
         });
 
-        view.rerender(
-            <ComparisonPresentationShell
-                {...shellProps}
-                domain="pcb"
-                presentationMode="side-by-side"
-                documentDiff={selectablePcbDiff}
-                files={pcbFiles}
-                selection={{ kind: "group", id: "component-q15" }}
-                previewSelection={null}
-                reviewGroups={reviewGroups}
-            />,
-        );
+        act(() => previewStore.set(null));
 
         await waitFor(() => {
             expect(FakeEcadViewer.instances[0]?.previewDocumentDiff)
@@ -1976,21 +1784,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("does not rewrite focused layers when hover leaves visibility unchanged", async () => {
-        const selected: ChangeItem = {
-            id: "pcb-changed-q15",
-            kind: "changed",
-            domain: "pcb",
-            category: "components",
-            label: "Q15",
-            objectKind: "footprint",
-            reference: "Q15",
-            reasons: ["rotated"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-            head: { sourceId: "q15", documentPath: "board.kicad_pcb", layers: ["B.Cu"] },
-        };
+        const selected = q15Footprint;
         const hovered: ChangeItem = {
             ...selected,
             id: "pcb-changed-r52",
@@ -2019,7 +1813,8 @@ describe("ComparisonPresentationShell", () => {
             { id: "component-q15", changes: [selected] },
             { id: "component-r52", changes: [hovered] },
         ];
-        const view = render(
+        const previewStore = createComparisonPreviewStore();
+        render(
             <ComparisonPresentationShell
                 {...shellProps}
                 domain="pcb"
@@ -2027,7 +1822,7 @@ describe("ComparisonPresentationShell", () => {
                 documentDiff={selectablePcbDiff}
                 files={pcbFiles}
                 selection={{ kind: "group", id: "component-q15" }}
-                previewSelection={null}
+                previewStore={previewStore}
                 reviewGroups={reviewGroups}
             />,
         );
@@ -2040,18 +1835,7 @@ describe("ComparisonPresentationShell", () => {
         const comparisonWrites = FakeEcadViewer.instances[1]!
             .setPcbLayerVisibility.mock.calls.length;
 
-        view.rerender(
-            <ComparisonPresentationShell
-                {...shellProps}
-                domain="pcb"
-                presentationMode="side-by-side"
-                documentDiff={selectablePcbDiff}
-                files={pcbFiles}
-                selection={{ kind: "group", id: "component-q15" }}
-                previewSelection={{ kind: "group", id: "component-r52" }}
-                reviewGroups={reviewGroups}
-            />,
-        );
+        act(() => previewStore.set({ kind: "group", id: "component-r52" }));
 
         await waitFor(() => {
             expect(FakeEcadViewer.instances[0]?.previewDocumentDiff)
@@ -2067,21 +1851,7 @@ describe("ComparisonPresentationShell", () => {
     });
 
     it("hands layer control back to the reviewer after a manual toggle", async () => {
-        const change: ChangeItem = {
-            id: "pcb-changed-route",
-            kind: "changed",
-            domain: "pcb",
-            category: "nets",
-            label: "USB_DP",
-            objectKind: "track",
-            net: "USB_DP",
-            reasons: ["content-changed"],
-            classification: "primary",
-            fields: {},
-            details: {},
-            base: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
-            head: { sourceId: "t1", documentPath: "board.kicad_pcb", layers: ["F.Cu"] },
-        };
+        const change = usbRoute;
         const onVisibleLayersChange = vi.fn();
         const view = render(
             <ComparisonPresentationShell

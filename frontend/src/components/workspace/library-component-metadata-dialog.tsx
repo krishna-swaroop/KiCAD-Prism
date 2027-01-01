@@ -64,7 +64,7 @@ export function MetadataEditDialog({
   const [fields, setFields] = useState<CatalogMetadataField[] | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState(session.component.name ?? "");
-  const [nameTouched, setNameTouched] = useState(false);
+  const nameTouched = useRef(false);
   const [unknownExtrasJson, setUnknownExtrasJson] = useState("{}");
   const [changeSummary, setChangeSummary] = useState("Update component metadata");
   const [loadError, setLoadError] = useState("");
@@ -117,7 +117,7 @@ export function MetadataEditDialog({
         unknownExtras: parsed.extras,
         changeSummary,
       });
-      if (nameTouched) patch.name = name.trim();
+      if (nameTouched.current) patch.name = name.trim();
       await patchComponent(session.componentId, patch, session.expectedRevisionId);
       if (!aliveRef.current) return;
       toast.success("Metadata saved as a new revision.");
@@ -161,7 +161,7 @@ export function MetadataEditDialog({
                   : "Leave blank to use the manufacturer part number"}
                 onChange={(event) => {
                   setName(event.target.value);
-                  setNameTouched(true);
+                  nameTouched.current = true;
                 }}
               />
             </div>

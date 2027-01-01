@@ -38,8 +38,6 @@ import {
     ConnectorOfflineCard,
 } from "./connector-settings-parts";
 
-export { connectorWebhookPublicUrl } from "./connector-delivery-settings";
-
 export type ConnectorSettingsPhase = "loading" | "ready" | "empty" | "forbidden" | "offline" | "revoked";
 
 /** Code hosts that share the connector editor. */
@@ -97,8 +95,6 @@ const EMPTY_CREDENTIALS: ConnectorCredentialFields = {
     oauthClientId: "",
     oauthClientSecret: "",
 };
-
-export { credentialRotationHint } from "./connector-installation-settings";
 
 export function describeConnectorSettingsError(error: unknown, fallback = "Connector request failed"): string {
     if (error instanceof TrackerApiError) {

@@ -37,8 +37,8 @@ Schematic (not possible on any current KiCad, verified against 10.0.4)
     implementation here should talk the raw commands, not that wrapper.)
 
     Rather than ship a row that throws on first click, schematic rows are simply
-    not clickable. When eeschema ships the handlers,
-    schematic_probe_available() is the single place to flip.
+    not clickable (see dialog.py). That is what to change when eeschema ships the
+    handlers.
 """
 
 from __future__ import annotations
@@ -48,21 +48,6 @@ import pcbnew
 
 class ProbeError(Exception):
     """Cross-probe couldn't be done, with a reason worth showing the user."""
-
-
-def kicad_version() -> tuple[int, ...]:
-    """(major, minor) of the running KiCad."""
-    raw = pcbnew.GetBuildVersion()  # e.g. "8.0.7" or "9.0.1-rc1"
-    parts = []
-    for chunk in raw.lstrip("v").split(".")[:2]:
-        digits = ""
-        for ch in chunk:
-            if ch.isdigit():
-                digits += ch
-            else:
-                break
-        parts.append(int(digits) if digits else 0)
-    return tuple(parts)
 
 
 # -- PCB ------------------------------------------------------------------
@@ -147,47 +132,9 @@ def probe_pcb(item_id: str, reference: str = "") -> None:
         ) from exc
 
 
-# -- Schematic ------------------------------------------------------------
-
-
-def schematic_probe_available() -> bool:
-    """Can we select a symbol in eeschema?
-
-    No, not on any KiCad released so far, so this returns False everywhere. It's a
-    function rather than a constant so the dialog asks the question instead of
-    hard-coding the answer, and so there is exactly one place to flip when eeschema
-    ships the handlers.
-
-    See the module docstring for the evidence. The short version: the selection
-    commands ARE generic and DO name schematic documents, but sending them at a
-    live schematic on KiCad 10.0.4 returns "no handler available", while the same
-    commands against the open PCB succeed. eeschema hasn't implemented them.
-    """
-    return False
-
-
-def probe_schematic(item_id: str, reference: str = "") -> None:
-    """Would select a symbol in eeschema, if any KiCad API allowed it."""
-    version = ".".join(str(n) for n in kicad_version())
-    if kicad_version() < (9,):
-        raise ProbeError(
-            "KiCad %s has no Python API for the schematic editor, so the plugin "
-            "can't jump to a symbol here.\n\n"
-            "Board items still cross-probe normally." % version
-        )
-    raise ProbeError(
-        "KiCad %s's schematic editor doesn't answer the API's selection commands "
-        "yet, it replies 'no handler available', while the same commands work on "
-        "the board. So the plugin can't jump to a symbol.\n\n"
-        "Board items still cross-probe normally." % version
-    )
-
-
 def probe(kind: str, item_id: str, reference: str = "") -> None:
     """Cross-probe a change row into the right KiCad editor."""
     if kind == "pcb":
         probe_pcb(item_id, reference)
-    elif kind == "sch":
-        probe_schematic(item_id, reference)
     else:
         raise ProbeError("That change isn't something KiCad can jump to.")

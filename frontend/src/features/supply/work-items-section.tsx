@@ -1,12 +1,12 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { CollapsibleSection } from "./collapsible-section";
+import { LoadError } from "./load-error";
 import { formatAgo } from "./supply-format";
 import { ReadFailed } from "./read-failed";
 import { useLoaded } from "./use-loaded";
@@ -42,12 +42,7 @@ export function WorkItemsSection({ email, canFollow, canDecide }: { email: strin
         ))}
       </div>
       {loaded.status === "error" ? (
-        <Alert variant="destructive" className="mx-3 mb-2 w-auto">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {loaded.error}
-            <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={loaded.error} onRetry={loaded.retry} className="mx-3 mb-2 w-auto" />
       ) : null}
       <ul className="divide-y">
         {items.map((item) => (

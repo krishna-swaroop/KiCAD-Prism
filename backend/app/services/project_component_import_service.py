@@ -4,6 +4,8 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from app.services import project_service, semantic_index_service
 from app.services.catalog.field_rules import missing_metadata_findings
 from app.services.catalog.metadata_normalization import is_reserved_stamp_key
 from app.services.component_catalog_service import catalog_service
+from app.services.job_runtime import JobCancelled, LostJobLease, RetryableJobError
 from app.services.project_component_asset_extractor import (
     ContentAddressedAssetStager,
     footprint_land_pattern,
@@ -461,7 +464,25 @@ def _bundle_asset_index(
     return ProjectBundleAssetIndex(read, stager=stager)
 
 
-def run_project_import_session(session_id: str) -> None:
+@dataclass(frozen=True)
+class ScanProgress:
+    """How far a session's scan is, before ``project_name`` is read."""
+
+    projects_scanned: int
+    projects_total: int
+    proposals_so_far: int
+    project_name: str
+
+
+def run_project_import_session(
+    session_id: str, *, progress_callback: Callable[[ScanProgress], None] | None = None
+) -> None:
+    """Scan the session's projects and stage their proposals.
+
+    ``progress_callback`` is called before each project. The job errors it
+    raises (cancelled, lease lost, worker restarting) stop the scan and reach
+    the caller; the job's outcome then settles the session.
+    """
     session = catalog_service.get_project_import_session(session_id)
     if not session:
         return
@@ -474,10 +495,20 @@ def run_project_import_session(session_id: str) -> None:
         stager = ContentAddressedAssetStager(
             catalog_service.store_root / "imports" / session_id / "assets"
         )
-        for project_id in session.get("project_ids") or []:
+        project_ids = list(session.get("project_ids") or [])
+        for index, project_id in enumerate(project_ids):
             project = project_service.get_project_by_id(str(project_id))
             if not project:
                 raise ValueError(f"Project not found while scanning: {project_id}")
+            if progress_callback is not None:
+                progress_callback(
+                    ScanProgress(
+                        projects_scanned=index,
+                        projects_total=len(project_ids),
+                        proposals_so_far=len(grouped),
+                        project_name=str(project.get("display_name") or project.get("name") or project_id),
+                    )
+                )
             source_revision = str((session.get("project_revisions") or {}).get(project_id) or "")
             semantic_index = semantic_index_service.get_index(project, source_revision or None)
             components = list(semantic_index.get("components") or [])
@@ -497,6 +528,7 @@ def run_project_import_session(session_id: str) -> None:
                 stager,
                 requested_by=str(session.get("created_by") or ""),
             )
+            asset_index.normalize_footprints(components)
             for component in components:
                 assets, findings, resolved = asset_index.extract_component_assets(component)
                 candidate = _proposal(
@@ -522,6 +554,8 @@ def run_project_import_session(session_id: str) -> None:
         # The bundle is building and was queued by the read. The catalog job
         # retries; the session stays in scanning rather than failing.
         catalog_service.update_project_import_session(session_id, status="scanning")
+        raise
+    except (JobCancelled, LostJobLease, RetryableJobError):
         raise
     except Exception as exc:
         logger.exception("Project component import session %s failed", session_id)

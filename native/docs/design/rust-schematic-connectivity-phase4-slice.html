@@ -73,16 +73,11 @@
   coordinate receive deterministic virtual coordinates, as in the Python
   compiler.</p>
 
-  <p><code>build_schematic_occurrence_nets</code> now turns each accepted
-  occurrence-local wire subgraph into a deterministic native local-net record.
-  It applies KiCad's global/power/local path scoping, net-name escaping,
+  <p>Naming one wire subgraph applies KiCad's global/power/local path scoping, net-name escaping,
   isolated/no-connect rules, high- versus low-quality pin selection, duplicate
-  shown-name disambiguation, multi-unit reference suffixes, weak sheet-pin
-  suffixing, sequential codes, and reference/pin terminal ordering. Terminals
-  retain placed-pin source identity and the same visible-pin or parent-symbol
-  render target selected by Python. A configurable subpart policy supports the
-  project-level letter, digit, and separator conventions without coupling this
-  local compiler to a generic project tree.</p>
+  shown-name disambiguation, and multi-unit reference suffixes. A configurable
+  subpart policy supports the project-level letter, digit, and separator
+  conventions.</p>
 
   <p><code>build_schematic_scalar_design_nets</code> now compiles every realized
   occurrence once and performs the first design-wide connectivity pass with a

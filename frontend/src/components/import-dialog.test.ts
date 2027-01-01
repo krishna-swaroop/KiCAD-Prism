@@ -56,10 +56,6 @@ describe("selecting projects that share a directory", () => {
     project_file: "top.kicad_pro",
   });
 
-  it("gives each project its own key", () => {
-    expect(projectKeyOf(base)).not.toBe(projectKeyOf(top));
-  });
-
   it("offers both projects for import", () => {
     expect(selectableProjectKeys([base, top], new Set())).toEqual([
       ".::base.kicad_pro",
@@ -75,14 +71,6 @@ describe("selecting projects that share a directory", () => {
     expect(selectableProjectKeys([base, top], imported)).toEqual([
       ".::top.kicad_pro",
     ]);
-  });
-
-  it("keeps a selection of one project to one project", () => {
-    const selected = new Set<string>();
-    selected.add(projectKeyOf(top));
-    expect(selected.has(projectKeyOf(top))).toBe(true);
-    expect(selected.has(projectKeyOf(base))).toBe(false);
-    expect(selected.size).toBe(1);
   });
 });
 

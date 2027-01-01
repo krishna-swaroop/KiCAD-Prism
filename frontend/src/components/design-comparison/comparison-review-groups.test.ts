@@ -965,7 +965,7 @@ describe("copper grouped by conductor across a net rename", () => {
         expect(groups.map((group) => group.changes.length).sort()).toEqual([1, 1]);
     });
 
-    it("survives a rename chain without looping", () => {
+    it("does not chain-alias distinct conductors when a net appears on both sides", () => {
         const groups = groupChanges([
             copper({
                 id: "a",
@@ -983,7 +983,114 @@ describe("copper grouped by conductor across a net rename", () => {
             }),
         ]);
 
-        expect(groups).toHaveLength(1);
-        expect(groups[0]!.changes).toHaveLength(2);
+        expect(groups.map((group) => [group.label, group.changes.map((c) => c.id)])).toEqual([
+            ["A → B routing", ["b"]],
+            ["B → C routing", ["a"]],
+        ]);
+    });
+
+    it("does not alias unrelated added or removed copper when a single track is reassigned between existing nets", () => {
+        // One track moved GND -> VCC while VCC already existed (removed track)
+        // and GND still survives (added track). Unrelated VCC additions must
+        // stay in "VCC routing", never aliased into GND.
+        const groups = groupChanges([
+            copper({
+                id: "reassigned",
+                kind: "changed",
+                net: "VCC",
+                reasons: ["net-changed"],
+                fields: { Net: { old: "GND", new: "VCC" } },
+            }),
+            copper({
+                id: "vcc-removed",
+                kind: "removed",
+                net: "VCC",
+                reasons: ["object-removed"],
+            }),
+            copper({
+                id: "vcc-added",
+                kind: "added",
+                net: "VCC",
+                reasons: ["object-added"],
+            }),
+            copper({
+                id: "gnd-added",
+                kind: "added",
+                net: "GND",
+                reasons: ["object-added"],
+            }),
+        ]);
+
+        const vccGroup = groups.find((group) => group.label === "VCC routing");
+        expect(vccGroup).toBeDefined();
+        expect(vccGroup!.changes.map((c) => c.id).sort()).toEqual([
+            "vcc-added",
+            "vcc-removed",
+        ]);
+        const gndGroup = groups.find((group) => group.id === "pcb:nets:net:GND");
+        expect(gndGroup).toBeDefined();
+        expect(gndGroup!.changes.map((c) => c.id).sort()).toEqual([
+            "gnd-added",
+            "reassigned",
+        ]);
+    });
+
+    it("does not alias a net when multiple old nets transition to it", () => {
+        const groups = groupChanges([
+            copper({
+                id: "vbus",
+                kind: "changed",
+                net: "VCC",
+                reasons: ["net-changed"],
+                fields: { Net: { old: "VBUS", new: "VCC" } },
+            }),
+            copper({
+                id: "v5",
+                kind: "changed",
+                net: "VCC",
+                reasons: ["net-changed"],
+                fields: { Net: { old: "V5", new: "VCC" } },
+            }),
+            copper({
+                id: "vcc-added",
+                kind: "added",
+                net: "VCC",
+                reasons: ["object-added"],
+            }),
+        ]);
+
+        expect(groups.map((group) => [group.label, group.changes.map((c) => c.id)])).toEqual([
+            ["V5 → VCC routing", ["v5"]],
+            ["VBUS → VCC routing", ["vbus"]],
+            ["VCC routing", ["vcc-added"]],
+        ]);
+    });
+
+    it("does not alias when old net survives on an unchanged-net PCB object or net swap", () => {
+        const groups = groupChanges([
+            copper({
+                id: "reassigned",
+                kind: "changed",
+                net: "VCC",
+                reasons: ["net-changed"],
+                fields: { Net: { old: "GND", new: "VCC" } },
+            }),
+            copper({
+                id: "gnd-moved",
+                kind: "changed",
+                net: "GND",
+                reasons: ["moved"],
+            }),
+            copper({
+                id: "vcc-added",
+                kind: "added",
+                net: "VCC",
+                reasons: ["object-added"],
+            }),
+        ]);
+
+        expect(groups.find((group) => group.label === "VCC routing")?.changes.map((c) => c.id)).toEqual([
+            "vcc-added",
+        ]);
     });
 });

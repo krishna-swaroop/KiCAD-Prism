@@ -75,6 +75,46 @@ class RunStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def for_signoff(self, project_id: str, setup_id: str, commit: Optional[str] = None) -> list[dict[str, Any]]:
+        """Per analysis of a setup, its newest run that is going, that failed and that succeeded, newest first.
+
+        With ``commit``, the newest succeeded runs that solved it. Results come
+        without their curves and files, which sign-off does not read.
+        """
+
+        solved = "" if commit is None else "AND status = 'succeeded' AND COALESCE(solved_commit, source_commit) = %s"
+        params = (project_id, setup_id) if commit is None else (project_id, setup_id, commit)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT ON (analysis_id, state) {_SUMMARY_COLUMNS}, setup_document,
+                       result - 'fields' - 'artifacts' - 'realization' AS result
+                  FROM (SELECT *, CASE WHEN status IN ('succeeded', 'failed') THEN status ELSE 'going' END AS state
+                          FROM ws_sim_runs
+                         WHERE project_id = %s AND setup_id = %s AND parent_run_id IS NULL AND status <> 'cancelled' {solved}) runs
+                 ORDER BY analysis_id, state, created_at DESC
+                """,
+                params,
+            ).fetchall()
+        return sorted((dict(row) for row in rows), key=lambda row: row["created_at"], reverse=True)
+
+    def solved_revisions(self, project_id: str) -> list[dict[str, Any]]:
+        """Each setup and commit with results, how many analyses, and when the last ran; newest first."""
+
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT run.setup_id, setup.name, COALESCE(run.solved_commit, run.source_commit) AS commit,
+                       COUNT(DISTINCT run.analysis_id) AS analyses, MAX(run.updated_at) AS ran_at
+                  FROM ws_sim_runs run JOIN ws_sim_setups setup ON setup.setup_id = run.setup_id AND setup.project_id = run.project_id
+                 WHERE run.project_id = %s AND run.parent_run_id IS NULL AND run.status = 'succeeded'
+                 GROUP BY run.setup_id, setup.name, COALESCE(run.solved_commit, run.source_commit)
+                 ORDER BY MAX(run.updated_at) DESC
+                """,
+                (project_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def children(self, run_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -97,9 +137,10 @@ class RunStore:
     def prune(self, *, keep_succeeded: int) -> list[str]:
         """Delete runs past retention; returns their ids.
 
-        The newest ``keep_succeeded`` succeeded runs of each setup (and of each
-        run's children) are kept indefinitely; older succeeded runs go. Failed and cancelled runs go,
-        except a setup's newest run, whose message the Studio shows until a
+        The newest ``keep_succeeded`` succeeded runs of each analysis of a setup (and of each
+        run's children) are kept indefinitely; older succeeded runs go. Per analysis, because
+        sign-off reads the latest run of every one. Failed and cancelled runs go,
+        except an analysis's newest run, whose message the Studio shows until a
         newer run replaces it. Runs still queued or running are never touched.
         """
 
@@ -109,10 +150,10 @@ class RunStore:
                 WITH ranked AS (
                     SELECT run_id, status,
                            ROW_NUMBER() OVER (
-                               PARTITION BY project_id, setup_id, parent_run_id ORDER BY created_at DESC
+                               PARTITION BY project_id, setup_id, analysis_id, parent_run_id ORDER BY created_at DESC
                            ) AS newest,
                            ROW_NUMBER() OVER (
-                               PARTITION BY project_id, setup_id, parent_run_id, status = 'succeeded'
+                               PARTITION BY project_id, setup_id, analysis_id, parent_run_id, status = 'succeeded'
                                ORDER BY created_at DESC
                            ) AS newest_of_kind
                     FROM ws_sim_runs

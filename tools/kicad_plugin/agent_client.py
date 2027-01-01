@@ -414,8 +414,5 @@ class AgentClient:
         """
         return self._call("POST", "/signout", {})
 
-    def restart(self):
-        return self._call("POST", "/restart", {})
-
     def quit(self):
         return self._call("POST", "/quit", {})

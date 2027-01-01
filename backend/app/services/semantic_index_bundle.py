@@ -43,13 +43,33 @@ class ArtifactFile(tuple):
 
     generator: str
     headers: dict[str, str]
+    archive_path: Path | None
+    archive_stamp: tuple[int, int, int] | None
+    manifest_sha256: str
+    archive_revision_key: str
+    aliased: bool
 
     def __new__(
-        cls, path: Path, revision_key: str, generator: str, headers: dict[str, str] | None = None
+        cls,
+        path: Path,
+        revision_key: str,
+        generator: str,
+        headers: dict[str, str] | None = None,
+        *,
+        archive_path: Path | None = None,
+        archive_stamp: tuple[int, int, int] | None = None,
+        manifest_sha256: str = "",
+        archive_revision_key: str = "",
+        aliased: bool = False,
     ) -> Self:
         result = super().__new__(cls, (path, revision_key))
         result.generator = generator
         result.headers = dict(headers or {})
+        result.archive_path = archive_path
+        result.archive_stamp = archive_stamp
+        result.manifest_sha256 = manifest_sha256
+        result.archive_revision_key = archive_revision_key
+        result.aliased = bool(aliased)
         return result
 
 
@@ -57,11 +77,22 @@ def artifact(read: BundleRead) -> ArtifactFile:
     """The member's file in the verified unpacked cache, keyed by the design revision key."""
 
     opened = read.opened
+    archive = opened.archive
+    archive_path = archive.path if archive is not None else None
+    stat_stamp_fn = getattr(archive, "stat_stamp", None) if archive is not None else None
+    archive_stamp = stat_stamp_fn() if callable(stat_stamp_fn) else None
+    manifest_sha256 = str(archive.manifest_sha256 or "") if archive is not None else ""
+    archive_revision_key = str(opened.archive_revision_key or opened.revision_key or "")
     return ArtifactFile(
         read.extract([MEMBER]) / MEMBER,
         str(opened.revision_key),
         opened.generator_digest,
         read.response_headers(),
+        archive_path=archive_path,
+        archive_stamp=archive_stamp,
+        manifest_sha256=manifest_sha256,
+        archive_revision_key=archive_revision_key,
+        aliased=bool(opened.aliased),
     )
 
 

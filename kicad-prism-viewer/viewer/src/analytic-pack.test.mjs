@@ -10,6 +10,7 @@ import {
   loadAnalyticWasm,
   openAnalyticPack,
   operationCount,
+  packNetParts,
   planBoardSlices,
   planCopperSlices,
   planWalls,
@@ -321,4 +322,48 @@ test("the bulk net table equals the per-operation one", async () => {
   } finally {
     pack.free();
   }
+});
+
+test("batched netParts matches per-operation bindings across real WASM ops and JSON edge cases", async () => {
+  await loadAnalyticWasm(readFileSync(new URL("prism_kicad_analytic_bg.wasm", vendor)));
+  const pack = await openAnalyticPack(fixture);
+  try {
+    const count = operationCount(pack.header);
+    const allOps = Uint32Array.from({ length: count }, (_, i) => i);
+    const expected = new Set();
+    for (const op of allOps) {
+      const b = pack.binding(op);
+      if (b?.refdes && b.pad_number !== undefined && b.pad_number !== "") expected.add(String(b.refdes));
+    }
+    assert.deepEqual(new Set(pack.netParts(allOps)), expected);
+    assert.deepEqual(pack.netParts(new Uint32Array(0)), []);
+    assert.ok(expected.size > 0, "the fixture has pad bindings");
+  } finally {
+    pack.free();
+  }
+
+  const rawByOp = [
+    "null",
+    '{"net_key":"GND","operation_index":1,"source_kind":"track","source_uid":"t1"}',
+    '{"refdes":"U0","source_kind":"footprint_graphic"}',
+    '{"refdes":"U_EMPTY","pad_number":""}',
+    '{"pad_number":"1"}',
+    '{ "refdes" : "R1" , "pad_number" : "1" }',
+    '{"refdes":"U2","\\u0070ad_number":"A1"}',
+    '{"refdes":"U\\u0033","pad_number":"2"}',
+    '{"refdes":"R1","pad_number":"2"}',
+    "{bad json",
+  ];
+  const fakePack = {
+    bindingJson(op) {
+      if (op === 99) throw new Error("missing");
+      return rawByOp[op] ?? "null";
+    },
+  };
+  assert.deepEqual(packNetParts(fakePack, []), []);
+  assert.deepEqual(packNetParts(fakePack, [0, 1, 2, 3, 4]), []);
+  assert.deepEqual(
+    packNetParts(fakePack, Uint32Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 99])),
+    ["R1", "U2", "U3"],
+  );
 });

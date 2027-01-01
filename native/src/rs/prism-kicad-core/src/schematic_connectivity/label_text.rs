@@ -4,51 +4,31 @@
 //! label written `A/B` and one written `A{slash}B` name one net. The net name
 //! writers escape `/` again.
 
-/// `text` with KiCad's `{token}` escapes replaced by their characters
-/// (common/string_utils.cpp `UnescapeString`).
+/// `text` with KiCad's `{token}` escapes replaced by their characters. A
+/// brace after `$`, `~`, `^` or `_` opens a variable or markup, not an escape.
 pub(crate) fn unescape(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
-    let mut index = 0;
     let mut previous = None;
-    while index < chars.len() {
-        let character = chars[index];
-        if character != '{' {
-            out.push(character);
-            previous = Some(character);
-            index += 1;
-            continue;
-        }
-        let mut depth = 1;
-        let mut end = index + 1;
-        while end < chars.len() {
-            match chars[end] {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 {
-                break;
-            }
-            end += 1;
-        }
-        let token: String = chars[index + 1..end.min(chars.len())].iter().collect();
-        if end >= chars.len() {
-            out.push('{');
-            out.push_str(&unescape(&token));
-        } else if matches!(previous, Some('$' | '~' | '^' | '_')) {
-            out.push('{');
-            out.push_str(&unescape(&token));
-            out.push('}');
-        } else if let Some(replacement) = replacement(&token) {
-            out.push(replacement);
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        let after = &rest[character.len_utf8()..];
+        let escape = if character == '{' && !matches!(previous, Some('$' | '~' | '^' | '_')) {
+            escape_at(after)
         } else {
-            out.push('{');
-            out.push_str(&unescape(&token));
-            out.push('}');
+            None
+        };
+        match escape {
+            Some((replacement, tail)) => {
+                out.push(replacement);
+                previous = Some('}');
+                rest = tail;
+            }
+            None => {
+                out.push(character);
+                previous = Some(character);
+                rest = after;
+            }
         }
-        previous = chars.get(end).copied();
-        index = end + 1;
     }
     out
 }
@@ -71,11 +51,12 @@ const ESCAPES: [(&str, char); 14] = [
     ("brace", '{'),
 ];
 
-fn replacement(token: &str) -> Option<char> {
-    ESCAPES
-        .iter()
-        .find(|(name, _)| *name == token)
-        .map(|(_, character)| *character)
+/// The character of the escape whose name starts `text`, and what follows it.
+fn escape_at(text: &str) -> Option<(char, &str)> {
+    ESCAPES.iter().find_map(|&(name, character)| {
+        let tail = text.strip_prefix(name)?.strip_prefix('}')?;
+        Some((character, tail))
+    })
 }
 
 #[cfg(test)]
@@ -90,5 +71,11 @@ mod tests {
         assert_eq!(unescape("BUS{A B}"), "BUS{A B}");
         assert_eq!(unescape("D{open"), "D{open");
         assert_eq!(unescape("x{a{slash}b}"), "x{a/b}");
+    }
+
+    #[test]
+    fn deeply_nested_braces_do_not_exhaust_the_stack() {
+        let open = "{".repeat(100_000);
+        assert_eq!(unescape(&open), open);
     }
 }

@@ -185,9 +185,20 @@ export class AssetCache {
     if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
     const bytes = await response.arrayBuffer();
     const expected = Number(response.headers.get("content-length") || 0);
+    const isEncoded = (response.headers.get("content-encoding") || "")
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .some((token) => token && token !== "identity");
     this.stats.networkBytes += bytes.byteLength;
-    // Only a complete, successful download is stored (content-length checked when sent).
-    if (store && key && this.directory && (!expected || expected === bytes.byteLength)) {
+    // Browsers reject a dropped connection but accept a gzip body that ends early,
+    // so an encoded response is kept only when it decodes to the size the server
+    // states; its Content-Length counts the encoded bytes.
+    const decodedLength = Number(response.headers.get("x-prism-decoded-length") || 0);
+    const withinBudget = bytes.byteLength > 0 && bytes.byteLength <= this.maxBytes;
+    const lengthMatches = isEncoded
+      ? decodedLength === bytes.byteLength
+      : !expected || expected === bytes.byteLength;
+    if (store && key && this.directory && withinBudget && lengthMatches) {
       void this.write(key, bytes);
     }
     return bytes;

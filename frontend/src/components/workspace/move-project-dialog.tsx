@@ -23,6 +23,7 @@ interface MoveProjectDialogProps {
 
 const ROOT_VALUE = "__root__";
 const UNSELECTED_VALUE = "__unselected__";
+const MAX_FOLDER_DEPTH = 64;
 
 // One shared source folder preselects it; a mixed selection forces a choice.
 // The dialog is mounted per move (workspace.tsx gates on projectsToMove), so
@@ -47,54 +48,18 @@ export function MoveProjectDialog({
   const folderPathById = useMemo(() => {
     const folderById = new Map(folders.map((folder) => [folder.id, folder]));
     const paths = new Map<string, string>();
-    const MAX_DEPTH = 64;
-
-    const buildPath = (folderId: string): string => {
-      const cached = paths.get(folderId);
-      if (cached) {
-        return cached;
-      }
-
+    for (const folder of folders) {
       const names: string[] = [];
-      const visited = new Set<string>();
-      let currentId: string | null = folderId;
-      let depth = 0;
-
-      while (currentId && depth < MAX_DEPTH) {
-        if (visited.has(currentId)) {
-          const fallback = folderById.get(folderId)?.name ?? folderId;
-          paths.set(folderId, fallback);
-          return fallback;
-        }
-
-        visited.add(currentId);
-        const folder = folderById.get(currentId);
-        if (!folder) {
-          const fallback = folderById.get(folderId)?.name ?? folderId;
-          paths.set(folderId, fallback);
-          return fallback;
-        }
-
-        names.unshift(folder.name);
-        currentId = folder.parent_id ?? null;
-        depth += 1;
+      let currentId: string | null = folder.id;
+      while (currentId && names.length < MAX_FOLDER_DEPTH) {
+        const ancestor = folderById.get(currentId);
+        if (!ancestor) break;
+        names.unshift(ancestor.name);
+        currentId = ancestor.parent_id ?? null;
       }
-
-      if (depth >= MAX_DEPTH) {
-        const fallback = folderById.get(folderId)?.name ?? folderId;
-        paths.set(folderId, fallback);
-        return fallback;
-      }
-
-      const resolvedPath = names.length > 0 ? names.join(" / ") : folderById.get(folderId)?.name ?? folderId;
-      paths.set(folderId, resolvedPath);
-      return resolvedPath;
-    };
-
-    folders.forEach((folder) => {
-      buildPath(folder.id);
-    });
-
+      // An orphan, a cycle or an over-deep chain has no full path to show.
+      paths.set(folder.id, currentId || names.length >= MAX_FOLDER_DEPTH ? folder.name : names.join(" / "));
+    }
     return paths;
   }, [folders]);
 

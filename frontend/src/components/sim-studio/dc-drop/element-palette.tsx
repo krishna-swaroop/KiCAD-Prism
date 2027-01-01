@@ -61,7 +61,7 @@ export function ElementPalette({ kinds, candidates, board, setup, context, style
                         return (
                             <button key={item} type="button" role="tab" aria-selected={item === kind} onClick={() => setKind(item)}
                                 className={cn(segmentItem(item === kind), "flex-1")}>
-                                <look.icon className={cn("size-3.5", item !== kind && look.text)} aria-hidden /> {look.label}
+                                <look.icon className="size-3.5" aria-hidden /> {look.label}
                             </button>
                         );
                     })}

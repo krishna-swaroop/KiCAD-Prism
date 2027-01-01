@@ -158,6 +158,12 @@ class EngineErrorTests(RouteTestCase):
         self.assertEqual((answer.status_code, answer.json()["code"]), (504, "layout-timeout"))
         self.assertEqual(self.process.call_args.kwargs["timeout"], settings.PRISM_LAYOUT_QUERY_TIMEOUT_SECONDS)
 
+    def test_the_engine_gets_eight_malloc_arenas(self) -> None:
+        self.process.return_value = _done(1, [])
+        with mock.patch.dict(os.environ, {"MALLOC_ARENA_MAX": "2"}):
+            self.post("digest")
+        self.assertEqual(self.process.call_args.kwargs["env"]["MALLOC_ARENA_MAX"], "8")
+
     def test_a_server_without_the_engine(self) -> None:
         self.process.side_effect = FileNotFoundError("prism-kicad")
         self.assertEqual(self.post("digest").json()["code"], "layout-unavailable")

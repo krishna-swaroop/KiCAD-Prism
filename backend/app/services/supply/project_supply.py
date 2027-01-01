@@ -59,16 +59,16 @@ def bom_line(row: dict[str, Any]) -> bom_lookup.BomLine:
 
 
 def _parts_with_ids(
-    conn, rows: list[dict[str, Any]], build_quantity: int, notes: dict[str, int], attrition_percent: float | None = 0,
+    conn, rows: list[dict[str, Any]], build_quantity: int, notes: dict[str, int], attrition_percent: float | None = 0, *, curve: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], list[str]]:
-    """The BOM lines as the page and the MCP tool read them, the rollup, the cost curve, and referenced part ids."""
+    """The BOM lines as the page and the MCP tool read them, the rollup, the cost curve (empty without ``curve``), and referenced part
+    ids."""
 
     lines = [bom_line(row) for row in rows]
     # What is read does not depend on the build size: it is read once, and priced for the chosen size and for the curve.
     loaded = bom_lookup.load(conn, lines, **bom_lookup.library_readers(conn))
     result = bom_lookup.price(conn, loaded, build_quantity, attrition_percent)
-    sizes = sorted({*CURVE_SIZES, build_quantity})
-    curve = bom_lookup.cost_curve(loaded, sizes, attrition_percent)
+    costs = bom_lookup.cost_curve(loaded, sorted({*CURVE_SIZES, build_quantity}), attrition_percent) if curve else []
     part_ids = sorted({entry["part_id"] for entry in result["lines"].values() if entry.get("part_id")})
     alerts = attention.open_counts(conn, clock.now(), attention.PART, part_ids) if part_ids else {}
     converted = bool(result["rollup"]["converted"])
@@ -93,7 +93,7 @@ def _parts_with_ids(
         })
     parts.sort(key=lambda part: (_WORST_FIRST.get(part["status"] or "unknown", 3), part["mpn"]))
     rollup_part_ids = [*loaded.per_board, *(other for others in loaded.alternates.values() for other in others)]
-    return parts, result["rollup"], curve, rollup_part_ids
+    return parts, result["rollup"], costs, rollup_part_ids
 
 
 def _parts(
@@ -411,11 +411,49 @@ def project_lines(
 ) -> list[dict[str, Any]]:
     """The project's BOM lines priced for a build, as the overview's ``parts`` has them; empty when the BOM has not been read."""
 
-    _tracked, build_quantity, attrition_percent = build_of(conn, project_id, build_quantity, attrition_percent)
+    tracked, build_quantity, attrition_percent = build_of(conn, project_id, build_quantity, attrition_percent)
     rows = usage.project_rows(conn, project_id, variant)
     if not rows:
         return []
-    return _parts(conn, rows, build_quantity, _notes_by_line(bom_comments.for_project(conn, project_id)), attrition_percent)[0]
+    notes_by_line = _notes_by_line(bom_comments.for_project(conn, project_id))
+    # The usual build's lines are kept with the overview: a page, a sort or a chip reads them instead of pricing the BOM again.
+    if _is_usual(conn, tracked, build_quantity, attrition_percent):
+        kept = _kept_overview(conn, project_id, variant, build_quantity, attrition_percent)
+        if kept is not None:
+            return _overlay_live_part_fields(conn, kept["overview"]["parts"], notes_by_line)
+    return _parts_with_ids(conn, rows, build_quantity, notes_by_line, attrition_percent, curve=False)[0]
+
+
+def _is_usual(conn, tracked: dict[str, Any] | None, build_quantity: int, attrition_percent: float | None) -> bool:
+    """Whether this is the tracked project's usual build and spares: the one build whose overview is kept."""
+
+    return tracked is not None and build_quantity == int(tracked["build_quantity"]) and attrition_percent == usual_attrition(conn, tracked)
+
+
+def _kept_overview(
+    conn, project_id: str, variant: str, build_quantity: int, attrition_percent: float | None, *, allow_stale: bool = True,
+) -> dict[str, Any] | None:
+    """The kept overview of the usual build, when it can be served: ``overview`` and ``rollup`` from the kept row, ``refresh`` when
+    it is stale but still served (only a broadcast or part mark made it stale, and a background refresh will work it out again)."""
+
+    entry = _kept_rollup_entries(conn, [(project_id, variant)]).get((project_id, variant))
+    if entry is None:
+        return None
+    cached = entry["data"].get("overview")
+    if not (
+        isinstance(cached, dict)
+        and cached.get("build_quantity") == build_quantity
+        and cached.get("attrition_percent") == attrition_percent
+        and isinstance(cached.get("parts"), list)
+        and isinstance(cached.get("cost_curve"), list)
+        and isinstance(entry["data"].get("rollup"), dict)
+    ):
+        return None
+    if entry["fresh"]:
+        return {"overview": cached, "rollup": entry["data"]["rollup"], "refresh": False}
+    if allow_stale and not entry["direct_stale"] and freshness.background_refresh_enabled():
+        return {"overview": cached, "rollup": entry["data"]["rollup"], "refresh": True}
+    return None
 
 
 def _overlay_live_part_fields(
@@ -443,11 +481,7 @@ def overview(
 
     tracked, build_quantity, attrition_percent = build_of(conn, project_id, build_quantity, attrition_percent)
     usual = int(tracked["build_quantity"]) if tracked else None
-    is_usual = (
-        tracked is not None
-        and build_quantity == usual
-        and attrition_percent == usual_attrition(conn, tracked)
-    )
+    is_usual = _is_usual(conn, tracked, build_quantity, attrition_percent)
     # Capture the freshness snapshot BEFORE reading BOM rows so any concurrent
     # BOM write that commits while we read invalidates the cached overview.
     seen = freshness.seen(conn)[0] if is_usual else ""
@@ -468,27 +502,13 @@ def overview(
     money: dict[str, Any] | None = None
 
     if is_usual:
-        entry = _kept_rollup_entries(conn, [(project_id, variant)]).get((project_id, variant))
-        cached_overview = (entry["data"].get("overview") if entry is not None else None)
-        matches_params = (
-            isinstance(cached_overview, dict)
-            and cached_overview.get("build_quantity") == build_quantity
-            and cached_overview.get("attrition_percent") == attrition_percent
-            and isinstance(cached_overview.get("parts"), list)
-            and isinstance(cached_overview.get("cost_curve"), list)
-            and isinstance(entry["data"].get("rollup"), dict)
-        )
-        if entry is not None and matches_params:
-            if entry["fresh"]:
-                parts = _overlay_live_part_fields(conn, cached_overview["parts"], notes_by_line)
-                rollup = entry["data"]["rollup"]
-                curve = cached_overview["cost_curve"]
-                money = cached_overview.get("money")
-            elif allow_stale and not entry["direct_stale"] and freshness.background_refresh_enabled():
-                parts = _overlay_live_part_fields(conn, cached_overview["parts"], notes_by_line)
-                rollup = entry["data"]["rollup"]
-                curve = cached_overview["cost_curve"]
-                money = cached_overview.get("money")
+        kept = _kept_overview(conn, project_id, variant, build_quantity, attrition_percent, allow_stale=allow_stale)
+        if kept is not None:
+            parts = _overlay_live_part_fields(conn, kept["overview"]["parts"], notes_by_line)
+            rollup = kept["rollup"]
+            curve = kept["overview"]["cost_curve"]
+            money = kept["overview"].get("money")
+            if kept["refresh"]:
                 _schedule_rollup_refresh(conn, project_id, variant, include_overview=True)
 
     if parts is None or rollup is None or curve is None:

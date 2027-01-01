@@ -93,14 +93,6 @@ def is_noise(path: str) -> bool:
     return bool(_FETCHED_DIRS.search(p))
 
 
-def partition(paths):
-    """Split an iterable of paths into (design, noise), preserving order."""
-    design, noise = [], []
-    for p in paths:
-        (noise if is_noise(p) else design).append(p)
-    return design, noise
-
-
 # The .gitignore that stops most of the above from ever reaching a change list.
 #
 # It lives HERE, beside the patterns it mirrors, because it is the same knowledge said
@@ -153,8 +145,3 @@ fp-info-cache
 # Fetched by the Prism remote library, not authored here
 RemoteLibrary/
 """
-
-
-def default_gitignore() -> str:
-    """The KiCad .gitignore Prism writes. See GITIGNORE."""
-    return GITIGNORE

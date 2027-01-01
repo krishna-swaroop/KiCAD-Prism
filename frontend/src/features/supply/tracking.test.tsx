@@ -159,6 +159,27 @@ describe("tracking a project", () => {
     ));
   });
 
+  it("lets a person clear Usual build and type a single-digit build below 10", async () => {
+    tracking.getProjectTracking.mockResolvedValue({
+      tracked: { variants: [""], all_variants: false, packaging: "cut_tape", connector_ids: ["c1"], build_quantity: 15, spares: "" },
+      has_usage: true, variants: [],
+    });
+    tracking.previewTrackProject.mockResolvedValue(preview());
+    tracking.trackProject.mockResolvedValue(preview());
+    await open();
+    const input = await screen.findByLabelText("Usual build, in boards") as HTMLInputElement;
+    expect(input.value).toBe("15");
+    fireEvent.change(input, { target: { value: "1" } });
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "5" } });
+    expect(input.value).toBe("5");
+    fireEvent.click(await screen.findByRole("button", { name: /^Save/ }));
+    await waitFor(() => expect(tracking.trackProject).toHaveBeenCalledWith(
+      "prj_1", { variants: [""], all_variants: false, packaging: "cut_tape", connector_ids: ["c1"], build_quantity: 5, spares: "" },
+    ));
+  });
+
   it("tracks with the spares the person picks", async () => {
     tracking.getProjectTracking.mockResolvedValue({ tracked: null, has_usage: true, variants: [] });
     tracking.previewTrackProject.mockResolvedValue(preview());

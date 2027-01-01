@@ -15,6 +15,7 @@ from app.services import (
     job_claims,
     job_lease_recovery,
     job_requeue,
+    job_wakeup,
 )
 from app.services.job_claims import LOCK_MODES  # noqa: F401  (kept importable from here)
 from app.services.job_rows import (
@@ -181,7 +182,7 @@ class JobService:
                     SELECT * FROM ws_jobs
                     WHERE kind = %s
                       AND artifact_key = %s
-                      AND status IN ('queued', 'running', 'retry_wait', 'cancel_requested')
+                      AND status IN ('queued', 'running', 'retry_wait')
                     ORDER BY created_at
                     LIMIT 1
                     """,
@@ -244,6 +245,7 @@ class JobService:
                 ),
             ).fetchone()
             self._event(conn, job_id, "queued")
+            job_wakeup.notify(conn, normalized_pool)
             conn.commit()
         result = self._decode(row)
         result["deduplicated"] = False

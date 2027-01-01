@@ -639,11 +639,11 @@ class ReleaseStudioDossierTests(unittest.TestCase):
         with self.assertRaisesRegex(DossierError, "no canonicalizer registered"):
             dossier_module.canonicalizer_for("fabrication/mystery.xyz", "")
 
-    def test_catalogue_step_types_are_all_known_to_the_jobset_registry(self) -> None:
-        from app.release_studio.jobset import KICAD_10_0_4_JOB_TYPES
+    def test_catalogue_step_types_are_all_hermetic(self) -> None:
+        from app.release_studio.jobset import HERMETIC_STEP_TYPES
 
         for spec in STEP_BY_ID.values():
-            self.assertIn(spec.step_type, KICAD_10_0_4_JOB_TYPES, spec.step_id)
+            self.assertIn(spec.step_type, HERMETIC_STEP_TYPES, spec.step_id)
 
 
 if __name__ == "__main__":  # pragma: no cover

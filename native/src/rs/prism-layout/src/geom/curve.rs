@@ -132,7 +132,7 @@ impl Arc {
 
     fn contains_point_angle(&self, point: Pt) -> bool {
         let out = point - self.center;
-        self.fraction_of(libm::atan2(out.y, out.x)).is_some()
+        out.len() > EPS && self.fraction_of(libm::atan2(out.y, out.x)).is_some()
     }
 }
 
@@ -342,7 +342,11 @@ fn arc_arc(first: &Arc, second: &Arc) -> (f64, Pt, Pt) {
     for end in [second.start, second.end] {
         closer(&mut best, first.closest(end).0, end);
     }
-    let unit = (second.center - first.center).unit();
+    let delta = second.center - first.center;
+    if delta.len() < EPS {
+        return best;
+    }
+    let unit = delta.unit();
     for sa in [-1.0, 1.0] {
         let on_first = first.center + unit * (sa * first.radius);
         for sb in [-1.0, 1.0] {
@@ -399,5 +403,73 @@ mod tests {
             Pt::new(2.0, 0.0),
         );
         assert_eq!(out.len(), 2);
+    }
+
+    fn arc_of(center: Pt, radius: f64, start_deg: f64, mid_deg: f64, end_deg: f64) -> Seg {
+        let pt = |deg: f64| {
+            let rad = deg.to_radians();
+            center + Pt::new(rad.cos(), rad.sin()) * radius
+        };
+        let mut out = Vec::new();
+        push_arc(&mut out, pt(start_deg), pt(mid_deg), pt(end_deg));
+        assert_eq!(out.len(), 1);
+        out[0]
+    }
+
+    #[test]
+    fn concentric_arcs_spanning_zero_measure_radial_gap() {
+        let center = Pt::new(10.0, -5.0);
+        // Identical angle spans covering 0° (same and opposite sweep directions).
+        let inner = arc_of(center, 2.0, -45.0, 0.0, 45.0);
+        let outer = arc_of(center, 5.0, -45.0, 0.0, 45.0);
+        let outer_cw = arc_of(center, 5.0, 45.0, 0.0, -45.0);
+        let (d, a, b) = inner.distance(&outer);
+        assert!((d - 3.0).abs() < 1e-9, "got {d}");
+        assert!((a.dist(center) - 2.0).abs() < 1e-9);
+        assert!((b.dist(center) - 5.0).abs() < 1e-9);
+        assert!((inner.distance(&outer_cw).0 - 3.0).abs() < 1e-9);
+
+        // Partial angular overlap covering 0°.
+        let left = arc_of(center, 2.0, -60.0, 0.0, 15.0);
+        let right = arc_of(center, 5.0, -15.0, 0.0, 60.0);
+        assert!((left.distance(&right).0 - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn concentric_nested_and_full_circle_arcs_measure_radial_gap() {
+        let center = Pt::new(0.0, 0.0);
+        let wide_inner = arc_of(center, 2.0, -60.0, 0.0, 60.0);
+        let narrow_outer = arc_of(center, 5.0, -20.0, 0.0, 20.0);
+        assert!((wide_inner.distance(&narrow_outer).0 - 3.0).abs() < 1e-9);
+        assert!((narrow_outer.distance(&wide_inner).0 - 3.0).abs() < 1e-9);
+
+        let full_inner = arc_of(center, 2.0, 0.0, 180.0, 0.0);
+        let full_outer = arc_of(center, 5.0, 0.0, 180.0, 0.0);
+        let off_zero = arc_of(center, 5.0, 60.0, 90.0, 120.0);
+        assert!((full_inner.distance(&full_outer).0 - 3.0).abs() < 1e-9);
+        assert!((full_inner.distance(&off_zero).0 - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn concentric_disjoint_and_equal_radius_arcs() {
+        let center = Pt::new(0.0, 0.0);
+        // Disjoint arcs with different radii: nearest endpoints are at 30° (r=2) and 60° (r=5).
+        let a = arc_of(center, 2.0, -30.0, 0.0, 30.0);
+        let b = arc_of(center, 5.0, 60.0, 90.0, 120.0);
+        let expected = (2.0_f64.powi(2) + 5.0_f64.powi(2)
+            - 2.0 * 2.0 * 5.0 * 30.0_f64.to_radians().cos())
+        .sqrt();
+        assert!((a.distance(&b).0 - expected).abs() < 1e-9);
+
+        // Equal-radius overlapping arcs spanning 0° touch (distance 0).
+        let overlap_a = arc_of(center, 3.0, -45.0, 0.0, 45.0);
+        let overlap_b = arc_of(center, 3.0, -15.0, 0.0, 60.0);
+        assert!(overlap_a.distance(&overlap_b).0 < 1e-9);
+
+        // Equal-radius disjoint arcs: nearest endpoints at 30° and 150° (chord = 2 * 3 * cos(30°)).
+        let disjoint_a = arc_of(center, 3.0, -30.0, 0.0, 30.0);
+        let disjoint_b = arc_of(center, 3.0, 150.0, 180.0, 210.0);
+        let expected_chord = 2.0 * 3.0 * 30.0_f64.to_radians().cos();
+        assert!((disjoint_a.distance(&disjoint_b).0 - expected_chord).abs() < 1e-9);
     }
 }

@@ -8,11 +8,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { PermissionHint } from "@/components/ui/permission-hint";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { canEditSupply, canFollowSupply } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import type { PartsScope } from "@/types/supply";
 import { BomFileView } from "./bom-file-view";
+import { LoadError } from "./load-error";
 import { PartSheet } from "./part-sheet";
 import { refreshSupplyUsage } from "./supply-api";
 import { VendorSelect } from "./vendor-filter";
@@ -95,19 +97,14 @@ export function PartsView({ user, headerSlot }: { user: User | null; headerSlot?
         {headerSlot === undefined ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div> : headerSlot ? createPortal(actions, headerSlot) : null}
 
         <div className="flex shrink-0 flex-wrap items-center gap-3">
-          <div role="group" aria-label="Which parts" className="flex gap-1">
-            {SCOPES.map((item) => (
-              <Button
-                key={item.id}
-                size="sm"
-                variant={scope === item.id ? "secondary" : "ghost"}
-                aria-pressed={scope === item.id}
-                onClick={() => setParams({ partsScope: item.id === "followed" ? null : item.id })}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
+          <Select value={scope} onValueChange={(next) => setParams({ partsScope: next === "followed" ? null : next })}>
+            <SelectTrigger size="sm" className="w-52" aria-label="Which parts">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SCOPES.map((item) => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <Button variant={sort === "runout" ? "default" : "outline"} size="sm" aria-pressed={sort === "runout"} onClick={() => setParams({ partsSort: sort === "runout" ? null : "runout" })}>Runs out first</Button>
           <LifecycleSelect only={only} onChange={(next) => setParams({ partsOnly: next })} />
           <VendorSelect vendor={vendor} onChange={(next) => setParams({ partsVendor: next })} />
@@ -119,12 +116,7 @@ export function PartsView({ user, headerSlot }: { user: User | null; headerSlot?
 
         {status === "loading" ? <Skeleton className="h-48 w-full" aria-label="Loading parts" /> : null}
         {status === "error" ? (
-          <Alert variant="destructive">
-            <AlertDescription className="flex items-center justify-between gap-3">
-              {error}
-              <Button size="sm" variant="outline" onClick={retry}>Retry</Button>
-            </AlertDescription>
-          </Alert>
+          <LoadError error={error} onRetry={retry} />
         ) : null}
         {status === "ready" && data ? (
           <>

@@ -20,6 +20,17 @@ export interface BoardPart {
     value: string;
     libraryRef: string;
     description: string;
+    footprint: string;
+    /** Marked "do not populate". */
+    dnp: boolean;
+}
+
+/** Capacitors alike in value and footprint: they share a datasheet. */
+export interface CapacitorGroup {
+    value: string;
+    footprint: string;
+    /** Reference designators. */
+    parts: string[];
 }
 
 export interface BoardPad {
@@ -65,6 +76,8 @@ export class BoardIndex {
                 value: component.value ?? "",
                 libraryRef: component.libraryRef ?? "",
                 description: String(component.fields?.Description ?? ""),
+                footprint: component.footprint ?? "",
+                dnp: /^(?:true|yes|1)$/i.test(String(component.fields?.kicad_dnp || component.fields?.DNP || "").trim()),
             });
         }
         for (const terminal of index?.terminals ?? []) {
@@ -125,6 +138,40 @@ export class BoardIndex {
         return [...new Set(this.padsOn(net).map((pad) => pad.reference))].sort(compareNatural);
     }
 
+    /** The fitted two-pad capacitors from a net to ground, like ones together (as backend `readiness.py` groups them). */
+    capacitorsOn(net: string): CapacitorGroup[] {
+        const groups = new Map<string, CapacitorGroup>();
+        for (const reference of this.partsOn(net)) {
+            const part = this.parts.get(reference);
+            const pads = this.padsOf(reference);
+            if (!part || part.dnp || !/^C\d/i.test(reference) || pads.length !== 2 || !pads.some((pad) => isGround(pad.net))) continue;
+            const key = `${part.value}\n${part.footprint}`;
+            const group = groups.get(key);
+            if (group) group.parts.push(reference);
+            else groups.set(key, { value: part.value, footprint: part.footprint, parts: [reference] });
+        }
+        return [...groups.values()];
+    }
+
+    /**
+     * Where a regulator may sense a rail: at the divider on one of its pins, or
+     * at a part between the rail and ground. A part without a ground pad (a
+     * divider's upper resistor) senses against the ground end of the part it
+     * shares its other net with.
+     */
+    sensePoints(regulator: string, net: string): { part: string; feedback: boolean; positive: string[]; reference: string[] }[] {
+        const own = new Set(this.padsOf(regulator).map((pad) => pad.net));
+        return this.partsOn(net).flatMap((part) => {
+            if (part === regulator) return [];
+            const positive = this.pinsOn(part, net);
+            const ground = this.groundPins(part);
+            if (ground.length) return [{ part, feedback: false, positive, reference: ground }];
+            const [middle] = this.netsOf(part).filter((other) => other !== net);
+            const lower = this.padsOf(part).length === 2 && middle ? this.partsOn(middle).find((other) => /^R\d/i.test(other) && this.groundPins(other).length) : undefined;
+            return lower ? [{ part, feedback: own.has(middle), positive, reference: this.groundPins(lower) }] : [];
+        }).sort((a, b) => Number(b.feedback) - Number(a.feedback));
+    }
+
     /**
      * Where a regulator's output meets a rail: its own pads on the rail, else
      * the rail-side pad of a two-pad inductor or ferrite its pins reach.
@@ -148,6 +195,23 @@ function push<T>(map: Map<string, T[]>, key: string, value: T) {
     else map.set(key, [value]);
 }
 
-export function compareNatural(a: string, b: string): number {
-    return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+/** Names in the order people count: R2 before R10. */
+export const compareNatural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+
+/**
+ * The pin a converter gives a rail from, by name: its own at the rail, or the
+ * one across its inductor. `pads` are the output terminal's, as `board:REF.PIN`.
+ */
+export function outputPin(board: BoardIndex, component: string, pads: string[]): BoardPad | undefined {
+    for (const pad of pads) {
+        const at = pad.slice(pad.indexOf(":") + 1);
+        const dot = at.lastIndexOf(".");
+        const [reference, pin] = [at.slice(0, dot), at.slice(dot + 1)];
+        const own = board.padsOf(reference).find((item) => item.pin === pin);
+        if (!own || reference === component) { if (own) return own; continue; }
+        const across = new Set(board.padsOf(reference).flatMap((item) => (item.net === own.net ? [] : [item.net])));
+        const found = board.padsOf(component).find((item) => across.has(item.net));
+        if (found) return found;
+    }
+    return undefined;
 }

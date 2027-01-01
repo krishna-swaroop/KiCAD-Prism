@@ -214,35 +214,70 @@ type GroupIdentity = {
  * and a "Removed <old>" row, and selecting either highlights only its share of
  * the trace.
  *
- * The old/new pairs the copper itself reports are the evidence, so the base
- * revision's name is taken as canonical and every alias resolves to it.
+ * Only create a `new -> old` alias when the PCB changes provide genuine rename
+ * evidence: all transitions involving either net agree 1-to-1, `new` did not
+ * already exist as an old net on any PCB change, and `old` does not survive as
+ * a new net on any PCB change. A single track reassigned between two existing
+ * nets (e.g. `GND -> VCC`) must never alias unrelated additions/removals on
+ * `VCC` into `GND`.
  */
 function buildNetAliases(changes: ChangeItem[]): Map<string, string> {
-    const canonical = new Map<string, string>();
+    const copperNewToOlds = new Map<string, Set<string>>();
+    const allOldToNews = new Map<string, Set<string>>();
+    const allNewToOlds = new Map<string, Set<string>>();
+    const oldNets = new Set<string>();
+    const newNets = new Set<string>();
+
+    const addEdge = (map: Map<string, Set<string>>, key: string, value: string) => {
+        let bucket = map.get(key);
+        if (!bucket) {
+            bucket = new Set<string>();
+            map.set(key, bucket);
+        }
+        bucket.add(value);
+    };
+
     for (const change of changes) {
         if (change.domain !== "pcb") continue;
-        if (!PCB_COPPER_KINDS.has(objectKind(change))) continue;
-        const pair = stringFieldPair(change, ["Net", "name"]);
-        if (!pair) continue;
-        const from = pair.new.trim();
-        const to = pair.old.trim();
-        if (!from || !to || from === to) continue;
-        canonical.set(from, to);
-    }
-    // Collapse chains (A renamed to B, later B to C) onto one root, guarding
-    // against a cycle the data should not contain but must not hang on.
-    const resolve = (name: string): string => {
-        const seen = new Set<string>([name]);
-        let current = name;
-        while (canonical.has(current)) {
-            const next = canonical.get(current)!;
-            if (seen.has(next)) break;
-            seen.add(next);
-            current = next;
+        const isCopper = PCB_COPPER_KINDS.has(objectKind(change));
+        const pair = stringFieldPair(change, isCopper ? ["Net", "name"] : ["Net"]);
+        if (pair) {
+            const oldName = pair.old.trim();
+            const newName = pair.new.trim();
+            if (oldName) oldNets.add(oldName);
+            if (newName) newNets.add(newName);
+            if (oldName && newName && oldName !== newName) {
+                addEdge(allOldToNews, oldName, newName);
+                addEdge(allNewToOlds, newName, oldName);
+                if (isCopper) {
+                    addEdge(copperNewToOlds, newName, oldName);
+                }
+            }
+            continue;
         }
-        return current;
-    };
-    return new Map([...canonical.keys()].map((name) => [name, resolve(name)]));
+        const net = (change.net ?? "").trim();
+        if (!net) continue;
+        if (change.kind === "removed") {
+            oldNets.add(net);
+        } else if (change.kind === "added") {
+            newNets.add(net);
+        } else {
+            oldNets.add(net);
+            newNets.add(net);
+        }
+    }
+
+    const aliases = new Map<string, string>();
+    for (const [newName, copperOlds] of copperNewToOlds) {
+        if (copperOlds.size !== 1) continue;
+        const [oldName] = copperOlds;
+        if (!oldName) continue;
+        if ((allNewToOlds.get(newName)?.size ?? 0) !== 1) continue;
+        if ((allOldToNews.get(oldName)?.size ?? 0) !== 1) continue;
+        if (oldNets.has(newName) || newNets.has(oldName)) continue;
+        aliases.set(newName, oldName);
+    }
+    return aliases;
 }
 
 /** The conductor a copper change belongs to, independent of a rename. */

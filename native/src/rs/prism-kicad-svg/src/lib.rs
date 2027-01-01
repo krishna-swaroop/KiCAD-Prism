@@ -309,11 +309,11 @@ fn decode_compatibility_document<T: serde::de::DeserializeOwned>(
     })
 }
 
-/// Render the frozen native a0 transport SVG representation.
+/// Render the frozen native a0 wire representation.
 ///
 /// Direct Rust consumers should use [`render_svg`] or one of the typed family
-/// entry points. This entry point exists only so `prism-kicad-transport` can
-/// preserve the released a0 wire bytes and historical error precedence.
+/// entry points. This entry point preserves the released a0 wire bytes and
+/// historical error precedence.
 #[doc(hidden)]
 pub fn render_native_svg_a0_compat(
     request: &NativeSvgRenderRequestA0,

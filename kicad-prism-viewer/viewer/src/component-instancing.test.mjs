@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { placedBounds, placementRows } from "./gltf-loader.js";
+import { placedBoundsFromBox, placementRows } from "./gltf-loader.js";
 import { INSTANCED_SHADERS, PLACEMENT_STRIDE } from "./renderer.js";
 
 // The point a column-major glTF matrix and the loader's axis turn give (`transformPoint`).
@@ -22,9 +22,9 @@ test("placement rows place a vertex where the flattening loader put it", () => {
   }
 });
 
-test("placed bounds are the exact box of the placed vertices", () => {
+test("placed bounds are the box of the placed local box", () => {
   const rows = placementRows([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]);
-  const bounds = placedBounds(new Float32Array([0, 0, 0, 1, 2, 3]), rows);
+  const bounds = placedBoundsFromBox([0, 0, 0, 1, 2, 3], rows);
   assert.deepEqual(bounds, [10, -33, 20, 11, -30, 22]);
 });
 

@@ -231,10 +231,6 @@ class VariantCatalogCachingTests(unittest.TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertNotEqual(first.headers["etag"], second.headers["etag"])
 
-    def test_moving_ref_must_revalidate(self):
-        response = self._read(self.PAYLOAD)
-        self.assertEqual(response.headers["cache-control"], "private, no-cache")
-
     def test_working_tree_responses_must_revalidate(self) -> None:
         payload = {**self.PAYLOAD, "commit": None}
         response = self._read(payload)

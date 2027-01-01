@@ -14,7 +14,6 @@ mod graphics;
 mod layer_policy;
 mod limits;
 pub(crate) mod stroke_font_widths;
-mod stroke_text_bounds;
 mod table;
 mod text;
 mod text_cache;
@@ -30,13 +29,11 @@ use crate::plotter_text_cache::{PlotterTextCacheResources, PlotterTextCacheSessi
 use crate::plotter_types::{PlotterOperation, ThickSegment};
 use crate::sexpr::{Error, ErrorKind, ErrorPhase, Position};
 use std::collections::{BTreeMap, HashSet};
-use std::time::Instant;
 
 use copper::{segment_record, track_arc_record, via_operation_count, via_record, zone_record};
 use graphics::graphic_records;
 pub(crate) use layer_policy::{BoardLayerFlashResolver, FlashInputs};
 use limits::board_pcb_limits;
-pub use stroke_text_bounds::BoardBoundsLimits;
 pub use text::{
     BoardTextBoxOperation, BoardTextBoxRecord, BoardTextHAlign, BoardTextOperation,
     BoardTextRecord, BoardTextRenderCache, BoardTextRenderCacheCoordinateSpace,
@@ -59,8 +56,6 @@ pub struct BoardTableRecord {
     pub uuid: String,
     pub layers: Vec<String>,
     pub cell_count: usize,
-    /// Source cell rectangles retained for the all-layer viewport authority.
-    pub cell_bounds_nm: Vec<[i64; 4]>,
     pub operations: Vec<BoardTableOperation>,
     /// Indices into `operations` of grid separators KiCad does not draw: it
     /// strokes only cells' normalized right and bottom edges
@@ -671,15 +666,6 @@ pub fn board_plot_document_with_sidecars(
     board_plot_document_with_text_cache_sidecar(source, limits, net_classes, text_variables, None)
 }
 
-/// Source-bound board plot facts used by downstream presentation.
-///
-/// The typed plot document and PCB view are always derived from the same
-/// borrowed source, preventing stale or cross-design bounds composition.
-pub struct BoardPlotFacts<'a> {
-    document: BoardPlotDocument,
-    view: PcbView<'a>,
-}
-
 /// Complete source-layer facts required by truthful presentation filtering.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoardRenderFacts {
@@ -719,85 +705,8 @@ impl BoardPlotSourceArtifact {
     }
 }
 
-/// Opt-in successful-build timings for board Plotter-IR production.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BoardPlotBuildProfile {
-    pub text_cache_setup_ns: u64,
-    pub selected_view_parse_ns: u64,
-    pub metadata_ns: u64,
-    pub decode_graphics_ns: u64,
-    pub decode_tables_ns: u64,
-    pub decode_dimensions_ns: u64,
-    pub graphic_records_ns: u64,
-    pub variables_ns: u64,
-    pub text_records_ns: u64,
-    pub copper_records_ns: u64,
-    pub table_records_ns: u64,
-    pub dimension_records_ns: u64,
-    pub zone_records_ns: u64,
-    pub footprint_records_ns: u64,
-}
-
-#[derive(Default)]
-struct PreparedTextCache<'a> {
-    session: Option<PlotterTextCacheSession<'a>>,
-    setup_ns: u64,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BoardPlotFactsBuildProfile {
-    pub plot: BoardPlotBuildProfile,
-    pub bound_pcb_view_parse_ns: u64,
-}
-
-impl BoardPlotFacts<'_> {
-    pub fn view(&self) -> &PcbView<'_> {
-        &self.view
-    }
-
-    pub fn bounds(
-        &self,
-        outline_fonts: Option<&PlotterTextCacheResources<'_>>,
-        limits: BoardBoundsLimits,
-    ) -> Result<Option<[i64; 4]>, Error> {
-        stroke_text_bounds::board_bounds(&self.document, &self.view, outline_fonts, limits)
-    }
-
-    pub fn into_document(self) -> BoardPlotDocument {
-        self.document
-    }
-
-    pub fn into_source_artifact(self) -> Result<BoardPlotSourceArtifact, Error> {
-        let mut enabled_layers = Vec::new();
-        let mut seen = HashSet::new();
-        for layer in self.view.layers() {
-            let name = layer?.name;
-            if !seen.insert(name.clone()) {
-                return Err(Error::build(
-                    ErrorKind::UnexpectedToken,
-                    format!("duplicate board layer name {name:?}"),
-                ));
-            }
-            enabled_layers.push(name);
-        }
-        let copper_stack = enabled_layers
-            .iter()
-            .filter(|name| name.ends_with(".Cu"))
-            .cloned()
-            .collect();
-        Ok(BoardPlotSourceArtifact {
-            document: self.document,
-            render_facts: BoardRenderFacts {
-                enabled_layers,
-                copper_stack,
-            },
-        })
-    }
-}
-
 /// Build one atomic board Plotter-IR/source-layer artifact with project
-/// sidecars. This parses the source once through the existing source-bound
-/// facts path.
+/// sidecars, parsing the source once.
 pub fn board_plot_artifact_with_sidecars(
     source: &str,
     plot_limits: BoardPlotLimits,
@@ -826,96 +735,49 @@ pub fn board_plot_artifact_with_text_cache_sidecar(
     text_variables: &BoardTextVariables,
     text_cache: Option<&PlotterTextCacheResources<'_>>,
 ) -> Result<BoardPlotSourceArtifact, Error> {
-    build_board_plot_facts_internal(
-        source,
-        plot_limits,
-        pcb_limits,
-        net_classes,
-        text_variables,
-        text_cache,
-        false,
-    )
-    .map(|(facts, _profile)| facts)
-    .and_then(BoardPlotFacts::into_source_artifact)
-}
-
-/// Build one immutable, source-bound board fact set with project sidecars.
-pub fn board_plot_facts_with_sidecars<'a>(
-    source: &'a str,
-    plot_limits: BoardPlotLimits,
-    pcb_limits: PcbLimits,
-    net_classes: &BoardNetClassAssignments,
-    text_variables: &BoardTextVariables,
-) -> Result<BoardPlotFacts<'a>, Error> {
-    build_board_plot_facts_internal(
-        source,
-        plot_limits,
-        pcb_limits,
-        net_classes,
-        text_variables,
-        None,
-        false,
-    )
-    .map(|(facts, _profile)| facts)
-}
-
-pub fn board_plot_facts_with_sidecars_profiled<'a>(
-    source: &'a str,
-    plot_limits: BoardPlotLimits,
-    pcb_limits: PcbLimits,
-    net_classes: &BoardNetClassAssignments,
-    text_variables: &BoardTextVariables,
-) -> Result<(BoardPlotFacts<'a>, BoardPlotFactsBuildProfile), Error> {
-    build_board_plot_facts_internal(
-        source,
-        plot_limits,
-        pcb_limits,
-        net_classes,
-        text_variables,
-        None,
-        true,
-    )
-}
-
-fn build_board_plot_facts_internal<'a>(
-    source: &'a str,
-    plot_limits: BoardPlotLimits,
-    pcb_limits: PcbLimits,
-    net_classes: &BoardNetClassAssignments,
-    text_variables: &BoardTextVariables,
-    text_cache: Option<&PlotterTextCacheResources<'_>>,
-    profile_enabled: bool,
-) -> Result<(BoardPlotFacts<'a>, BoardPlotFactsBuildProfile), Error> {
-    let text_cache_started = profile_enabled.then(Instant::now);
     let text_cache = text_cache.map(PlotterTextCacheSession::new).transpose()?;
-    let text_cache_setup_ns = elapsed_ns(text_cache_started);
-    let view_started = profile_enabled.then(Instant::now);
     let view = PcbView::parse_selected(
         source,
         pcb_limits.intersect(board_pcb_limits(plot_limits)),
         PcbSelection::all(),
     )?;
-    let bound_pcb_view_parse_ns = elapsed_ns(view_started);
-    let (document, plot) = board_plot_document_from_view_internal(
+    let document = board_plot_document_from_view(
         source,
         &view,
         plot_limits,
         net_classes,
         text_variables,
-        PreparedTextCache {
-            session: text_cache,
-            setup_ns: text_cache_setup_ns,
-        },
-        profile_enabled,
+        text_cache,
         false,
     )?;
-    Ok((
-        BoardPlotFacts { document, view },
-        BoardPlotFactsBuildProfile {
-            plot,
-            bound_pcb_view_parse_ns,
-        },
-    ))
+    Ok(BoardPlotSourceArtifact {
+        document,
+        render_facts: board_render_facts(&view)?,
+    })
+}
+
+fn board_render_facts(view: &PcbView<'_>) -> Result<BoardRenderFacts, Error> {
+    let mut enabled_layers = Vec::new();
+    let mut seen = HashSet::new();
+    for layer in view.layers() {
+        let name = layer?.name;
+        if !seen.insert(name.clone()) {
+            return Err(Error::build(
+                ErrorKind::UnexpectedToken,
+                format!("duplicate board layer name {name:?}"),
+            ));
+        }
+        enabled_layers.push(name);
+    }
+    let copper_stack = enabled_layers
+        .iter()
+        .filter(|name| name.ends_with(".Cu"))
+        .cloned()
+        .collect();
+    Ok(BoardRenderFacts {
+        enabled_layers,
+        copper_stack,
+    })
 }
 
 /// Read the supported board families with project sidecars plus optional,
@@ -927,15 +789,17 @@ pub fn board_plot_document_with_text_cache_sidecar(
     text_variables: &BoardTextVariables,
     text_cache: Option<&PlotterTextCacheResources<'_>>,
 ) -> Result<BoardPlotDocument, Error> {
-    board_plot_document_with_text_cache_sidecar_internal(
+    let text_cache = text_cache.map(PlotterTextCacheSession::new).transpose()?;
+    let view = PcbView::parse_selected(source, board_pcb_limits(limits), board_selection())?;
+    board_plot_document_from_view(
         source,
+        &view,
         limits,
         net_classes,
         text_variables,
         text_cache,
         false,
     )
-    .map(|(document, _profile)| document)
 }
 
 /// Build a presentation-only plot document directly from an already-parsed
@@ -949,78 +813,33 @@ pub(crate) fn presentation_plot_document(
 ) -> Result<BoardPlotDocument, Error> {
     let net_classes = BoardNetClassAssignments::default();
     let text_variables = BoardTextVariables::default();
-    board_plot_document_from_view_internal(
+    board_plot_document_from_view(
         source,
         view,
         limits,
         &net_classes,
         &text_variables,
-        PreparedTextCache::default(),
-        false,
+        None,
         true,
     )
-    .map(|(document, _profile)| document)
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "one ordered board render pass keeps every bounded family and its opt-in timings aligned"
-)]
-fn board_plot_document_with_text_cache_sidecar_internal(
-    source: &str,
-    limits: BoardPlotLimits,
-    net_classes: &BoardNetClassAssignments,
-    text_variables: &BoardTextVariables,
-    text_cache: Option<&PlotterTextCacheResources<'_>>,
-    profile_enabled: bool,
-) -> Result<(BoardPlotDocument, BoardPlotBuildProfile), Error> {
-    let text_cache_started = profile_enabled.then(Instant::now);
-    let text_cache = text_cache.map(PlotterTextCacheSession::new).transpose()?;
-    let text_cache_setup_ns = elapsed_ns(text_cache_started);
-    let view_started = profile_enabled.then(Instant::now);
-    let view = PcbView::parse_selected(source, board_pcb_limits(limits), board_selection())?;
-    let selected_view_parse_ns = elapsed_ns(view_started);
-    let (document, mut profile) = board_plot_document_from_view_internal(
-        source,
-        &view,
-        limits,
-        net_classes,
-        text_variables,
-        PreparedTextCache {
-            session: text_cache,
-            setup_ns: text_cache_setup_ns,
-        },
-        profile_enabled,
-        false,
-    )?;
-    profile.selected_view_parse_ns = selected_view_parse_ns;
-    Ok((document, profile))
 }
 
 #[allow(
     clippy::too_many_lines,
     clippy::too_many_arguments,
-    reason = "one ordered board render pass keeps every bounded family and its opt-in timings aligned"
+    reason = "one ordered board render pass keeps every bounded family aligned"
 )]
-fn board_plot_document_from_view_internal(
+fn board_plot_document_from_view(
     source: &str,
     view: &PcbView<'_>,
     limits: BoardPlotLimits,
     net_classes: &BoardNetClassAssignments,
     text_variables: &BoardTextVariables,
-    text_cache: PreparedTextCache<'_>,
-    profile_enabled: bool,
+    text_cache: Option<PlotterTextCacheSession<'_>>,
     presentation_only: bool,
-) -> Result<(BoardPlotDocument, BoardPlotBuildProfile), Error> {
-    let mut profile = BoardPlotBuildProfile {
-        text_cache_setup_ns: text_cache.setup_ns,
-        ..BoardPlotBuildProfile::default()
-    };
-    let text_cache = text_cache.session;
-    let metadata_started = profile_enabled.then(Instant::now);
+) -> Result<BoardPlotDocument, Error> {
     let metadata = view.metadata()?;
     ensure_javascript_safe_integer(metadata.version)?;
-    profile.metadata_ns = elapsed_ns(metadata_started);
 
     let mut budget = BudgetTracker::new(limits);
     let layer_flash_resolver = if presentation_only {
@@ -1030,27 +849,18 @@ fn board_plot_document_from_view_internal(
     };
     // Decode the shared graphics family once, then partition borrowed carriers
     // into the Python category order for geometry and text producers.
-    let graphics_started = profile_enabled.then(Instant::now);
     let (graphics, decoded_graphic_points) = decoded_graphics(view, limits)?;
-    profile.decode_graphics_ns = elapsed_ns(graphics_started);
     let remaining_input_points = limits
         .max_input_points
         .checked_sub(decoded_graphic_points)
         .ok_or_else(input_point_limit_error)?;
-    let tables_started = profile_enabled.then(Instant::now);
     let (tables, table_cells, decoded_table_points) =
         table::decoded_tables(view, remaining_input_points)?;
-    profile.decode_tables_ns = elapsed_ns(tables_started);
     let remaining_input_points = remaining_input_points
         .checked_sub(decoded_table_points)
         .ok_or_else(input_point_limit_error)?;
-    let dimensions_started = profile_enabled.then(Instant::now);
     let (dimensions, decoded_dimension_points) = decoded_dimensions(view, remaining_input_points)?;
-    profile.decode_dimensions_ns = elapsed_ns(dimensions_started);
-    let graphic_records_started = profile_enabled.then(Instant::now);
     let mut records = graphic_records(source, &graphics, &mut budget, limits)?;
-    profile.graphic_records_ns = elapsed_ns(graphic_records_started);
-    let variables_started = profile_enabled.then(Instant::now);
     let dimension_variables = dimensions.iter().try_fold(false, |needed, dimension| {
         if needed {
             Ok(true)
@@ -1064,8 +874,6 @@ fn board_plot_document_from_view_internal(
         table_cells.iter().any(|cell| cell.text.contains("${")) || dimension_variables,
         text_variables,
     )?;
-    profile.variables_ns = elapsed_ns(variables_started);
-    let text_started = profile_enabled.then(Instant::now);
     records.extend(text::text_records(
         source,
         &graphics,
@@ -1074,8 +882,6 @@ fn board_plot_document_from_view_internal(
         text_cache.as_ref(),
         limits,
     )?);
-    profile.text_records_ns = elapsed_ns(text_started);
-    let copper_started = profile_enabled.then(Instant::now);
     if let Some(resolver) = layer_flash_resolver.as_ref() {
         append_copper_records(
             view,
@@ -1086,8 +892,6 @@ fn board_plot_document_from_view_internal(
             &mut records,
         )?;
     }
-    profile.copper_records_ns = elapsed_ns(copper_started);
-    let table_records_started = profile_enabled.then(Instant::now);
     records.extend(table::table_records(
         source,
         &tables,
@@ -1097,8 +901,6 @@ fn board_plot_document_from_view_internal(
         text_cache.as_ref(),
         limits,
     )?);
-    profile.table_records_ns = elapsed_ns(table_records_started);
-    let dimension_records_started = profile_enabled.then(Instant::now);
     append_dimension_records(
         source,
         &dimensions,
@@ -1108,14 +910,12 @@ fn board_plot_document_from_view_internal(
         limits,
         &mut records,
     )?;
-    profile.dimension_records_ns = elapsed_ns(dimension_records_started);
     let decoded_input_points = decoded_graphic_points
         .checked_add(decoded_table_points)
         .and_then(|count| count.checked_add(decoded_dimension_points))
         .filter(|count| *count <= limits.max_input_points)
         .ok_or_else(input_point_limit_error)?;
     let mut decoded_inputs = (decoded_input_points, 0usize);
-    let zones_started = profile_enabled.then(Instant::now);
     if !presentation_only {
         append_zone_records(
             view,
@@ -1127,8 +927,6 @@ fn board_plot_document_from_view_internal(
             &mut records,
         )?;
     }
-    profile.zone_records_ns = elapsed_ns(zones_started);
-    let footprints_started = profile_enabled.then(Instant::now);
     footprint::append_footprint_records(
         footprint::FootprintAppendContext {
             source,
@@ -1144,23 +942,13 @@ fn board_plot_document_from_view_internal(
         &mut decoded_inputs,
         &mut records,
     )?;
-    profile.footprint_records_ns = elapsed_ns(footprints_started);
-    Ok((
-        BoardPlotDocument {
-            version: metadata.version,
-            generator: metadata.generator,
-            generator_version: metadata.generator_version,
-            thickness_mm: metadata.thickness,
-            paper: metadata.paper,
-            records,
-        },
-        profile,
-    ))
-}
-
-fn elapsed_ns(started: Option<Instant>) -> u64 {
-    started.map_or(0, |started| {
-        u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
+    Ok(BoardPlotDocument {
+        version: metadata.version,
+        generator: metadata.generator,
+        generator_version: metadata.generator_version,
+        thickness_mm: metadata.thickness,
+        paper: metadata.paper,
+        records,
     })
 }
 

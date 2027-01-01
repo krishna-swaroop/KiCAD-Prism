@@ -1,10 +1,10 @@
 """Viewer source routes of /api/projects (split out of projects.py by WP-S1)."""
 
+import mimetypes
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
 
 from app.api._blocking import run_large_read
@@ -16,6 +16,7 @@ from app.api._helpers import (
     etag_matches,
     get_project_for_role_or_404,
     gzip_json_response,
+    gzip_served_path,
     revision_cache_headers,
 )
 from app.core.security import AuthenticatedUser, require_viewer
@@ -332,13 +333,14 @@ def _pcb_response(project_id: str, commit: Optional[str], user: AuthenticatedUse
 )
 async def get_project_3d_model(
     project_id: str,
+    request: Request,
     commit: Optional[str] = None,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    return await run_large_read(_3d_model_response, project_id, commit, user)
+    return await run_large_read(_3d_model_response, request, project_id, commit, user)
 
 
-def _3d_model_response(project_id: str, commit: Optional[str], user: AuthenticatedUser):
+def _3d_model_response(request: Request, project_id: str, commit: Optional[str], user: AuthenticatedUser):
     project = get_project_for_role_or_404(project_id, user.role)
 
     if commit:
@@ -348,9 +350,17 @@ def _3d_model_response(project_id: str, commit: Optional[str], user: Authenticat
             commit_file,
             inline=True,
             headers={"Cache-Control": "public, max-age=300"},
+            request=request,
         )
 
     path = project_service.find_3d_model(project.path)
     if not path:
         raise HTTPException(status_code=404, detail="3D model not found")
-    return FileResponse(path, headers={"Cache-Control": "public, max-age=300"})
+    model = Path(path)
+    stat = model.stat()
+    media_type = mimetypes.guess_type(model.name)[0] or "application/octet-stream"
+    headers = {"Cache-Control": "public, max-age=300"}
+    if stat.st_size > COMMIT_FILE_STREAM_BYTES:
+        content_key = f"3d-model:{model.resolve()}:{stat.st_mtime_ns}:{stat.st_size}"
+        model = gzip_served_path(request, model, media_type, content_key, headers)
+    return accel_file_response(request, model, media_type=media_type, headers=headers)

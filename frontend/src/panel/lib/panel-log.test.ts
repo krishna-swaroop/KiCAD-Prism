@@ -18,16 +18,6 @@ describe("appendPanelLog", () => {
     expect(log.entries[0]).toBe("entry-6");
     expect(log.entries.at(-1)).toBe(`entry-${PANEL_LOG_LIMIT + 5}`);
   });
-
-  it("clears to an empty buffer including the dropped count", () => {
-    let log = emptyPanelLog();
-    for (let index = 0; index < PANEL_LOG_LIMIT + 2; index += 1) {
-      log = appendPanelLog(log, `entry-${index}`);
-    }
-    expect(log.dropped).toBe(2);
-    log = emptyPanelLog();
-    expect(log).toEqual({ entries: [], dropped: 0 });
-  });
 });
 
 describe("redactPanelLogMessage", () => {

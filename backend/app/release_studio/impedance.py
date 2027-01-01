@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import io
-from typing import Any, Mapping, Sequence
 
 COLUMNS: tuple[str, ...] = (
     "Type",
@@ -39,21 +38,3 @@ def parse_impedance_csv(text: str) -> list[dict[str, str]]:
             continue
         rows.append({column: str(raw.get(column) or "").strip() for column in COLUMNS})
     return rows
-
-
-def impedance_table_rows(rows: Sequence[Mapping[str, Any]]) -> tuple[tuple[str, ...], ...]:
-    out: list[tuple[str, ...]] = []
-    for row in rows:
-        out.append(
-            (
-                str(row.get("Type") or ""),
-                str(row.get("Name") or ""),
-                str(row.get("Layer pair") or ""),
-                str(row.get("Target Z (Ω)") or ""),
-                str(row.get("Tolerance (Ω)") or ""),
-                str(row.get("Width (mm)") or ""),
-                str(row.get("Spacing (mm)") or ""),
-                str(row.get("Notes") or ""),
-            )
-        )
-    return tuple(out)

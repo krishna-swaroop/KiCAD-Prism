@@ -4,13 +4,13 @@ import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CreateComponentDialog } from "@/components/workspace/create-component-dialog";
 import { canOpenSupply, canWriteCatalog } from "@/lib/roles";
 import type { User } from "@/types/auth";
 import type { ProjectSupply, ProjectSupplyPart } from "@/types/supply";
+import { LoadError } from "./load-error";
 import { ProjectCostCards, ProjectCostHistory } from "./project-cost-cards";
 import { ProjectHeadline } from "./project-headline";
 import { OpenPartSheet } from "./open-part-sheet";
@@ -61,12 +61,7 @@ export function ProjectSupplyTab({ projectId, user, actionsSlot }: { projectId: 
   if (!allowed) return <p className="text-sm text-muted-foreground">No access</p>;
   if (loaded.status === "error" && !loaded.data) {
     return (
-      <Alert variant="destructive">
-        <AlertDescription className="flex items-center justify-between gap-3">
-          {loaded.error}
-          <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-        </AlertDescription>
-      </Alert>
+      <LoadError error={loaded.error} onRetry={loaded.retry} />
     );
   }
   const supply = loaded.data ?? last;

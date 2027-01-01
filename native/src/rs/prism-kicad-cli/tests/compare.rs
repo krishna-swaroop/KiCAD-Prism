@@ -249,7 +249,7 @@ fn review_out_writes_precomputed_review_sidecar_document() {
     prism_bundle::schema::validate("prism.design_compare.result.a1", &result).unwrap();
     let review: Value = serde_json::from_slice(&std::fs::read(&review_out).unwrap()).unwrap();
     assert_eq!(review["schema"], "prism.design_compare_review_v1");
-    assert_eq!(review["groupsVersion"], 1);
+    assert_eq!(review["groupsVersion"], 2);
     assert_eq!(review["sch"], serde_json::json!([]));
     assert_eq!(review["pcb"], serde_json::json!([]));
 }

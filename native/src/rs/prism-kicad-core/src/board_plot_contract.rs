@@ -390,7 +390,7 @@ fn preflight_record(
         CoreBoardPlotRecord::Table(value) => {
             counter.text(&value.uuid)?;
             counter.strings(&value.layers)?;
-            counter.items(value.cell_bounds_nm.len())?;
+            counter.items(value.cell_count)?;
             for operation in &value.operations {
                 match operation {
                     BoardTableOperation::Segment(operation) => {

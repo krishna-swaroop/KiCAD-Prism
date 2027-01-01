@@ -3858,6 +3858,144 @@
           "documentPath": "fixture.kicad_pcb",
           "layers": []
         }
+      },
+      {
+        "id": "pcb-vcc-added",
+        "domain": "pcb",
+        "kind": "added",
+        "category": "nets",
+        "classification": "primary",
+        "label": "VCC",
+        "objectKind": "track",
+        "net": "VCC",
+        "semanticId": "track:pcb-vcc-added",
+        "page": "fixture.kicad_pcb",
+        "reasons": [
+          "object-added"
+        ],
+        "fields": {},
+        "details": {},
+        "head": {
+          "sourceId": "pcb-vcc-added-head",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        }
+      },
+      {
+        "id": "pcb-reassign-track",
+        "domain": "pcb",
+        "kind": "changed",
+        "category": "nets",
+        "classification": "primary",
+        "label": "RAIL_DST",
+        "objectKind": "track",
+        "net": "RAIL_DST",
+        "semanticId": "track:pcb-reassign",
+        "page": "fixture.kicad_pcb",
+        "reasons": [
+          "net-changed"
+        ],
+        "fields": {
+          "Net": {
+            "old": "RAIL_SRC",
+            "new": "RAIL_DST"
+          }
+        },
+        "details": {},
+        "base": {
+          "sourceId": "pcb-reassign-base",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        },
+        "head": {
+          "sourceId": "pcb-reassign-head",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        }
+      },
+      {
+        "id": "pcb-reassign-src-added",
+        "domain": "pcb",
+        "kind": "added",
+        "category": "nets",
+        "classification": "primary",
+        "label": "RAIL_SRC",
+        "objectKind": "track",
+        "net": "RAIL_SRC",
+        "semanticId": "track:pcb-reassign-src-added",
+        "page": "fixture.kicad_pcb",
+        "reasons": [
+          "object-added"
+        ],
+        "fields": {},
+        "details": {},
+        "head": {
+          "sourceId": "pcb-reassign-src-added-head",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        }
+      },
+      {
+        "id": "pcb-reassign-dst-removed",
+        "domain": "pcb",
+        "kind": "removed",
+        "category": "nets",
+        "classification": "primary",
+        "label": "RAIL_DST",
+        "objectKind": "track",
+        "net": "RAIL_DST",
+        "semanticId": "track:pcb-reassign-dst-removed",
+        "page": "fixture.kicad_pcb",
+        "reasons": [
+          "object-removed"
+        ],
+        "fields": {},
+        "details": {},
+        "base": {
+          "sourceId": "pcb-reassign-dst-removed-base",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        }
+      },
+      {
+        "id": "pcb-reassign-dst-added",
+        "domain": "pcb",
+        "kind": "added",
+        "category": "nets",
+        "classification": "primary",
+        "label": "RAIL_DST",
+        "objectKind": "track",
+        "net": "RAIL_DST",
+        "semanticId": "track:pcb-reassign-dst-added",
+        "page": "fixture.kicad_pcb",
+        "reasons": [
+          "object-added"
+        ],
+        "fields": {},
+        "details": {},
+        "head": {
+          "sourceId": "pcb-reassign-dst-added-head",
+          "documentPath": "fixture.kicad_pcb",
+          "layers": [
+            "F.Cu"
+          ],
+          "layer": "F.Cu"
+        }
       }
     ]
   },
@@ -4004,9 +4142,9 @@
       "changed": 42
     },
     "pcb": {
-      "added": 11,
-      "removed": 6,
-      "changed": 47
+      "added": 14,
+      "removed": 7,
+      "changed": 48
     },
     "bom": {
       "added": 0,

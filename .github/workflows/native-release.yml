@@ -189,5 +189,7 @@ jobs:
             dist/SHA256SUMS
             dist/release.json
           generate_release_notes: true
+          # Prism's own release stays the repository's latest one.
+          make_latest: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

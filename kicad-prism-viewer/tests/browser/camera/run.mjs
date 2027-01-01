@@ -206,7 +206,7 @@ async function checkSystem() {
   const view = await open(1280, 720, `(() => {
     const E = window.E = document.createElement("prism-semantic-viewer");
     E.style.cssText = "display:block;width:100vw;height:100vh";
-    for (const [name, value] of [["mode", "system"], ["active", "true"], ["hide-panel", "true"]]) E.setAttribute(name, value);
+    for (const [name, value] of [["mode", "system"], ["active", "true"]]) E.setAttribute(name, value);
     document.body.append(E);
     E.setSystemScene(${JSON.stringify(scene)});
   })()`);

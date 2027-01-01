@@ -36,7 +36,7 @@ Consequences measured on a live instance:
 3. **Nothing is trimmed.** Crates and modules the first milestone does not use stay. Each has a foreseeable Prism use (§4.2), and re-porting later from a diverged fork is the expensive direction. Build size is controlled with Cargo features instead.
 4. **One design bundle per revision.** A single Rust CLI, `prism-kicad`, parses a revision once and writes `board.prism`. The bundle holds the sources, the materialization, `design.json` and every projection Prism needs.
 5. **Every consumer reads bundle members.** No Prism feature opens a `.kicad_sch`, `.kicad_pcb` or `.kicad_pro` itself. The only exceptions are listed in §2.1.
-6. **CLI and files, not in-process bindings.** Python reads JSON and pack members. The same CLI later backs an MCP server.
+6. **CLI and files, not in-process bindings.** Python reads JSON and pack members. The same CLI later backs an MCP server. Tools outside Prism get a Python package (amendment G).
 7. **One revision key.** Every per-revision artifact is keyed by the design revision key (§5).
 8. **Prism owns the bundle crates.** prism-sim-studio depends on Prism's bundle reader, not the reverse. `prism-bundle` moves out of prism-sim-studio.
 9. **Python kicad_monkey is removed** once every consumer has migrated.
@@ -55,6 +55,14 @@ Consequences measured on a live instance:
 - **The browser viewers.** The Schematic and PCB tabs and the Design Comparison overlay keep parsing raw files in ecad-viewer, served from the bundle's `sources/`. The imported `wasm` crate makes a later move to one parser in the browser possible (separate ADR).
 - **Library files** (`.kicad_sym`, `.kicad_mod` in the catalog). These are not project revisions. They stay with `kicad_library_reader` until a later ADR; the imported `symbol_library` module is the starting point.
 - ~~**kicad-cruncher as a tool.**~~ Superseded by amendment C3 ([`adr-native-design-bundle-amendment-c3.md`](adr-native-design-bundle-amendment-c3.md)): Release Studio no longer calls Cruncher. Its assembly views, vendor BOM/PnP files and sheet text come from `prism-kicad` (`artwork`, `vendor`, `stroke-text`, `drawing-sheet`) and the bundle member `models/assembly-hlr.json`. The imported Rust Cruncher CLI is harvested for that work and then removed (R2).
+
+### 2.3 Selective pruning of superseded imported code (Wave 3, 2026-12-25)
+
+The "nothing is trimmed" policy of §2 item 3 is narrowed for code later proven
+superseded. `prism-kicad-transport` was removed as superseded by `prism-kicad`,
+together with its transport-only TypeSpec contracts, generated Rust types and
+generated schemas. `prism-kicad-svg` (and its SVG contracts), `pcb_authoring`,
+`pcb_typed_slice` and `schematic_page_plot` remain kept.
 
 ## 3. Consequences
 
@@ -114,7 +122,7 @@ The import takes everything Rust in the fork at `b6316117`. That is upstream `bc
 | materialization pack | 2.2k | `board.kmpack` | — |
 | svg | 10k | — | catalog previews, Release Studio artwork and thumbnails without `kicad-cli` |
 | wasm | 5k | — | one parser in the browser (Schematic/PCB tabs, comparison overlay, analytic lowering client-side) |
-| native | 2.3k | — | superseded by `prism-kicad`; kept so the workspace builds and tests as imported |
+| native (`prism-kicad-transport`) | 2.3k | — | superseded by `prism-kicad`; removed in Wave 3 PR 3.4 (§2.3) |
 | codegen | 1.8k | regenerating contracts when a schema changes | — |
 | kicad-cruncher-cli | — | harvested into `prism-artwork` and `prism-vendors` (amendment C3), then removed in R2 | assembly views, BOM/PnP owned in Rust |
 | core modules unused at first: plot contracts, `pcb_authoring`, `symbol_library`, `sexpr_mutation`, `schematic_embedded` | ~11k | — | writing KiCad files (Release Studio staged boards, catalog placement rewrites, maybe the footprint flip), catalog libraries, KiCad 9/10 embedded files |

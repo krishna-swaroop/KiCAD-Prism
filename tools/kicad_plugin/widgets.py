@@ -501,21 +501,10 @@ class Badge(wx.Panel):
             self.Bind(wx.EVT_LEFT_UP, lambda _e: self.on_click())
 
         self._resize()
-        # Bound ONCE, here. It used to live in _resize(), which set_label() calls, so
-        # every relabel stacked another paint handler on the widget.
         self.Bind(wx.EVT_PAINT, self._on_paint)
 
     def _set_hover(self, event):
         self._hover = event.Enter()
-        self.Refresh()
-
-    def set_label(self, label: str, tone: str | None = None) -> None:
-        """Relabel and resize. A badge built empty and filled in later (a branch name we
-        don't know until the agent answers) would otherwise keep its zero width."""
-        self.label = label
-        if tone is not None:
-            self.tone = tone
-        self._resize()
         self.Refresh()
 
     def _resize(self) -> None:
@@ -1499,35 +1488,6 @@ class Card(wx.Panel):
         gap = th.SP_SM if space is None else space
         self.body.Add(line, 0, wx.EXPAND | wx.TOP | wx.BOTTOM, gap)
         return line
-
-    def compact_row(self, label, value, tone=None, badge=False):
-        """A tighter label/value line that never overflows on the right.
-
-        `row()` right-aligns the value with a stretch spacer, so a long value (a
-        full email as "Signed in as") is pushed hard against the card's right
-        padding and clips past the dialog edge, wx StaticText does not ellipsize.
-        This keeps the value next to its label, left to right, and lets a text
-        value wrap within the card instead. Used for the signed-in identity.
-        """
-        line = wx.BoxSizer(wx.HORIZONTAL)
-        line.Add(
-            self.label(label, tone="muted_fg"),
-            0,
-            wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
-            th.SP_XS,
-        )
-        if badge:
-            line.Add(
-                Badge(self, str(value), self.pal, tone or "muted"),
-                0,
-                wx.ALIGN_CENTER_VERTICAL,
-            )
-        else:
-            # proportion 1 + EXPAND so the value takes the remaining width and
-            # wraps into it rather than forcing the card wider than the dialog.
-            text = self.label(value, tone=tone or "foreground")
-            line.Add(text, 1, wx.ALIGN_CENTER_VERTICAL)
-        self.body.Add(line, 0, wx.EXPAND | wx.BOTTOM, th.SP_XS)
 
 
 class Checkbox(wx.Panel):

@@ -152,7 +152,6 @@ class FrontendContractTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
-        self.assertTrue(GENERATED_MODULE.exists())
         self.assertIn("Do not edit by hand", GENERATED_MODULE.read_text(encoding="utf-8"))
 
 

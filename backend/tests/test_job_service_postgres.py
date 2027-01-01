@@ -135,7 +135,7 @@ class JobServicePostgresTests(unittest.TestCase):
             jsonable_encoder(job),
         )
 
-    def test_active_dedup_includes_cancellation(self) -> None:
+    def test_active_dedup_excludes_cancellation(self) -> None:
         first = self.enqueue("same-artifact")
         duplicate = self.enqueue("same-artifact")
         self.assertTrue(duplicate["deduplicated"])
@@ -147,8 +147,10 @@ class JobServicePostgresTests(unittest.TestCase):
             self.service.request_cancel(first["job_id"], requested_by="test"),
             "cancel_requested",
         )
-        cancelling_duplicate = self.enqueue("same-artifact")
-        self.assertEqual(first["job_id"], cancelling_duplicate["job_id"])
+        # A cancelling job must never be handed to a new caller via deduplication.
+        replacement = self.enqueue("same-artifact")
+        self.assertFalse(replacement.get("deduplicated"))
+        self.assertNotEqual(first["job_id"], replacement["job_id"])
 
         self.assertTrue(
             self.service.finalize_cancel(
@@ -157,8 +159,10 @@ class JobServicePostgresTests(unittest.TestCase):
                 int(claimed["fence"]),
             )
         )
-        replacement = self.enqueue("same-artifact")
-        self.assertNotEqual(first["job_id"], replacement["job_id"])
+        # Subsequent enqueue deduplicates onto the live replacement job.
+        live_duplicate = self.enqueue("same-artifact")
+        self.assertTrue(live_duplicate["deduplicated"])
+        self.assertEqual(replacement["job_id"], live_duplicate["job_id"])
 
     def test_a_completed_job_appends_job_finished_after_the_commit(self) -> None:
         job = self.enqueue("finished")

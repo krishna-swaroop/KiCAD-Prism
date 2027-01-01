@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.services.trackers.contracts import Destination, IssuePatch  # noqa: E402
 from app.services.trackers.errors import ProviderError  # noqa: E402
 from app.services.trackers.github_auth import (  # noqa: E402
     AUTH_APP,
@@ -26,6 +27,7 @@ from app.services.trackers.github_auth import (  # noqa: E402
     InstallationToken,
     api_root_for,
 )
+from app.services.trackers.github_issues import GitHubIssueAdapter  # noqa: E402
 from app.services.trackers.http import TrackerHttp  # noqa: E402
 
 DOCS = Path(__file__).resolve().parents[2] / "docs" / "tracker-integration"
@@ -429,6 +431,207 @@ class GitHubAppAuthTests(unittest.TestCase):
         )
         self.assertNotIn(INSTALLATION_TOKEN_A, repr(token))
         self.assertNotIn(INSTALLATION_TOKEN_A, str(token))
+
+
+class GitHubIssueAdapterLabelTests(unittest.TestCase):
+    """c035-b3: updating a synced GitHub issue preserves non-Prism remote labels."""
+
+    def setUp(self) -> None:
+        self.pem, _ = _rsa_pem()
+        self.clock = _Clock()
+        self.calls: list[dict] = []
+        self._routes: dict[tuple[str, str], list[_Raw]] = {}
+        http = TrackerHttp(sender=self._sender)
+        self.auth = GitHubAppAuth(_credentials(pem=self.pem), http=http, clock=self.clock)
+        self.issues = GitHubIssueAdapter(
+            self.auth,
+            http=http,
+            bot_user_id="424242",
+            bot_login="prism-tracker[bot]",
+        )
+        self.dest = Destination(
+            connectorId="cn_gh",
+            containerKind="repo",
+            containerPath="acme/openswitch",
+            remoteContainerId="111",
+            generation=1,
+        )
+        self._enqueue(
+            "POST",
+            f"{GITHUB_COM_API}/app/installations/88001122/access_tokens",
+            201,
+            {
+                "token": INSTALLATION_TOKEN_A,
+                "expires_at": "2026-09-20T16:00:00Z",
+                "permissions": {"issues": "write"},
+            },
+        )
+
+    def _sender(self, method, url, **kwargs):  # noqa: ANN001
+        self.calls.append({
+            "method": method.upper(),
+            "url": url,
+            "json_body": kwargs.get("json"),
+            "headers": dict(kwargs.get("headers") or {}),
+        })
+        queued = self._routes.get((method.upper(), url))
+        if not queued:
+            return _Raw(404, content=b'{"message":"not found"}', url=url)
+        return queued.pop(0)
+
+    def _enqueue(self, method: str, url: str, status: int, payload: dict | None = None) -> None:
+        self._routes.setdefault((method.upper(), url), []).append(
+            _Raw(status, content=json.dumps(payload or {}).encode(), url=url)
+        )
+
+    def test_update_issue_preserves_non_prism_remote_labels(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        existing = {
+            "id": 9005,
+            "number": 5,
+            "title": "Fix TVS diode",
+            "body": "Old body",
+            "state": "open",
+            "labels": [
+                {"name": "prism"},
+                {"name": "severity:major"},
+                {"name": "class:observation"},
+                {"name": "board:rev1"},
+                {"name": "hardware-rev-b"},
+                {"name": "triage"},
+            ],
+            "assignees": [],
+            "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+            "updated_at": "2026-09-20T15:05:00Z",
+            "html_url": "https://github.com/acme/openswitch/issues/5",
+        }
+        for label in ("prism", "severity:minor", "class:task", "board:rev2"):
+            self._enqueue("GET", f"{repo}/labels/{label}", 200, {"name": label})
+        self._enqueue("GET", f"{repo}/issues/5", 200, existing)
+        patched_response = {
+            **existing,
+            "body": "Updated body",
+            "labels": [
+                {"name": "hardware-rev-b"},
+                {"name": "triage"},
+                {"name": "prism"},
+                {"name": "severity:minor"},
+                {"name": "class:task"},
+                {"name": "board:rev2"},
+            ],
+        }
+        self._enqueue("PATCH", f"{repo}/issues/5", 200, patched_response)
+
+        updated = self.issues.update_issue(
+            self.dest,
+            "5",
+            IssuePatch(
+                proseBlock="Updated body",
+                labels=["prism", "severity:minor", "class:task", "board:rev2"],
+            ),
+        )
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(
+            patch_call["json_body"]["labels"],
+            ["hardware-rev-b", "triage", "prism", "severity:minor", "class:task", "board:rev2"],
+        )
+        self.assertNotIn("If-Match", patch_call["headers"])
+        self.assertIn("hardware-rev-b", updated.labels)
+        self.assertIn("triage", updated.labels)
+        self.assertNotIn("severity:major", updated.labels)
+        self.assertIn("severity:minor", updated.labels)
+
+    def test_update_issue_with_empty_labels_removes_only_prism_labels(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        existing = {
+            "id": 9005,
+            "number": 5,
+            "title": "Fix TVS diode",
+            "body": "Old body",
+            "state": "open",
+            "labels": [{"name": "prism"}, {"name": "severity:major"}, {"name": "hardware-rev-b"}],
+            "assignees": [],
+            "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+            "updated_at": "2026-09-20T15:05:00Z",
+            "html_url": "https://github.com/acme/openswitch/issues/5",
+        }
+        self._enqueue("GET", f"{repo}/issues/5", 200, existing)
+        self._enqueue("PATCH", f"{repo}/issues/5", 200, {**existing, "labels": [{"name": "hardware-rev-b"}]})
+
+        updated = self.issues.update_issue(self.dest, "5", IssuePatch(labels=[]))
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"]["labels"], ["hardware-rev-b"])
+        self.assertEqual(updated.labels, ["hardware-rev-b"])
+
+    def test_update_issue_with_labels_none_skips_fetch_and_label_fields(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        self._enqueue(
+            "PATCH",
+            f"{repo}/issues/5",
+            200,
+            {
+                "id": 9005,
+                "number": 5,
+                "title": "Fix TVS diode",
+                "body": "Body only",
+                "state": "open",
+                "labels": [{"name": "hardware-rev-b"}],
+                "assignees": [],
+                "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+                "updated_at": "2026-09-20T15:05:00Z",
+                "html_url": "https://github.com/acme/openswitch/issues/5",
+            },
+        )
+        self.issues.update_issue(self.dest, "5", IssuePatch(proseBlock="Body only", labels=None))
+        self.assertFalse([c for c in self.calls if c["method"] == "GET"])
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"], {"body": "Body only"})
+
+    def test_update_issue_handles_mixed_case_managed_and_human_labels(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        existing = {
+            "id": 9005,
+            "number": 5,
+            "title": "Fix TVS diode",
+            "body": "Old body",
+            "state": "open",
+            "labels": [
+                {"name": "Prism"},
+                {"name": "SEVERITY:Major"},
+                {"name": "Board:Rev1"},
+                {"name": "Hardware-Rev-B"},
+            ],
+            "assignees": [],
+            "user": {"id": 424242, "login": "prism-tracker[bot]", "type": "Bot"},
+            "updated_at": "2026-09-20T15:05:00Z",
+            "html_url": "https://github.com/acme/openswitch/issues/5",
+        }
+        self._enqueue("GET", f"{repo}/issues/5", 200, existing)
+        for label in ("prism", "severity:minor"):
+            self._enqueue("GET", f"{repo}/labels/{label}", 200, {"name": label})
+        self._enqueue(
+            "PATCH",
+            f"{repo}/issues/5",
+            200,
+            {
+                **existing,
+                "labels": [{"name": "Hardware-Rev-B"}, {"name": "prism"}, {"name": "severity:minor"}],
+            },
+        )
+
+        self.issues.update_issue(self.dest, "5", IssuePatch(labels=["prism", "severity:minor"]))
+        patch_call = next(c for c in self.calls if c["method"] == "PATCH")
+        self.assertEqual(patch_call["json_body"]["labels"], ["Hardware-Rev-B", "prism", "severity:minor"])
+
+    def test_update_issue_get_failure_aborts_before_ensure_labels_or_patch(self) -> None:
+        repo = f"{GITHUB_COM_API}/repos/acme/openswitch"
+        self._enqueue("GET", f"{repo}/issues/5", 404, {"message": "Not Found"})
+
+        with self.assertRaises(ProviderError) as caught:
+            self.issues.update_issue(self.dest, "5", IssuePatch(labels=["prism", "severity:critical"]))
+        self.assertEqual(caught.exception.class_, "not_found_uncertain")
+        self.assertFalse([c for c in self.calls if "/labels" in c["url"]])
+        self.assertFalse([c for c in self.calls if c["method"] == "PATCH"])
 
 
 if __name__ == "__main__":

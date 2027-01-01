@@ -264,6 +264,11 @@
     "path": "/api/v1/catalog/components/{component_id}/revisions/compare",
     "typed": true
   },
+  "compare_signoff": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/compare",
+    "typed": true
+  },
   "complete_folder_snapshot": {
     "method": "POST",
     "path": "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/complete",
@@ -287,11 +292,6 @@
   "config": {
     "method": "GET",
     "path": "/api/v1/agent/config",
-    "typed": true
-  },
-  "confirm_alias": {
-    "method": "POST",
-    "path": "/api/v1/supply/review/aliases/confirm",
     "typed": true
   },
   "connector_health": {
@@ -382,6 +382,11 @@
   "create_personal_token": {
     "method": "POST",
     "path": "/api/v1/auth/tokens",
+    "typed": true
+  },
+  "create_preset": {
+    "method": "POST",
+    "path": "/api/v1/settings/bom-presets",
     "typed": true
   },
   "create_project_import_session": {
@@ -504,6 +509,11 @@
     "path": "/api/v1/settings/kicad-libraries/{name}",
     "typed": true
   },
+  "delete_preset": {
+    "method": "DELETE",
+    "path": "/api/v1/settings/bom-presets/{name}",
+    "typed": true
+  },
   "delete_project_endpoint": {
     "method": "DELETE",
     "path": "/api/v1/projects/{project_id}",
@@ -552,11 +562,6 @@
   "design_compare_sidecar": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design-compare/{job_id}/sidecars/{digest}",
-    "typed": true
-  },
-  "detach_component_asset": {
-    "method": "DELETE",
-    "path": "/api/v1/catalog/components/{component_id}/assets/{asset_type}",
     "typed": true
   },
   "detach_component_asset_by_id": {
@@ -627,6 +632,16 @@
   "draft_setup": {
     "method": "POST",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups",
+    "typed": true
+  },
+  "edit_elements": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/elements",
+    "typed": true
+  },
+  "enter_facts": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/facts",
     "typed": true
   },
   "enter_rates": {
@@ -779,9 +794,9 @@
     "path": "/api/v1/catalog/components/{component_id}",
     "typed": true
   },
-  "get_catalog_job": {
-    "method": "GET",
-    "path": "/api/v1/catalog/jobs/{job_id}",
+  "get_catalog_presence": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/catalog-presence",
     "typed": true
   },
   "get_catalog_preview": {
@@ -874,6 +889,11 @@
     "path": "/api/v1/supply/parts/{part_id}/datasheet",
     "typed": true
   },
+  "get_design_board_summary": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/board-summary",
+    "typed": true
+  },
   "get_design_bundles": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design-bundles",
@@ -894,6 +914,11 @@
     "path": "/api/v1/projects/{project_id}/design/components",
     "typed": true
   },
+  "get_design_neighborhood": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/components/{ref}/neighborhood",
+    "typed": true
+  },
   "get_design_net": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design/nets/{name}",
@@ -902,6 +927,11 @@
   "get_design_nets": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/design/nets",
+    "typed": true
+  },
+  "get_design_pins": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/design/pins",
     "typed": true
   },
   "get_doc_file_content": {
@@ -1054,9 +1084,9 @@
     "path": "/api/v1/remote-provider/parts/{part_id}",
     "typed": true
   },
-  "get_preview_job": {
+  "get_preset": {
     "method": "GET",
-    "path": "/api/v1/catalog/previews/jobs/{job_id}",
+    "path": "/api/v1/settings/bom-presets/{name}",
     "typed": true
   },
   "get_profile": {
@@ -1114,11 +1144,6 @@
     "path": "/api/v1/projects/{project_id}/config",
     "typed": true
   },
-  "get_project_description": {
-    "method": "GET",
-    "path": "/api/v1/projects/{project_id}/description",
-    "typed": true
-  },
   "get_project_detail": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}",
@@ -1144,11 +1169,6 @@
     "path": "/api/v1/projects/{project_id}/kicad-versions",
     "typed": true
   },
-  "get_project_name": {
-    "method": "GET",
-    "path": "/api/v1/projects/{project_id}/name",
-    "typed": true
-  },
   "get_project_overview": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/overview",
@@ -1162,11 +1182,6 @@
   "get_project_properties": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/properties",
-    "typed": true
-  },
-  "get_project_readme": {
-    "method": "GET",
-    "path": "/api/v1/projects/{project_id}/readme",
     "typed": true
   },
   "get_project_releases": {
@@ -1367,6 +1382,36 @@
   "keep_usual_build": {
     "method": "PUT",
     "path": "/api/v1/supply/tracking/projects/{project_id}/build",
+    "typed": true
+  },
+  "layout_digest": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/digest",
+    "typed": true
+  },
+  "layout_geometry": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/geometry",
+    "typed": true
+  },
+  "layout_plane_voids": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/plane-voids",
+    "typed": true
+  },
+  "layout_reference_plane": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/reference-plane",
+    "typed": true
+  },
+  "layout_render_copper": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/render-copper",
+    "typed": true
+  },
+  "layout_route_topology": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/layout/route-topology",
     "typed": true
   },
   "library_component_of": {
@@ -1574,6 +1619,11 @@
     "path": "/api/v1/auth/tokens",
     "typed": true
   },
+  "list_presets": {
+    "method": "GET",
+    "path": "/api/v1/settings/bom-presets",
+    "typed": true
+  },
   "list_project_import_proposals": {
     "method": "GET",
     "path": "/api/v1/catalog/import-sessions/{session_id}/proposals",
@@ -1599,6 +1649,11 @@
     "path": "/api/v1/ops/requests",
     "typed": true
   },
+  "list_repository_models": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/repository-models",
+    "typed": true
+  },
   "list_run_children": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/runs/{run_id}/children",
@@ -1617,6 +1672,11 @@
   "list_setups": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups",
+    "typed": true
+  },
+  "list_signoff_revisions": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff/revisions",
     "typed": true
   },
   "list_supply_connectors": {
@@ -1864,6 +1924,11 @@
     "path": "/api/v1/supply/tracking/projects/{project_id}/preview",
     "typed": true
   },
+  "preview_repository_model": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/repository-models/preview",
+    "typed": true
+  },
   "preview_watch": {
     "method": "POST",
     "path": "/api/v1/supply/bom/watch/preview",
@@ -1969,6 +2034,11 @@
     "path": "/api/v1/sim/a0/catalog",
     "typed": true
   },
+  "read_fact_guide": {
+    "method": "GET",
+    "path": "/api/v1/sim/a0/facts",
+    "typed": true
+  },
   "read_impedance_sites": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/pi-ac/sites",
@@ -1977,6 +2047,11 @@
   "read_layout": {
     "method": "GET",
     "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/layout",
+    "typed": true
+  },
+  "read_model_file": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files/{sha256}",
     "typed": true
   },
   "read_part_now": {
@@ -1992,6 +2067,11 @@
   "read_project_bom": {
     "method": "POST",
     "path": "/api/v1/supply/tracking/projects/{project_id}/read",
+    "typed": true
+  },
+  "read_readiness": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/readiness",
     "typed": true
   },
   "read_release_bom": {
@@ -2032,6 +2112,11 @@
   "read_sheet": {
     "method": "POST",
     "path": "/api/v1/supply/bom/sheet",
+    "typed": true
+  },
+  "read_signoff": {
+    "method": "GET",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/signoff",
     "typed": true
   },
   "ready": {
@@ -2272,6 +2357,11 @@
   "rotate_webhook_secret": {
     "method": "POST",
     "path": "/api/v1/settings/webhooks/{webhook_id}/rotate-secret",
+    "typed": true
+  },
+  "run_all_analyses": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/setups/{setup_id}/run-all",
     "typed": true
   },
   "run_artifact_maintenance": {
@@ -2609,6 +2699,11 @@
     "path": "/api/v1/settings/kicad-libraries/{name}/update",
     "typed": true
   },
+  "update_preset": {
+    "method": "PUT",
+    "path": "/api/v1/settings/bom-presets/{name}",
+    "typed": true
+  },
   "update_project_config": {
     "method": "PUT",
     "path": "/api/v1/projects/{project_id}/config",
@@ -2657,6 +2752,11 @@
   "upload_folder_snapshot_file": {
     "method": "POST",
     "path": "/api/v1/catalog/import-snapshots/folders/{snapshot_id}/files",
+    "typed": true
+  },
+  "upload_model_file": {
+    "method": "POST",
+    "path": "/api/v1/projects/{project_id}/sim/a0/model-files",
     "typed": true
   },
   "upload_offers_csv": {

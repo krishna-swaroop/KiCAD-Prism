@@ -236,6 +236,13 @@ def upgrade(src: Path, kicad: KiCad, scratch: Path, timeout: int = 900) -> list[
     return records
 
 
+def new_scratch(base: Path | None) -> Path:
+    if base is not None:
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    return Path(tempfile.mkdtemp(prefix="prism-parity-"))
+
+
 @dataclass
 class Prepared:
     case: Case

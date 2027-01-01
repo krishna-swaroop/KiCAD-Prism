@@ -1,7 +1,6 @@
 import type { ForecastModelState, PartForecast } from "@/types/supply";
 
 export const learning: ForecastModelState = { state: "learning", checks: 23, needs: 60, reason: "23 of 60 checks" };
-export const shown: ForecastModelState = { state: "shown", checks: 80, needs: 60, reason: "" };
 
 const chance = (probability: number, word: string) => ({ probability, percent: Math.round(probability * 100), word });
 

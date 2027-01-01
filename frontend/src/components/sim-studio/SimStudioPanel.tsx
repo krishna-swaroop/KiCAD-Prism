@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
-import { Activity, Loader2, Thermometer, Zap } from "lucide-react";
+import { Activity, Loader2, Zap } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -22,8 +22,6 @@ type Props = {
 
 const ICONS: Record<string, ComponentType<{ className?: string }>> = {
     "dc-drop": Zap,
-    decoupling: Activity,
-    thermal: Thermometer,
 };
 
 /**
@@ -38,8 +36,8 @@ const STUDIOS: Record<string, ComponentType<StudioProps>> = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Simulation Studio (sim-adr-0017): a card per simulation; opening one gives
- * that simulation its own full view, with nothing of the others in it. The
+ * Simulation Studio (sim-adr-0017): a card per simulation, or the simulation
+ * itself while there is one; each has its own full view. The
  * open simulation, setup and tab live in the URL (`sim`, `setup`, `view`).
  * `window.prismSimStudio` (./script-api.ts) drives the same views.
  */
@@ -47,7 +45,9 @@ export function SimStudioPanel({ projectId, canMutate, active = true, headCommit
     const [params, setParams] = useSearchParams();
     const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
     const studio = useRef<StudioControls | null>(null);
-    const kind = params.get("sim");
+    // With one simulation there is nothing to pick.
+    const only = catalog?.length === 1 ? catalog[0].kind : null;
+    const kind = params.get("sim") ?? only;
     const setupId = params.get("setup");
     const view = params.get("view");
     const tab: StudioTab = STUDIO_TABS.find((item) => item !== "setup" && item === view) ?? "setup";
@@ -104,7 +104,7 @@ export function SimStudioPanel({ projectId, canMutate, active = true, headCommit
                 headCommit={headCommit}
                 onSetupChange={openSetup}
                 onTabChange={setTab}
-                onBack={() => openSimulation(null)}
+                onBack={only ? undefined : () => openSimulation(null)}
                 controls={studio}
             />
         );

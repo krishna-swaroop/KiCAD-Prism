@@ -19,8 +19,9 @@ architecture decisions live in `docs/adrs/`:
 - `ADR-006`: PCB projection domain objects;
 - `ADR-007`: PCB graphical bounds and bbox oracle policy.
 
-Detailed interface intent lives in `docs/design/api/`. Stable machine-readable
-contracts live in `docs/contracts/`.
+The Python-package interface docs were removed in Wave 3 PR 3.4. Native design
+notes live in `docs/design/`, and stable machine-readable contracts live in
+`docs/contracts/`.
 
 ## Package Boundary
 
@@ -83,7 +84,7 @@ narrower set recorded in `kicad_monkey.kicad_api_contract`.
 
 Adding a class or major interface to the promoted public contract requires:
 
-- design documentation under `docs/design/api/`;
+- design documentation under `docs/design/`;
 - Rack test ownership metadata;
 - public import resolution through the package root;
 - a release-signoff update when the contract changes.
@@ -154,5 +155,4 @@ Rack lanes:
 - KiCad file formats: https://dev-docs.kicad.org/en/file-formats/
 - KiCad source format code: https://gitlab.com/kicad/code/kicad/-/tree/master/common/
 - Architecture decisions: `docs/adrs/`
-- Public API design docs: `docs/design/api/`
-- Release signoff status: `docs/design/quality-signoff-status.md`
+- Design notes: `docs/design/`

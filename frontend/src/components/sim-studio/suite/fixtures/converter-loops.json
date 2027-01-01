@@ -1,0 +1,230 @@
+{
+  "status": "succeeded",
+  "summary": {
+    "kind": "loop-inductance",
+    "loops": [
+      {"loop": "u3", "dc_resistance_ohm": 0.0006543, "low_frequency_inductance_h": 6.479e-10, "high_frequency_inductance_h": 3.247e-10},
+      {"loop": "u8", "dc_resistance_ohm": 0.002589, "low_frequency_inductance_h": 8.146e-10, "high_frequency_inductance_h": 4.284e-10}
+    ],
+    "converters": [
+      {
+        "loop": "u3",
+        "converter": "u3",
+        "topology": "buck",
+        "hot_net": "main:+20V0",
+        "switch_net": "main:Net-(U3-SW)",
+        "return_net": "main:GND",
+        "parts": [{"component": "main:U3", "role": "switch-pair", "share_pct": 100.0}, {"component": "main:L4", "role": "inductor"}],
+        "capacitors": [
+          {
+            "component": "main:C173",
+            "distance_m": 0.0003877,
+            "inductance_h": 3.379e-10,
+            "resistance_ohm": 0.005973,
+            "if_removed_h": 5.752e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 81.03, "phase_deg": 2.272e-06},
+              {"f_hz": 500000.0, "percent": 80.45, "phase_deg": 0.1031},
+              {"f_hz": 5000000.0, "percent": 81.07, "phase_deg": 0.1682},
+              {"f_hz": 50000000.0, "percent": 81.35, "phase_deg": 0.08376}
+            ]
+          },
+          {
+            "component": "main:C171",
+            "distance_m": 0.0003379,
+            "inductance_h": 5.954e-10,
+            "resistance_ohm": 0.008578,
+            "if_removed_h": 3.274e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 16.66, "phase_deg": -0.0003668},
+              {"f_hz": 500000.0, "percent": 14.59, "phase_deg": -2.342},
+              {"f_hz": 5000000.0, "percent": 12.98, "phase_deg": -1.577},
+              {"f_hz": 50000000.0, "percent": 12.67, "phase_deg": -0.6687}
+            ]
+          },
+          {
+            "component": "main:C172",
+            "distance_m": 0.0,
+            "inductance_h": 6.735e-10,
+            "resistance_ohm": 0.01051,
+            "if_removed_h": 3.254e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 2.307, "phase_deg": 0.002569},
+              {"f_hz": 500000.0, "percent": 4.987, "phase_deg": 5.197},
+              {"f_hz": 5000000.0, "percent": 5.954, "phase_deg": 1.147},
+              {"f_hz": 50000000.0, "percent": 5.98, "phase_deg": 0.277}
+            ]
+          }
+        ],
+        "shares_with_parts": false,
+        "impedance": [
+          {"f_hz": 0.0, "resistance_ohm": 0.0006543, "inductance_h": 6.479e-10},
+          {"f_hz": 500000.0, "resistance_ohm": 0.0009486, "inductance_h": 4.332e-10},
+          {"f_hz": 5000000.0, "resistance_ohm": 0.001563, "inductance_h": 3.516e-10},
+          {"f_hz": 50000000.0, "resistance_ohm": 0.005774, "inductance_h": 3.247e-10}
+        ],
+        "switch_node_area_m2": 5.673e-06,
+        "cell_m": 0.0002064,
+        "branches": 5491,
+        "left_out_capacitors": ["main:C122", "main:C169", "main:C168", "main:C178", "main:C163", "main:C170", "main:C160", "main:C121"],
+        "field_paths": [
+          "out/loop/u3/current_density_a_per_m2.qpack",
+          "out/loop/u3/current_density_x_a_per_m2.qpack",
+          "out/loop/u3/current_density_y_a_per_m2.qpack"
+        ],
+        "field_f_hz": 500000.0
+      },
+      {
+        "loop": "u8",
+        "converter": "u8",
+        "topology": "buck",
+        "hot_net": "main:+3V3",
+        "switch_net": "main:Net-(U8-SW)",
+        "return_net": "main:GND",
+        "parts": [{"component": "main:U8", "role": "switch-pair", "share_pct": 100.0}, {"component": "main:L2", "role": "inductor"}],
+        "capacitors": [
+          {
+            "component": "main:C119",
+            "distance_m": 0.00075,
+            "inductance_h": 4.451e-10,
+            "resistance_ohm": 0.02876,
+            "if_removed_h": 8.882e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 88.14, "phase_deg": -2.207e-05},
+              {"f_hz": 2250000.0, "percent": 82.88, "phase_deg": 0.3883},
+              {"f_hz": 22500000.0, "percent": 83.66, "phase_deg": 0.2327},
+              {"f_hz": 225000000.0, "percent": 83.98, "phase_deg": 0.09371}
+            ]
+          },
+          {
+            "component": "main:C175",
+            "distance_m": 0.005175,
+            "inductance_h": 1.028e-09,
+            "resistance_ohm": 0.04132,
+            "if_removed_h": 4.292e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 5.964, "phase_deg": 6.354e-05},
+              {"f_hz": 2250000.0, "percent": 6.975, "phase_deg": -2.234},
+              {"f_hz": 22500000.0, "percent": 6.648, "phase_deg": -1.32},
+              {"f_hz": 225000000.0, "percent": 6.506, "phase_deg": -0.5306}
+            ]
+          },
+          {
+            "component": "main:C177",
+            "distance_m": 0.003175,
+            "inductance_h": 1.095e-09,
+            "resistance_ohm": 0.04457,
+            "if_removed_h": 4.287e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 1.174, "phase_deg": 0.0009236},
+              {"f_hz": 2250000.0, "percent": 3.79, "phase_deg": 0.4422},
+              {"f_hz": 22500000.0, "percent": 3.658, "phase_deg": -0.5144},
+              {"f_hz": 225000000.0, "percent": 3.619, "phase_deg": -0.244}
+            ]
+          },
+          {
+            "component": "main:C118",
+            "distance_m": 0.005953,
+            "inductance_h": 1.208e-09,
+            "resistance_ohm": 0.04365,
+            "if_removed_h": 4.308e-10,
+            "modelled": false,
+            "shares": [
+              {"f_hz": 0.0, "percent": 4.718, "phase_deg": 0.0001022},
+              {"f_hz": 2250000.0, "percent": 6.372, "phase_deg": -2.87},
+              {"f_hz": 22500000.0, "percent": 6.04, "phase_deg": -1.46},
+              {"f_hz": 225000000.0, "percent": 5.896, "phase_deg": -0.5995}
+            ]
+          }
+        ],
+        "shares_with_parts": false,
+        "impedance": [
+          {"f_hz": 0.0, "resistance_ohm": 0.002589, "inductance_h": 8.146e-10},
+          {"f_hz": 2250000.0, "resistance_ohm": 0.003373, "inductance_h": 5.232e-10},
+          {"f_hz": 22500000.0, "resistance_ohm": 0.008313, "inductance_h": 4.723e-10},
+          {"f_hz": 225000000.0, "resistance_ohm": 0.02794, "inductance_h": 4.284e-10}
+        ],
+        "switch_node_area_m2": 3e-06,
+        "cell_m": 0.0002714,
+        "branches": 5487,
+        "left_out_capacitors": [
+          "main:C176",
+          "main:C132",
+          "main:C174",
+          "main:C167",
+          "main:C127",
+          "main:C126",
+          "main:C125",
+          "main:C165",
+          "main:C142",
+          "main:C145",
+          "main:C144",
+          "main:C141",
+          "main:C137"
+        ],
+        "field_paths": [
+          "out/loop/u8/current_density_a_per_m2.qpack",
+          "out/loop/u8/current_density_x_a_per_m2.qpack",
+          "out/loop/u8/current_density_y_a_per_m2.qpack"
+        ],
+        "field_f_hz": 2250000.0
+      }
+    ],
+    "findings": []
+  },
+  "fields": [
+    {
+      "id": "path-u3",
+      "quantity": {"name": "loop_path", "unit": "1"},
+      "role": "path",
+      "points": [
+        {"x_m": 0.136041, "y_m": 0.070693, "slice_key": "copper.front"},
+        {"x_m": 0.135936, "y_m": 0.070693, "slice_key": "copper.front"},
+        {"x_m": 0.135831, "y_m": 0.070693, "slice_key": "copper.front"},
+        {"x_m": 0.135673, "y_m": 0.070745, "slice_key": "copper.front"},
+        {"x_m": 0.135463, "y_m": 0.070745, "slice_key": "copper.front"},
+        {"x_m": 0.135305, "y_m": 0.070693, "slice_key": "copper.front"},
+        {"x_m": 0.1352, "y_m": 0.070693, "slice_key": "copper.front"},
+        {"x_m": 0.1352, "y_m": 0.069763, "slice_key": "copper.front"},
+        {"x_m": 0.135305, "y_m": 0.069763, "slice_key": "copper.front"},
+        {"x_m": 0.135463, "y_m": 0.069712, "slice_key": "copper.front"},
+        {"x_m": 0.13562, "y_m": 0.069763, "slice_key": "copper.front"}
+      ],
+      "discretization": "points"
+    },
+    {
+      "id": "path-u8",
+      "quantity": {"name": "loop_path", "unit": "1"},
+      "role": "path",
+      "points": [
+        {"x_m": 0.140432, "y_m": 0.077824, "slice_key": "copper.front"},
+        {"x_m": 0.140565, "y_m": 0.077824, "slice_key": "copper.front"},
+        {"x_m": 0.140765, "y_m": 0.077892, "slice_key": "copper.front"},
+        {"x_m": 0.141028, "y_m": 0.0779, "slice_key": "copper.front"},
+        {"x_m": 0.141296, "y_m": 0.077903, "slice_key": "copper.front"},
+        {"x_m": 0.141363, "y_m": 0.078093, "slice_key": "copper.front"},
+        {"x_m": 0.141363, "y_m": 0.077288, "slice_key": "copper.front"},
+        {"x_m": 0.141231, "y_m": 0.077289, "slice_key": "copper.front"},
+        {"x_m": 0.14103, "y_m": 0.07733, "slice_key": "copper.front"},
+        {"x_m": 0.140765, "y_m": 0.07733, "slice_key": "copper.front"},
+        {"x_m": 0.140565, "y_m": 0.077292, "slice_key": "copper.front"},
+        {"x_m": 0.140431, "y_m": 0.07729, "slice_key": "copper.front"}
+      ],
+      "discretization": "points"
+    }
+  ],
+  "artifacts": [
+    {"kind": "quantity-pack", "path": "out/loop/u3/current_density_a_per_m2.qpack", "quantity": "current_density_a_per_m2"},
+    {"kind": "quantity-pack", "path": "out/loop/u3/current_density_x_a_per_m2.qpack", "quantity": "current_density_x_a_per_m2"},
+    {"kind": "quantity-pack", "path": "out/loop/u3/current_density_y_a_per_m2.qpack", "quantity": "current_density_y_a_per_m2"},
+    {"kind": "quantity-pack", "path": "out/loop/u8/current_density_a_per_m2.qpack", "quantity": "current_density_a_per_m2"},
+    {"kind": "quantity-pack", "path": "out/loop/u8/current_density_x_a_per_m2.qpack", "quantity": "current_density_x_a_per_m2"},
+    {"kind": "quantity-pack", "path": "out/loop/u8/current_density_y_a_per_m2.qpack", "quantity": "current_density_y_a_per_m2"}
+  ]
+}

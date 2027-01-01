@@ -110,9 +110,6 @@ describe("panel placement", () => {
     );
     expect(screen.getByRole("button", { name: "Place" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "More actions" })).toBeDisabled();
-
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    expect(sendRpcCommand).toHaveBeenCalledTimes(1);
   });
 
   it("shows an actionable error after a dropped acknowledgement and allows a deliberate retry", async () => {

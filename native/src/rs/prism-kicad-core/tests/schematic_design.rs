@@ -357,6 +357,56 @@ fn assert_scalar_nets(design: &prism_kicad_core::SchematicScalarDesignNetlist) {
 }
 
 #[test]
+fn nets_named_by_sheet_pins_of_one_name_get_kicad_suffixes() {
+    let sheet = |number: u32, x: u32| {
+        format!(
+            r#"(sheet (uuid sheet-{number}) (property "Sheetfile" "child.kicad_sch")
+              (pin "OUT" output (at {x} 0 0) (uuid sheet-pin-{number})))
+            (symbol (lib_id "Demo:Pin") (lib_name "Demo:Pin") (at {x} 0 0) (uuid symbol-{number})
+              (property "Reference" "TP{number}") (property "Value" "Pin"))"#
+        )
+    };
+    let root = format!(
+        r#"(kicad_sch (uuid root)
+          (lib_symbols (symbol "Demo:Pin" (symbol "Demo:Pin_1_1"
+            (pin passive line (at 0 0 0) (name "~") (number "1")))))
+          {} {} {})"#,
+        sheet(1, 0),
+        sheet(2, 10),
+        sheet(3, 20)
+    );
+    let buffers = vec![
+        b"{}".to_vec(),
+        root.into_bytes(),
+        b"(kicad_sch (uuid child))".to_vec(),
+    ];
+    let sources = vec![
+        descriptor("pins/demo.kicad_pro", SourceKind::Project, 0, &buffers[0]),
+        descriptor("pins/root.kicad_sch", SourceKind::Schematic, 1, &buffers[1]),
+        descriptor(
+            "pins/child.kicad_sch",
+            SourceKind::Schematic,
+            2,
+            &buffers[2],
+        ),
+    ];
+    let index = bundle_index("pins", sources, buffers);
+    let design = build_schematic_scalar_design_nets(&index, 1, SchematicDesignNetLimits::default())
+        .expect("sheet-pin nets");
+    let mut names: Vec<_> = design
+        .nets
+        .iter()
+        .map(|net| (net.terminals[0].designator.as_str(), net.name.as_str()))
+        .collect();
+    names.sort_unstable();
+    // The last one keeps the bare name.
+    assert_eq!(
+        names,
+        [("TP1", "/OUT_1"), ("TP2", "/OUT_2"), ("TP3", "/OUT")]
+    );
+}
+
+#[test]
 fn scalar_design_limits_fail_before_codes_names_and_output_growth() {
     let index = hierarchy_index();
     let baseline = build_schematic_scalar_design_nets(&index, 1, Default::default())

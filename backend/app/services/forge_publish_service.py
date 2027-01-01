@@ -120,36 +120,6 @@ def tag_exists(repo_url: str | None, tag: str) -> bool:
         return False
 
 
-def publish_release(
-    *,
-    repo_url: str,
-    commit_sha: str,
-    tag: str,
-    title: str,
-    notes: str,
-    zip_bytes: bytes,
-    filename: str,
-    extra_assets: Sequence[tuple[str, bytes]] = (),
-    new_tag: bool = False,
-) -> dict[str, str]:
-    """Create the forge Release on ``commit_sha`` and attach the zip plus extras.
-
-    The Release *name* is the tag. ``title`` is ignored so a client cannot
-    publish sheets that state one revision under a different Release title.
-    ``new_tag`` says the tag did not exist before, so a rollback deletes it too.
-    """
-
-    forge = forge_for(repo_url)
-    _ = title
-    return forge.create_release(
-        commit_sha=commit_sha,
-        tag=require_tag(tag),
-        notes=notes.strip(),
-        assets=[(filename, zip_bytes), *list(extra_assets)],
-        new_tag=new_tag,
-    )
-
-
 def remove_release(repo_url: str, tag: str, *, with_tag: bool = False) -> None:
     """Take down the Release just created for *tag*, and the tag when *with_tag*. Best effort."""
 

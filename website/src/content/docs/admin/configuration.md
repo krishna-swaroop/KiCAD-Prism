@@ -83,6 +83,7 @@ so.
 | `DEFAULT_VIEWER_DOMAINS_STR` | empty | Comma-separated email domains whose users get `viewer` when no role is assigned. |
 | `AUTH_LOGIN_RATE_LIMIT` | `10` | Sign-in attempts allowed per client in one window. |
 | `AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `300` | Length of that window. |
+| `TRUSTED_PROXY_COUNT` | unset | Reverse proxies in front of the backend, counting Prism's own frontend. Sign-in limits use it to find the client address. Unset, it is `2` when the session cookie is `Secure` (one HTTPS proxy in front) and `1` otherwise. |
 | `DEV_MODE` | `true` | Verbose errors and a development hint on the sign-in page. Both Compose files force `false`. It does not turn off sign-in. |
 
 `ALLOWED_USERS_STR` and `ALLOWED_DOMAINS_STR` apply to OIDC and password
@@ -185,14 +186,14 @@ unavailable. Nothing else depends on it.
 | --- | --- | --- |
 | `PRISM_WORKER_CONCURRENCY` | `4` | Jobs the general worker runs at once, 1 to 16. |
 | `PRISM_WORKER_MEMORY_BUDGET_MIB` | half the container's memory, 4096 to 8192 | Memory the general worker admits heavy jobs against. See below. |
-| `PRISM_WORKER_POLL_SECONDS` | `0.5` | How often the general worker checks the queue. |
+| `PRISM_WORKER_POLL_SECONDS` | `0.5` | How often the general worker checks the queue while it has work. An idle worker is woken when a job is queued, and otherwise checks every 5 seconds. |
 | `PRISM_DESIGN_COMPARE_CONCURRENCY` | `1` | Design comparisons at once. |
 | `PRISM_WORKFLOW_CONCURRENCY` | `1` | Jobset workflows at once. |
 | `PRISM_IMPORT_CONCURRENCY` | `1` | Project imports at once. |
 | `PRISM_SEMANTIC_COMPILE_SLOTS` | `2` | Design parses at once, shared by bundle builds and comparisons. |
 | `CATALOG_WORKER_CONCURRENCY` | `2` | Library jobs the catalog worker runs at once, 1 to 8. |
 | `CATALOG_KICAD_CONCURRENCY` | `1` | Library jobs that run KiCad at once. |
-| `CATALOG_WORKER_POLL_SECONDS` | `1` | How often the catalog worker checks its queue. |
+| `CATALOG_WORKER_POLL_SECONDS` | `1` | The same for the catalog worker. |
 | `CATALOG_JOB_LEASE_SECONDS` | `120` | How long a library job is held before another worker may take it over. |
 | `PRISM_JOB_LEASE_SECONDS` | `30` | The same for general jobs. |
 | `PRISM_JOB_HEARTBEAT_SECONDS` | `10` | How often a running job renews its lease. |
@@ -200,8 +201,8 @@ unavailable. Nothing else depends on it.
 
 Heavy jobs reserve their measured peak memory, in 256 MiB units, against
 `PRISM_WORKER_MEMORY_BUDGET_MIB`: a Release Studio build 3.25 GiB, a design
-comparison 3 GiB, a design bundle build 2.25 GiB, a jobset 1.25 GiB and a
-simulation 1 GiB. A job that would exceed the budget waits. The budget must fit
+comparison 3 GiB, a design bundle build 2.75 GiB, a jobset or design checks
+2.25 GiB each, and a simulation 1 GiB. A job that would exceed the budget waits. The budget must fit
 the heaviest job, or the worker refuses to start. Raise it only together with
 the `prism-worker` container's memory limit.
 
@@ -707,7 +708,6 @@ These are read by the Compose files, not by Prism itself.
 | `CATALOG_WORKER_DATABASE_POOL_MAX_SIZE` | `4` | Database pool of the catalog worker. |
 | `KICAD_BASE_IMAGE` | a pinned `kicad/kicad` digest | Source build only. KiCad base image. Pass it together with `KICAD_BASE_PLATFORM`. |
 | `KICAD_BASE_PLATFORM`, `DOCKER_PLATFORM` | `linux/amd64` | Source build only. Image platform. |
-| `PRISM_SIM_RELEASE_TOKEN` | empty | Source build only. GitHub token that can download the Simulation Studio engines while the image builds. Empty builds without them. |
 
 The CPU and memory values are ceilings, not reservations. Keep their sum within
 what the host can give alongside PostgreSQL and the file cache.

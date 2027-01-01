@@ -15,6 +15,7 @@ import hashlib
 import json
 import queue
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -95,7 +96,7 @@ def _analysis_kind(setup: Mapping[str, Any], analysis_id: str) -> str:
 # Submit
 
 
-def _require_board(project_id: str, commit: Optional[str], actor: str) -> None:
+def require_board(project_id: str, commit: Optional[str], actor: str) -> None:
     """Refuse a run the engine could not start: no board yet, or schematic and board disagree."""
 
     state = board_source.board_state(project_id, commit, requested_by=actor)
@@ -128,11 +129,12 @@ def submit(
     setup = parse_setup(row["document"])
     if setup.document()["analyses"] and not any(item.id == analysis_id for item in setup.analyses):
         raise errors.Invalid(f"The setup has no analysis {analysis_id!r}.", code="sim_unknown_analysis")
-    issues = validation.preflight(setup, facts_loader(project, row.get("source_commit")))
+    found = validation.preflight(setup, facts_loader(project, row.get("source_commit")))
+    issues = validation.concerning(setup, analysis_id, found)
     report = validation.report("preflight", canonical_sha256(row["document"]), issues)
     if not report["ok"]:
         raise SetupNotReady("Preflight found errors; fix them before running.", report=report)
-    _require_board(str(project.id), row.get("source_commit"), actor)
+    require_board(str(project.id), row.get("source_commit"), actor)
     run_id = runs.new_id()
     # The run exists before its job can be claimed: the handler's first act is
     # reading it. Its job id is filled in once the job is queued.
@@ -156,11 +158,15 @@ def submit(
     return public({**created, "job_id": str(job["job_id"])})
 
 
+#: Analyses that answer a changed setup from the parent's stored extraction.
+WHAT_IF_KINDS = ("pi-ac", "decoupling")
+
+
 def submit_child(
     project: Any, parent_run_id: str, variant: dict[str, Any], actor: str, facts_loader: Any,
     runs: RunStore | None = None,
 ) -> dict[str, Any]:
-    """Queue a child of a succeeded pi-ac run: a field view or a what-if.
+    """Queue a child of a succeeded run: a pi-ac field view, or a pi-ac or decoupling what-if.
 
     The child runs the parent's frozen setup on the parent's board, so it hits
     the parent's extraction. A what-if applies its JSON Patch to that frozen
@@ -174,13 +180,17 @@ def submit_child(
     if parent["status"] != "succeeded" or parent.get("parent_run_id"):
         raise errors.Conflict("Only a succeeded run that is not itself a child can have children.",
                               code="sim_run_not_parent")
-    if _analysis_kind(parent["setup_document"], str(parent["analysis_id"])) != "pi-ac":
-        raise errors.Invalid("Field views and what-ifs are for pi-ac runs.", code="sim_run_not_pi_ac")
+    kind = _analysis_kind(parent["setup_document"], str(parent["analysis_id"]))
+    if "field" in variant and kind != "pi-ac":
+        raise errors.Invalid("Field views are for pi-ac runs.", code="sim_run_not_pi_ac")
+    if kind not in WHAT_IF_KINDS:
+        raise errors.Invalid("What-ifs are for pi-ac and decoupling runs.", code="sim_run_not_pi_ac")
     document = parent["setup_document"]
     if "what_if" in variant:
         document = apply_patch(document, variant["what_if"])
         setup = parse_setup(document)
-        issues = validation.validate(setup, facts_loader(project, parent.get("source_commit")))
+        every = validation.validate(setup, facts_loader(project, parent.get("source_commit")))
+        issues = validation.concerning(setup, str(parent["analysis_id"]), every)
         found = validation.report("validate", canonical_sha256(document), issues)
         if not found["ok"]:
             raise SetupNotReady("The what-if does not validate.", report=found)
@@ -305,6 +315,12 @@ def _run_engine(workspace: Path, context: JobContext, log: list[str]) -> Optiona
         process.kill()
         process.wait()
         raise
+    if (last or {}).get("event") not in {"completed", "failed"}:
+        # The engine died: its last word was progress, not a reason.
+        message = f"The engine stopped before it finished (exit status {process.returncode})"
+        if process.returncode == -signal.SIGKILL:
+            message += ". It was killed, most likely because the machine ran out of memory"
+        return {"event": "failed", "message": message}
     return last
 
 

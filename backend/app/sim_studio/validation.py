@@ -9,9 +9,10 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
-from app.sim_studio import model_files, pi_validation
+from app.sim_studio import model_files, pi_validation, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
-from app.sim_studio.models import DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
+from app.sim_studio.models import Converter, DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
+from app.sim_studio.tree_validation import escape as _escape
 
 
 class _Issues:
@@ -35,6 +36,10 @@ def _duplicate_ids(setup: SimSetup, issues: _Issues) -> None:
         for position, item in enumerate(items):
             if counts[item.id] > 1:
                 issues.error("duplicate-id", f"/{collection}/{position}/id", f"{collection} id {item.id!r} is used more than once.")
+    converters = {item.id for item in setup.converters}
+    for position, load in enumerate(setup.loads):
+        if load.id in converters:
+            issues.error("duplicate-id", f"/loads/{position}/id", f"A load and a converter share the id {load.id!r}; results could not tell them apart.")
 
 
 def _board(ref: str, facts: BoardFacts, path: str, issues: _Issues) -> bool:
@@ -89,10 +94,6 @@ def _check_references(setup: SimSetup, facts: BoardFacts, issues: _Issues) -> di
     return rail_nets
 
 
-def _escape(token: str) -> str:
-    return token.replace("~", "~0").replace("/", "~1")
-
-
 def _terminal_nets(setup: SimSetup, facts: BoardFacts, issues: _Issues) -> dict[str, tuple[set[str], set[str]]]:
     """terminal id -> (nets of positive pads, nets of reference pads)."""
 
@@ -120,7 +121,7 @@ def _on_rail(kind: str, owner: str, path: str, terminal: str, rail: str,
              setup: SimSetup, issues: _Issues) -> None:
     rail_ids = {item.id for item in setup.rails}
     if terminal not in terminals and terminal not in {item.id for item in setup.terminals}:
-        issues.error("unknown-terminal", f"{path}/terminal" if kind != "input" else f"{path}/input_terminal",
+        issues.error("unknown-terminal", f"{path}/{kind}_terminal" if kind in ("input", "sense") else f"{path}/terminal",
                      f"{owner} refers to terminal {terminal!r}, which is not defined.")
         return
     if rail not in rail_ids:
@@ -135,6 +136,37 @@ def _on_rail(kind: str, owner: str, path: str, terminal: str, rail: str,
                      f"{owner}: terminal {terminal!r} has positive pads on {', '.join(stray)}, not on rail {rail!r} ({net}).")
 
 
+def _loads_at_a_source(setup: SimSetup, issues: _Issues) -> None:
+    """A load on the very pins that feed its rail: none of its current crosses the board, so there is nothing to solve."""
+
+    pins = {terminal.id: set(terminal.positive) for terminal in setup.terminals}
+    for position, load in enumerate(setup.loads):
+        own = pins.get(load.terminal)
+        for source in setup.sources:
+            if own and source.rail == load.rail and own <= pins.get(source.terminal, set()):
+                issues.error("load-on-source-pins", f"/loads/{position}/terminal",
+                             f"Load {load.id!r} sits on the pins that feed its rail ({', '.join(sorted(own))}), so its current "
+                             "never crosses the board. Put the source on the part that supplies the rail, or remove the load.")
+
+
+def _efficiency_curves(converter: Converter, position: int, issues: _Issues) -> None:
+    """The engine reads curves by rising input voltage and their points by rising current."""
+
+    if not isinstance(converter.efficiency, list):
+        return
+    path = f"/converters/{position}/efficiency"
+
+    def rising(values: list[float]) -> bool:
+        return all(a < b for a, b in zip(values, values[1:]))
+
+    if not rising([curve.input_v for curve in converter.efficiency]):
+        issues.error("efficiency-curves-order", path, f"The efficiency curves of {converter.id!r} have to come by rising input voltage, one for each.")
+    for index, curve in enumerate(converter.efficiency):
+        if not rising([point.output_a for point in curve.points]):
+            issues.error("efficiency-curve-order", f"{path}/{index}/points",
+                         f"The points of {converter.id!r}'s efficiency curve at {curve.input_v:g} V have to come by rising output current.")
+
+
 def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
     issues = _Issues()
     _duplicate_ids(setup, issues)
@@ -145,17 +177,21 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
             _on_rail(collection, f"{collection[:-1].capitalize()} {item.id!r}", f"/{collection}/{position}",
                      item.terminal, item.rail, terminals, rail_nets, setup, issues)
     for position, source in enumerate(setup.sources):
-        if source.sense_terminal and source.sense_terminal not in terminals:
-            issues.error("unknown-terminal", f"/sources/{position}/sense_terminal",
-                         f"Source {source.id!r} senses at {source.sense_terminal!r}, which is not defined.")
+        if source.sense_terminal:
+            _on_rail("sense", f"Source {source.id!r}", f"/sources/{position}", source.sense_terminal, source.rail, terminals, rail_nets, setup, issues)
+    _loads_at_a_source(setup, issues)
     source_ids = {source.id for source in setup.sources}
     for position, converter in enumerate(setup.converters):
         if (converter.kind or "switching") == "switching" and converter.efficiency is None:
             issues.error("missing-efficiency", f"/converters/{position}/efficiency",
                          f"Switching converter {converter.id!r} needs its efficiency.")
+        _efficiency_curves(converter, position, issues)
         if converter.output_source not in source_ids:
             issues.error("unknown-source", f"/converters/{position}/output_source",
                          f"Converter {converter.id!r} outputs through {converter.output_source!r}, which is not a source.")
+        if converter.control_bandwidth_hz and converter.switching_hz and 2 * converter.control_bandwidth_hz >= converter.switching_hz:
+            issues.error("bandwidth-too-high", f"/converters/{position}/control_bandwidth_hz",
+                         f"The control loop of {converter.id!r} has to cross over below half its switching frequency.")
         _on_rail("input", f"Converter {converter.id!r}", f"/converters/{position}",
                  converter.input_terminal, converter.input_rail, terminals, rail_nets, setup, issues)
     for position, probe in enumerate(setup.probes):
@@ -167,6 +203,7 @@ def validate(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
         if isinstance(analysis, PiAcAnalysis):
             pi_validation.check(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.error, issues.warning)
     _check_targets(setup, issues)
+    tree_validation.check(setup, facts, issues.error)
     return issues.items
 
 
@@ -186,6 +223,9 @@ def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
     rail_ids = {rail.id for rail in setup.rails}
     for position, analysis in enumerate(setup.analyses):
         path = f"/analyses/{position}"
+        # The other kinds name an analysis or the whole board, not rails.
+        if not isinstance(analysis, (DcDropAnalysis, PiAcAnalysis)):
+            continue
         if not analysis.rails:
             issues.error("analysis-without-rails", f"{path}/rails", f"Analysis {analysis.id!r} solves no rails yet; pick at least one.")
         for index, rail in enumerate(analysis.rails):
@@ -207,7 +247,7 @@ def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
     for position, analysis in enumerate(setup.analyses):
         if isinstance(analysis, PiAcAnalysis):
             pi_validation.preflight(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.warning)
-        else:
+        elif isinstance(analysis, DcDropAnalysis):
             dc = True
             _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
     if dc:
@@ -221,8 +261,9 @@ def _model_files(setup: SimSetup, issues: _Issues) -> None:
     """Every file a model reads is uploaded and pinned, each name to one file."""
 
     document = setup.document()
-    for ref, name in model_files.unpinned(document):
-        issues.error("model-file-unpinned", f"/components/{ref}", f"{ref}: its model reads {name!r}, which has no uploaded file.")
+    for owner, name in model_files.unpinned(document):
+        # The owner's path holds a component reference or a list position; neither needs escaping.
+        issues.error("model-file-unpinned", owner, f"{owner.rpartition('/')[2]}: its model reads {name!r}, which has no uploaded file.")
     try:
         model_files.pins(document)
     except ValueError as exc:
@@ -250,6 +291,46 @@ def _power_tree(setup: SimSetup, analysis_id: str, rails: Iterable[str], path: s
             issues.warning("converter-input-not-solved", path,
                            f"{analysis_id}: converter {converter.id!r} feeds {source.rail!r} from {converter.input_rail!r}, "
                            f"which this analysis does not solve; its input current is not modelled.")
+
+
+#: Where a problem only touches some kinds of analysis: path prefix, codes (all when empty), the kinds.
+_ONLY_FOR: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
+    ("/converters/", frozenset({"missing-efficiency", "efficiency-curves-order", "efficiency-curve-order"}), frozenset({"dc-drop", "thermal"})),
+    ("/thermal_environment", frozenset(), frozenset({"thermal"})),
+    ("/part_facts/", frozenset(), frozenset({"thermal"})),
+    ("/library/", frozenset(), frozenset({"decoupling"})),
+    ("/targets/", frozenset(), frozenset({"pi-ac", "decoupling"})),
+    ("/stimuli/", frozenset(), frozenset({"pdn-transient"})),
+    ("/ports/", frozenset(), frozenset({"dc-drop"})),
+)
+
+
+def concerning(setup: SimSetup, analysis_id: str, items: Iterable[SetupIssue]) -> list[SetupIssue]:
+    """The issues that touch one analysis: its own, those of the analysis it names, and the tree's.
+
+    The analyses are derived together, so a gap that only the thermal run
+    minds must not stop a DC drop run.
+    """
+
+    by_id = {analysis.id: analysis for analysis in setup.analyses}
+    kinds, positions = set(), set()
+    names: list[str | None] = [analysis_id]
+    while names:
+        analysis = by_id.get(names.pop() or "")
+        if analysis is None or analysis.kind in kinds:
+            continue
+        kinds.add(analysis.kind)
+        positions.add(next(index for index, item in enumerate(setup.analyses) if item is analysis))
+        names += [getattr(analysis, "impedance", None), getattr(analysis, "dc", None)]
+
+    def touches(item: SetupIssue) -> bool:
+        head = item.path.split("/")
+        if len(head) > 2 and head[1] == "analyses":
+            return int(head[2]) in positions
+        return all(kinds & needing for prefix, codes, needing in _ONLY_FOR
+                   if item.path.startswith(prefix) and (not codes or item.code in codes))
+
+    return [item for item in items if touches(item)]
 
 
 def report(stage: str, setup_sha256: str, items: list[SetupIssue]) -> dict[str, Any]:

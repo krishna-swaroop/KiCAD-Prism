@@ -54,7 +54,7 @@ function renderPanel(count: number, canModify = false) {
                 comments={comments(count)}
                 onClose={() => undefined}
                 onResolve={() => undefined}
-                onReply={async () => undefined}
+                onReply={async () => true}
                 onDelete={async () => undefined}
                 onCommentClick={() => undefined}
                 canModify={canModify}

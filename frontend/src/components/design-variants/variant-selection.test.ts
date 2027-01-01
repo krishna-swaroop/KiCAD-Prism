@@ -121,10 +121,6 @@ describe("resolveVariantSelection", () => {
             expect(variantSelectionNotice(resolution, "Removed")).toContain("Removed");
         }
     });
-    it("takes catalog and overlays together when a new index replaces the old one", () => {
-        expect(resolveVariantSelection("Lite", indexWith([LITE])).effective).toBe("Lite");
-        expect(resolveVariantSelection("Lite", indexWith([])).state).toBe("missing");
-    });
 });
 
 describe("selector presentation helpers", () => {

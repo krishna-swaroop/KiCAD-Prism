@@ -104,18 +104,6 @@ def set_background_refresh_enabled(enabled: bool) -> None:
     _background_refresh_enabled = bool(enabled)
 
 
-@contextmanager
-def sync_refresh() -> Iterator[None]:
-    """Context manager forcing synchronous refreshes within its scope."""
-
-    previous = _background_refresh_enabled
-    set_background_refresh_enabled(False)
-    try:
-        yield
-    finally:
-        set_background_refresh_enabled(previous)
-
-
 def current_schema(conn: Any) -> str | None:
     """Return the connection's active PostgreSQL schema name, or ``None`` for mocks."""
 

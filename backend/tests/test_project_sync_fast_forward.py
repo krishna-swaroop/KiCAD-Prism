@@ -235,6 +235,7 @@ class EditingSettingsKeepsSyncFastForwarding(unittest.TestCase):
         for patch in (
             mock.patch.object(project_import_service.workspace, "get_project_by_id", return_value=self.row),
             mock.patch.object(project_import_service.workspace, "update_project", return_value=True),
+            mock.patch.object(project_import_service.workspace, "merge_project_path_settings", return_value={}),
             mock.patch.object(project_import_service.workspace, "update_repository_synced"),
             mock.patch.object(project_import_service, "refresh_project_assets"),
         ):

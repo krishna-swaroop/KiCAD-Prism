@@ -4,10 +4,11 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict
 
+from app.core.roles import Role
 from app.core.security import AuthenticatedUser, require_viewer
 from app.services import project_service
 from app.services.workspace_service import workspace
-from app.api._helpers import _row_to_project, etag_matches
+from app.api._helpers import _row_to_project, etag_matches, gzip_json_bytes
 from app.api.folders import FolderNode
 
 router = APIRouter(dependencies=[Depends(require_viewer)])
@@ -29,7 +30,6 @@ class WorkspaceBootstrap(BaseModel):
 @router.get("/bootstrap", response_model=WorkspaceBootstrap, summary="Projects, folders and version for the workspace")
 async def get_workspace_bootstrap(
     request: Request,
-    response: Response,
     user: AuthenticatedUser = Depends(require_viewer),
 ):
     if request.headers.get("if-none-match"):
@@ -40,20 +40,21 @@ async def get_workspace_bootstrap(
                 status_code=304,
                 headers={"ETag": current_etag, "Cache-Control": "private, no-cache"},
             )
-    data = await asyncio.to_thread(workspace.get_bootstrap_data, user.role)
+    # Read, serialized and compressed in one worker thread: with thousands of
+    # projects, returning the model would do the last two on the event loop.
+    return await asyncio.to_thread(_bootstrap_response, request, user.role)
+
+
+def _bootstrap_response(request: Request, role: Role) -> Response:
+    data = workspace.get_bootstrap_data(role)
     version = int(data.get("version") or 1)
-    etag = f'"workspace-{version}-{user.role}"'
-    if etag_matches(request, etag):
-        return Response(
-            status_code=304,
-            headers={"ETag": etag, "Cache-Control": "private, no-cache"},
-        )
-    response.headers["ETag"] = etag
-    response.headers["Cache-Control"] = "private, no-cache"
-    projects = [_row_to_project(r) for r in data["projects"]]
-    return {
-        "projects": projects,
-        "folders": data["folders"],
-        "systems": data.get("systems", []),
-        "version": version,
-    }
+    headers = {"ETag": f'"workspace-{version}-{role}"', "Cache-Control": "private, no-cache"}
+    if etag_matches(request, headers["ETag"]):
+        return Response(status_code=304, headers=headers)
+    document = WorkspaceBootstrap(
+        projects=[_row_to_project(row) for row in data["projects"]],
+        folders=data["folders"],
+        systems=data.get("systems", []),
+        version=version,
+    )
+    return gzip_json_bytes(request, document.model_dump_json(by_alias=True).encode("utf-8"), headers)

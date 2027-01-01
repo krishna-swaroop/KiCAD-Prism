@@ -44,47 +44,6 @@ model FontVariationCoordinate {
   value: FiniteFloat;
 }
 
-/** One font face whose bytes are supplied in a separate binary slot. */
-model FontBundleEntry {
-  id: StableTextId;
-  slot: uint32;
-  sha256: Sha256Hex;
-  face_index: uint32;
-  variations: FontVariationCoordinate[];
-  aliases: string[];
-  family?: string;
-  style?: string;
-  postscript_name?: string;
-}
-
-/** Deterministic font request: explicit ID wins, otherwise aliases are matched. */
-model FontSelection {
-  font_id?: StableTextId;
-  aliases: string[];
-}
-
-/** Selection metadata paired with a FontBundle and out-of-band buffers. */
-@jsonSchema
-@id("urn:wavenumber:schema:kicad_monkey.font_resolution.request:a0")
-@extension("title", "Font resolution request a0")
-model FontResolutionRequest {
-  schema: "kicad_monkey.font_resolution_request.a0";
-  type: "kicad_monkey.font_resolution_request";
-  version: "a0";
-  selection: FontSelection;
-}
-
-/** Metadata for font buffers supplied out of band in matching numeric slots. */
-@jsonSchema
-@id("urn:wavenumber:schema:kicad_monkey.font_bundle:a0")
-@extension("title", "Font bundle manifest a0")
-model FontBundleManifest {
-  schema: "kicad_monkey.font_bundle.a0";
-  type: "kicad_monkey.font_bundle";
-  version: "a0";
-  fonts: FontBundleEntry[];
-}
-
 enum TextDirection {
   left_to_right,
   right_to_left,

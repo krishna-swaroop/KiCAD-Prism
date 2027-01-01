@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PartsFilter, ProjectSupplyPart } from "@/types/supply";
 import { LayoutToggle } from "./layout-toggle";
 import { LifecycleSelect } from "./lifecycle-filter";
+import { LoadError } from "./load-error";
 import { CHIPS, type Chip } from "./project-part-filters";
 import type { PartsLayout } from "./parts-layout";
 import { PartsTable } from "./parts-table";
@@ -65,10 +65,10 @@ export function ProjectPartsList({ projectId, variant, boards, currency, selecte
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         {chips.length > 0 ? (
-          <div role="group" aria-label="Needs a look" className="flex gap-1">
+          <div role="group" aria-label="Needs a look" className="flex flex-wrap gap-1">
             {chips.map((item) => (
-              <Button key={item.key} size="sm" variant={chip === item.key ? "secondary" : "ghost"} aria-pressed={chip === item.key} onClick={() => narrow(setChip)(chip === item.key ? null : item.key)}>
-                {labels.get(item.key)}<span className="tabular-nums text-muted-foreground">{item.count.toLocaleString()}</span>
+              <Button key={item.key} size="sm" variant={chip === item.key ? "default" : "outline"} aria-pressed={chip === item.key} onClick={() => narrow(setChip)(chip === item.key ? null : item.key)}>
+                {labels.get(item.key)}<span className="tabular-nums opacity-70">{item.count.toLocaleString()}</span>
               </Button>
             ))}
           </div>
@@ -81,12 +81,7 @@ export function ProjectPartsList({ projectId, variant, boards, currency, selecte
       </div>
       {loaded.status === "loading" ? <Skeleton className="h-48 w-full" aria-label="Loading the parts" /> : null}
       {loaded.status === "error" ? (
-        <Alert variant="destructive">
-          <AlertDescription className="flex items-center justify-between gap-3">
-            {loaded.error}
-            <Button size="sm" variant="outline" onClick={loaded.retry}>Retry</Button>
-          </AlertDescription>
-        </Alert>
+        <LoadError error={loaded.error} onRetry={loaded.retry} />
       ) : null}
       {loaded.data ? (
         items.length === 0 && unmatched.length === 0 ? (

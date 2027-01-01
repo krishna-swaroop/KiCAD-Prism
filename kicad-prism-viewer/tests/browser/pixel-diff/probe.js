@@ -109,7 +109,7 @@
         const element = document.createElement("prism-semantic-viewer");
         element.style.cssText = `display:block;width:${width}px;height:${height}px`;
         element.setAttribute("active", "true");
-        element.setAttribute("hide-panel", "true");
+        element.setAttribute("hide-panel", "true"); // older builds draw a side panel without it
         state.load = { mountAt: performance.now(), readyAt: null, ready: null, componentsAt: null, firstDrawnAt: null, lastChangeAt: null, changes: 0 };
         element.addEventListener("prism-semantic-viewer:performance", (event) => {
           if (event.detail?.milestone === "components-loaded" && state.load.componentsAt === null) state.load.componentsAt = performance.now();

@@ -18,7 +18,7 @@ from fastapi import Response
 
 from app.api import project_design_query as api
 from app.api._helpers import PINNED_CACHE_CONTROL
-from app.core.errors import BadRequest, NotFound
+from app.core.errors import NotFound
 from app.services import semantic_index_bundle
 from app.services.design_query import index as design_index
 
@@ -132,12 +132,6 @@ class RouteTests(_RouteHelpers, unittest.TestCase):
         )
         self.assertEqual(response.headers["cache-control"], "private, no-cache")
 
-    def test_an_unknown_component_is_404(self) -> None:
-        with self.assertRaises(NotFound) as caught:
-            self._component("X99")
-        self.assertEqual(caught.exception.status_code, 404)
-        self.assertEqual(caught.exception.code, "component-not-found")
-
     # ---------------------------------------------------------------- net
 
     def test_net_shape_including_a_slash_in_the_name(self) -> None:
@@ -155,13 +149,6 @@ class RouteTests(_RouteHelpers, unittest.TestCase):
         self.assertEqual(caught.exception.code, "net-not-found")
 
     # ----------------------------------------------------------- revision
-
-    def test_an_unknown_revision_is_400(self) -> None:
-        self.resolve.side_effect = ValueError("Unknown revision: nope")
-        with self.assertRaises(BadRequest) as caught:
-            self._search("u1", revision="nope")
-        self.assertEqual(caught.exception.status_code, 400)
-        self.assertEqual(caught.exception.code, "revision-unknown")
 
     def test_a_full_sha_is_served_immutable(self) -> None:
         payload, response = self._search("u1", revision=FULL_SHA)

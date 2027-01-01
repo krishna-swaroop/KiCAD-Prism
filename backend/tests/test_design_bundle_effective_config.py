@@ -147,10 +147,11 @@ class StoredZoneFillsTests(unittest.TestCase):
 
         from app.services import path_config_service, project_settings_service
 
-        stored: dict = {}
+        stored: dict = {"pcb": "x.kicad_pcb"}
         fake = mock.Mock()
-        fake.get_project_by_id.return_value = {"id": "p1", "path_settings": {"pcb": "x.kicad_pcb"}}
-        fake.update_project.side_effect = lambda _id, path_settings: stored.update(path_settings.obj) or True
+        fake.merge_project_path_settings.side_effect = (
+            lambda _id, patch, **_kw: stored.update(patch) or dict(stored)
+        )
         with mock.patch("app.services.workspace_service.workspace", fake):
             project_settings_service.save({"id": "p1", "path": ""}, path_config_service.PathConfig(zone_fills=value))
         return stored

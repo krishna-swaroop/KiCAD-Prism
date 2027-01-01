@@ -191,26 +191,73 @@ class CatalogRouteCachingAndAsyncTests(unittest.TestCase):
 
     def test_model_glb_etag_304_and_accel_redirect(self) -> None:
         key = "a" * 64
+        payload = b"glTF" + (b"\x00\x01\x02\x03" * 512)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             glb = root / "models" / f"{key}.glb"
             glb.parent.mkdir(parents=True)
-            glb.write_bytes(b"glTF")
+            glb.write_bytes(payload)
+            jobs_root = root / "jobs"
             facade = MagicMock()
             facade.model_glb_path.return_value = glb
             with (
                 patch.object(settings, "KICAD_PROJECTS_ROOT", str(root)),
+                patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", str(jobs_root)),
                 patch.object(type(catalog_part_relations.catalog_service), "part_relations", property(lambda _self: facade)),
             ):
                 first = catalog_part_relations.model_glb(key, _req(), user=self.user)
                 etag = first.headers["etag"]
                 self.assertEqual(etag, f'"glb-{key}"')
+                self.assertEqual(first.headers["vary"], "Accept-Encoding")
+                self.assertNotIn("content-encoding", first.headers)
 
                 not_mod = catalog_part_relations.model_glb(key, _req({"if-none-match": etag}), user=self.user)
                 self.assertEqual(not_mod.status_code, 304)
+                self.assertEqual(not_mod.headers["vary"], "Accept-Encoding")
 
                 accel = catalog_part_relations.model_glb(key, _req({"x-prism-accel-projects": "1"}), user=self.user)
                 self.assertEqual(accel.headers["x-accel-redirect"], f"/_protected_projects/models/{key}.glb")
+
+                gz = catalog_part_relations.model_glb(key, _req({"accept-encoding": "gzip"}), user=self.user)
+                gz_etag = f'"glb-{key}-gzip"'
+                self.assertEqual(gz.headers["etag"], gz_etag)
+                self.assertEqual(gz.headers["vary"], "Accept-Encoding")
+                self.assertEqual(gz.headers["content-encoding"], "gzip")
+                gz_bytes = Path(gz.path).read_bytes()
+                self.assertLess(len(gz_bytes), len(payload))
+                self.assertEqual(gzip.decompress(gz_bytes), payload)
+
+                not_mod_gz = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "gzip", "if-none-match": gz_etag}), user=self.user
+                )
+                self.assertEqual(not_mod_gz.status_code, 304)
+                self.assertEqual(not_mod_gz.headers["etag"], gz_etag)
+                self.assertEqual(not_mod_gz.headers["vary"], "Accept-Encoding")
+
+                mismatch = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "identity", "if-none-match": gz_etag}), user=self.user
+                )
+                self.assertEqual(mismatch.status_code, 200)
+                self.assertEqual(mismatch.headers["etag"], etag)
+                self.assertNotIn("content-encoding", mismatch.headers)
+
+                range_resp = catalog_part_relations.model_glb(
+                    key, _req({"accept-encoding": "gzip", "range": "bytes=0-3"}), user=self.user
+                )
+                self.assertEqual(range_resp.headers["etag"], etag)
+                self.assertEqual(range_resp.headers["vary"], "Accept-Encoding")
+                self.assertNotIn("content-encoding", range_resp.headers)
+
+                accel_gz = catalog_part_relations.model_glb(
+                    key,
+                    _req({"accept-encoding": "gzip", "x-prism-accel-projects": "1"}),
+                    user=self.user,
+                )
+                self.assertEqual(accel_gz.headers["content-encoding"], "gzip")
+                self.assertEqual(accel_gz.headers["etag"], gz_etag)
+                self.assertEqual(accel_gz.headers["vary"], "Accept-Encoding")
+                self.assertTrue(accel_gz.headers["x-accel-redirect"].startswith("/_protected_projects/jobs/gzip-copies/"))
+                self.assertTrue(accel_gz.headers["x-accel-redirect"].endswith(".gz"))
 
     def test_model_preview_disk_cache_and_etag_304(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -439,7 +486,6 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
             "unit_price": "0.10", "price_quantity": 1, "currency": "USD",
             "fetched_at": "2026-01-01T00:00:00+00:00", "tracking": {"tier": 1},
         }
-        expected_insight_keys = set(insights.analyse([]).keys()) | {"lead_gap_days", "lead_time_trend"}
         with (
             patch.object(panel_payload, "_resolve", return_value={"c1": "p1"}),
             patch.object(panel_payload.parts_view, "summaries_with_offers", return_value=([item], {"p1": []})),
@@ -454,10 +500,7 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
         full_detail.assert_not_called()
         panel_line.assert_called_once()
         self.assertEqual(res["outlook"], "No signs of an end")
-        self.assertEqual(set(res["insight"].keys()), expected_insight_keys)
-        self.assertEqual(res["insight"]["anomalies"], [])
-        self.assertEqual(res["insight"]["inputs"]["current"], 100)
-        self.assertEqual(res["insight"]["days_to_zero"], 20)
+        self.assertNotIn("insight", res)
         self.assertIn("Could run out in about 20 days at the recent rate.", res["risks"])
 
         # When _fresh_insight returns None (stale or absent), detail falls back to live part_detail.
@@ -478,6 +521,31 @@ class SupplyOptimizationUnitTests(unittest.TestCase):
             fallback = panel_payload.detail(object(), {"id": "c1", "manufacturer": "Acme", "mpn": "R1"}, None, "https://prism.local")
         full_detail.assert_called_once()
         self.assertEqual(fallback["outlook"], "Ending")
+
+    def test_panel_source_rows_include_expected_incoming_stock(self) -> None:
+        now = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
+        rows = panel_payload._source_rows(
+            [
+                {
+                    "connector_name": "Mouser",
+                    "provider": "mouser",
+                    "sku": "595-LM358DR",
+                    "stock": 500,
+                    "incoming": [[5000, "2027-01-15"], [2000, None], [0, "2027-02-01"]],
+                    "marketplace": False,
+                    "price_breaks": [[1, "0.42"]],
+                    "currency": "USD",
+                    "moq": 1,
+                    "order_multiple": 1,
+                    "lead_time_days": None,
+                    "product_url": "https://www.mouser.com/ProductDetail/595-LM358DR",
+                    "fetched_at": now,
+                },
+            ],
+            wanted=1,
+        )
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["incoming"], [[5000, "2027-01-15"], [2000, None]])
 
     def test_bom_clusters_matches_connected_components(self) -> None:
         draws = {

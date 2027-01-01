@@ -29,63 +29,6 @@ DEFAULT_PATHS = {
 }
 PATH_FIELDS = list(DEFAULT_PATHS.keys())
 
-# Common patterns for auto-detection
-DETECTION_PATTERNS = {
-    "schematic": ["*.kicad_sch"],
-    "pcb": ["*.kicad_pcb"],
-    "subsheets": [
-        "*sheet*/*.kicad_sch",
-        "*schematic*/*.kicad_sch",
-        "*sch*/*.kicad_sch",
-        "pages/*.kicad_sch",
-        "hierarchical/*.kicad_sch"
-    ],
-    "designOutputs": [
-        "*output*",
-        "*export*",
-        "*build*",
-        "*dist*",
-        "*release*",
-        "*artefact*",
-        "*artifact*"
-    ],
-    "manufacturingOutputs": [
-        "*gerber*",
-        "*fab*",
-        "*mfg*",
-        "*manufacturing*",
-        "*production*",
-        "*pcbfab*"
-    ],
-    "documentation": [
-        "*doc*",
-        "*wiki*",
-        "*guide*",
-        "*manual*",
-        "*help*",
-        "*reference*"
-    ],
-    "thumbnail": [
-        "*assets*",
-        "*images*",
-        "*img*",
-        "*renders*",
-        "*thumbnails*",
-        "*preview*",
-        "*photos*"
-    ],
-    "readme": [
-        "README*",
-        "readme*",
-        "INDEX*",
-        "index*",
-        "OVERVIEW*",
-        "overview*"
-    ],
-    "jobset": ["*.kicad_jobset"]
-}
-
-
 class PathConfig(BaseModel):
     """Path configuration model."""
     schematic: Optional[str] = None
@@ -284,26 +227,6 @@ def _load_prism_config(
         return None
 
     return config_for_anchor(config, anchor)
-
-
-def _find_files_by_pattern(directory: Path, pattern: str) -> List[Path]:
-    """Find files matching a glob pattern."""
-    matches = []
-    try:
-        # Handle recursive patterns
-        if "**" in pattern:
-            matches = list(directory.glob(pattern))
-        else:
-            # Check root first
-            matches = list(directory.glob(pattern))
-            # Then check subdirectories (non-recursive for simple patterns)
-            if not matches:
-                for subdir in directory.iterdir():
-                    if subdir.is_dir() and not subdir.name.startswith('.'):
-                        matches.extend(subdir.glob(pattern))
-    except OSError:
-        pass
-    return [m for m in matches if not m.name.startswith('.')]
 
 
 def _find_directory_by_keywords(directory: Path, keywords: List[str], required_content: Optional[List[str]] = None) -> Optional[str]:
@@ -753,36 +676,6 @@ def get_project_display_name(project_path: str) -> Optional[str]:
     """
     config = get_path_config(project_path)  # Use cache by default
     return config.project_name if config.project_name else None
-
-
-def get_project_description(project_path: str) -> Optional[str]:
-    """
-    Get project description from .prism.json.
-
-    Args:
-        project_path: Absolute path to project root
-
-    Returns:
-        Description from .prism.json or None if not set
-    """
-    config = get_path_config(project_path)  # Use cache by default
-    return config.description if config.description else None
-
-
-def get_portfolio_config(project_path: str) -> Optional[Dict[str, Any]]:
-    """
-    Get portfolio metadata from .prism.json.
-
-    Args:
-        project_path: Absolute path to project root
-
-    Returns:
-        Portfolio metadata dict or None if not set
-    """
-    config = get_path_config(project_path)
-    if not config.portfolio or not isinstance(config.portfolio, dict):
-        return None
-    return config.portfolio
 
 
 def _stored_settings(project_path: str, anchor: Optional[str]) -> Optional[Dict[str, Any]]:

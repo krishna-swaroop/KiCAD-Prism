@@ -1,0 +1,19 @@
+[build-system]
+requires = ["maturin==1.9.6"]
+build-backend = "maturin"
+
+[project]
+name = "kicad-prism-geometry"
+description = "Exact copper, holes, nets and stackup of a .kicad_pcb file"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0 AND MIT AND FTL AND BSD-3-Clause AND CC0-1.0"
+license-files = ["licenses/*"]
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/krishna-swaroop/KiCAD-Prism"
+
+[tool.maturin]
+python-source = "python"
+module-name = "kicad_prism_geometry._native"

@@ -15,34 +15,6 @@ from pydantic import BaseModel, ConfigDict
 from app.services import path_config_service, project_service
 
 
-class MonorepoFolder(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    name: str
-    path: str
-    item_count: int
-
-
-class MonorepoProject(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    id: str
-    name: str
-    display_name: Optional[str]
-    relative_path: str
-    has_thumbnail: bool
-    last_modified: str
-
-
-class MonorepoStructure(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    repo_name: str
-    current_path: str
-    folders: List[MonorepoFolder]
-    projects: List[MonorepoProject]
-
-
 class ProjectSearchHit(BaseModel):
     model_config = ConfigDict(extra="allow", populate_by_name=True)
 
@@ -83,12 +55,6 @@ class ProjectBranches(BaseModel):
     branches: List[ProjectBranch]
     current_branch: Optional[str]
     default_ref: Optional[str]
-
-
-class ProjectReadme(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    content: str
 
 
 class DocFileContent(BaseModel):
@@ -186,19 +152,6 @@ class ProjectPathConfig(BaseModel):
     config: path_config_service.PathConfig
     resolved: path_config_service.ResolvedPaths
     source: str
-
-
-class ProjectName(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    display_name: Optional[str]
-    fallback_name: str
-
-
-class ProjectDescription(BaseModel):
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
-
-    description: str
 
 
 class ProjectOverview(BaseModel):
@@ -341,9 +294,6 @@ __all__ = [
     "DocFileContent",
     "ImportAccessHelp",
     "JobStarted",
-    "MonorepoFolder",
-    "MonorepoProject",
-    "MonorepoStructure",
     "PathConfigValidation",
     "ProjectBranch",
     "ProjectBranches",
@@ -352,13 +302,10 @@ __all__ = [
     "ProjectCommits",
     "ProjectConfigSaved",
     "ProjectDeleted",
-    "ProjectDescription",
     "ProjectDescriptionUpdated",
-    "ProjectName",
     "ProjectNameUpdated",
     "ProjectOverview",
     "ProjectPathConfig",
-    "ProjectReadme",
     "ProjectRelease",
     "ProjectReleases",
     "ProjectSearchHit",

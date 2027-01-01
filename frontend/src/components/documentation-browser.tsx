@@ -115,6 +115,7 @@ function TreeNodeComponent({
 
 export function DocumentationBrowser({ projectId, commit }: DocumentationBrowserProps) {
     const [files, setFiles] = useState<FileItem[]>([]);
+    const [error, setError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     const [viewingDoc, setViewingDoc] = useState<{ path: string; name: string; content: string } | null>(null);
 
@@ -132,13 +133,17 @@ export function DocumentationBrowser({ projectId, commit }: DocumentationBrowser
 
         const fetchFiles = async () => {
             setLoading(true);
+            setFiles([]);
+            setError(null);
             setViewingDoc(null);
             try {
                 const data = await fetchJson<FileItem[]>(appendCommit(`/api/projects/${projectId}/docs`), { signal });
                 if (!signal.aborted) setFiles(data);
             } catch (err) {
                 if (err instanceof DOMException && err.name === "AbortError") return;
-                console.error("Failed to fetch docs", err);
+                if (!signal.aborted) {
+                    setError(err instanceof Error && err.message ? err.message : "Failed to load documentation");
+                }
             } finally {
                 // The abort guard is required: an unconditional reset would let
                 // the stale, aborted effect clear the replacement effect's spinner.
@@ -190,6 +195,17 @@ export function DocumentationBrowser({ projectId, commit }: DocumentationBrowser
                         }
                     />
                 </Suspense>
+            </div>
+        );
+    }
+
+    if (error) {
+        return (
+            <div
+                role="alert"
+                className="border border-destructive/40 bg-destructive/10 rounded-lg p-6 text-center text-sm text-destructive"
+            >
+                {error}
             </div>
         );
     }

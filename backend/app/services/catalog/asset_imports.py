@@ -378,64 +378,6 @@ class CatalogAssetImports:
 
     # -- detachment ---------------------------------------------------------
 
-    def detach_asset(
-        self,
-        conn: Any,
-        runtime: CatalogRuntime,
-        component_id: str,
-        asset_type: str,
-        *,
-        actor: str = "",
-    ) -> bool:
-        """Detach every asset of one auxiliary type; return whether a revision was written."""
-        if asset_type not in SUPPORTED_ASSET_TYPES:
-            raise ValueError("Unsupported asset type")
-        if asset_type in PLACE_REQUIRED_ASSET_TYPES:
-            raise ValueError(
-                "Symbol and footprint assets must be detached by asset ID after removing or reassigning their representations"
-            )
-        _, current = self._revision_kernel.active_revision_row(conn, component_id, released=False)
-        if not current:
-            raise ValueError("Component not found")
-        existing = conn.execute(
-            "SELECT 1 FROM revision_assets WHERE revision_id = %s AND asset_type = %s",
-            (current["id"], asset_type),
-        ).fetchone()
-        if not existing:
-            return False
-        revision = self._revision_kernel.clone_revision(
-            conn,
-            component_id,
-            actor=actor,
-            change_kind="asset",
-            change_summary=f"Detach {asset_type} asset",
-        )
-        revision_id = str(revision["id"])
-        for table in _ASSET_LINK_TABLES[:-1]:
-            conn.execute(
-                f"""
-                DELETE FROM {table}
-                WHERE revision_id = %s AND asset_id IN (
-                    SELECT asset_id FROM revision_assets WHERE revision_id = %s AND asset_type = %s
-                )
-                """,
-                (revision_id, revision_id, asset_type),
-            )
-        conn.execute(
-            "DELETE FROM revision_assets WHERE revision_id = %s AND asset_type = %s",
-            (revision_id, asset_type),
-        )
-        self._finalizer.finalize_revision(
-            conn,
-            runtime,
-            component_id=component_id,
-            revision_id=revision_id,
-            event_type="revision.created",
-            actor=actor,
-            details={"change_kind": "asset", "change_summary": f"Detach {asset_type} asset"},
-        )
-        return True
-
     def detach_asset_by_id(
         self,
         conn: Any,

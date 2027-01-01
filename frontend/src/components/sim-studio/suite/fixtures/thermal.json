@@ -1,0 +1,283 @@
+{
+  "schema": "prism.sim.result",
+  "version": "a0",
+  "job_id": "job-0001",
+  "status": "succeeded",
+  "engine": {
+    "id": "board-thermal",
+    "engine_version": "0.1.0",
+    "runner": "process"
+  },
+  "summary": {
+    "kind": "thermal",
+    "max_temperature_c": 60.1,
+    "energy_balance": {
+      "sources_w": 1.7,
+      "losses_w": 1.7000001,
+      "convection_w": 0.6,
+      "radiation_w": 0.5000001,
+      "conduction_w": 0.6,
+      "relative_error": 5.9e-08
+    },
+    "components": [
+      {
+        "component": "main:U1",
+        "model": "two-resistor",
+        "case_c": 68.0,
+        "junction_c": 71.5,
+        "board_c": 60.1,
+        "power_w": 1.155,
+        "margin_k": 33.5,
+        "verdict": "pass",
+        "heat_from": "loads"
+      },
+      {
+        "component": "main:R12",
+        "model": "uniform",
+        "verdict": "unjudged"
+      }
+    ],
+    "heating": [
+      {
+        "component": "main:U1",
+        "rise_k": 46.5,
+        "by": [
+          {
+            "component": "main:U1",
+            "k_per_w": 38.0,
+            "rise_k": 43.89
+          },
+          {
+            "component": "main:R12",
+            "k_per_w": 6.2,
+            "rise_k": 0
+          }
+        ],
+        "copper_loss_k": 2.31,
+        "held_k": 0.3
+      }
+    ],
+    "nets": [
+      {
+        "net": "+3V3",
+        "max_temperature_c": 55.2
+      }
+    ],
+    "faces": [
+      {
+        "face": "top",
+        "convection_w_per_m2k": 6.1,
+        "radiation_w_per_m2k": 6.4
+      },
+      {
+        "face": "bottom",
+        "convection_w_per_m2k": 11.9,
+        "radiation_w_per_m2k": 0
+      }
+    ],
+    "sinks": [
+      {
+        "mount": "chassis",
+        "temperature_c": 30,
+        "heat_w": 0.6,
+        "contact_max_c": 34.2
+      }
+    ],
+    "ambient_c": 25,
+    "coupling": {
+      "iterations": 6,
+      "converged": true,
+      "dc": {
+        "kind": "dc-drop",
+        "sources": [
+          {
+            "source": "vin",
+            "current_a": 0.11
+          }
+        ],
+        "loads": [
+          {
+            "load": "mcu",
+            "min_voltage_v": 3.27,
+            "max_voltage_v": 3.29,
+            "max_drop_v": 0.03
+          }
+        ],
+        "probes": [
+          {
+            "probe": "tp3",
+            "voltage_v": 3.28
+          }
+        ],
+        "copper_loss_w": 0.004,
+        "pads": [
+          {
+            "pad": "main:U1.5",
+            "voltage_v": 3.28
+          }
+        ]
+      }
+    },
+    "over_time": {
+      "start": "steady",
+      "duration_s": 450,
+      "board": {
+        "max_temperature_c": 78.2,
+        "at_s": 330,
+        "margin_k": 6.8,
+        "verdict": "pass"
+      },
+      "components": [
+        {
+          "component": "main:U1",
+          "case_c": 104.5,
+          "junction_c": 108.1,
+          "board_c": 78.2,
+          "at_s": 330,
+          "margin_k": -3.1,
+          "verdict": "fail",
+          "over_limit_from_s": 26.4
+        }
+      ],
+      "phases": [
+        {
+          "phase": "overload",
+          "start_s": 300,
+          "end_s": 330,
+          "heat_w": 5.2,
+          "board_c": 78.2
+        },
+        {
+          "phase": "rest",
+          "start_s": 330,
+          "end_s": 450,
+          "heat_w": 1.7,
+          "board_c": 62.9
+        }
+      ],
+      "cycle_drift_k": 0.4
+    },
+    "findings": [
+      {
+        "check": "thermal",
+        "kind": "part-too-hot",
+        "severity": "fail",
+        "text": "U5's case reaches 88 \u00b0C, 3 \u00b0C over its limit.",
+        "value": 88.0,
+        "limit": 85.0,
+        "unit": "degC",
+        "margin_pct": -3.5,
+        "at": {
+          "x_m": 0.02,
+          "y_m": 0.01,
+          "slice_key": "copper.f"
+        },
+        "objects": [
+          "main:U5"
+        ],
+        "fixes": []
+      }
+    ],
+    "margin_k": 24.9,
+    "verdict": "pass"
+  },
+  "artifacts": [],
+  "bundle": {
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "board_id": "main"
+  },
+  "setup": {
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "analysis_id": "heat"
+  },
+  "realization": {
+    "kind": "thermal",
+    "settings": {
+      "mesh": {
+        "source_power_fraction": 0.05,
+        "gradient_tolerance_k": 0.5,
+        "min_cells_across_footprint": 4
+      },
+      "nonlinear": {
+        "max_iterations": 30,
+        "tolerance_k": 0.05
+      }
+    },
+    "defaults": [
+      {
+        "path": "/nonlinear/tolerance_k",
+        "value": 0.05
+      },
+      {
+        "path": "/materials/slices/main:copper.f/thermal/conductivity_w_per_mk",
+        "value": 385
+      }
+    ],
+    "slices": [
+      {
+        "slice_key": "copper.f",
+        "kind": "conductor",
+        "thickness_m": 3.5e-05,
+        "rows": 1,
+        "conductivity_w_per_mk": 385,
+        "conductivity_z_w_per_mk": 385,
+        "volumetric_heat_capacity_j_per_m3k": 3440000,
+        "source": "engine-default"
+      },
+      {
+        "slice_key": "dielectric.1",
+        "kind": "dielectric",
+        "thickness_m": 0.0015,
+        "rows": 6,
+        "conductivity_w_per_mk": 0.8,
+        "conductivity_z_w_per_mk": 0.35,
+        "volumetric_heat_capacity_j_per_m3k": 2200000,
+        "source": "setup"
+      }
+    ],
+    "mesh": {
+      "cells": 8000,
+      "rows": 7,
+      "pitch_m": 0.0004,
+      "smallest_cell_m": 0.0001,
+      "passes": [
+        {
+          "cells": 3000,
+          "max_temperature_c": 58.9
+        },
+        {
+          "cells": 8000,
+          "max_temperature_c": 60.1
+        }
+      ],
+      "converged": true
+    },
+    "over_time": {
+      "steps": 210,
+      "rejected": 6,
+      "factorizations": 14
+    }
+  },
+  "fields": [
+    {
+      "discretization": "points",
+      "id": "hot-spots",
+      "quantity": {
+        "name": "temperature_c",
+        "unit": "degC"
+      },
+      "role": "hot-spot",
+      "points": [
+        {
+          "x_m": 0.02,
+          "y_m": 0.01,
+          "slice_key": "copper.f",
+          "value": 60.1,
+          "refs": [
+            "main:U1"
+          ]
+        }
+      ]
+    }
+  ]
+}

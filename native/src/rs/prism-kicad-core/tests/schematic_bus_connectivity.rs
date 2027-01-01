@@ -63,22 +63,6 @@ fn bus_subgraphs_classify_taps_choose_drivers_and_expand_members() {
 }
 
 #[test]
-fn duplicate_aliases_are_last_writer_visible_once_per_build() {
-    let index = index();
-    let definition = index
-        .definition("design/root.kicad_sch")
-        .expect("root definition");
-    let subgraphs =
-        build_schematic_bus_subgraphs(definition, SchematicBusConnectivityLimits::default())
-            .expect("bus subgraphs");
-    let alias = subgraphs
-        .iter()
-        .find(|subgraph| subgraph.chosen_name == "ALIAS")
-        .expect("alias subgraph");
-    assert_eq!(alias.members, ["A", "B"]);
-}
-
-#[test]
 fn bus_compiler_structural_limits_fail_closed_before_growth() {
     let index = index();
     let definition = index

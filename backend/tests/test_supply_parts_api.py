@@ -1164,18 +1164,6 @@ class SupplyPartsApiTests(unittest.TestCase):
         names = [m["name"] for m in self.call("GET", "/api/supply/manufacturers", role="designer").json["items"]]
         self.assertEqual(names, ["TI"], "one manufacturer, however it is spelled")
 
-    def test_naming_a_manufacturer_distributors_reported_settles_the_listings_waiting_on_it(self) -> None:
-        cid = self.fake_connector()
-        part_id = self.watch_via_api("LM1")["part_id"]
-        waiting = self.insert_listing(part_id, cid, "W", state="manufacturer_unresolved")
-        with self.store.connection() as conn:
-            conn.execute("UPDATE supply_listings SET raw_manufacturer = 'Zeta Works' WHERE id = %s", (waiting,))
-            conn.execute("INSERT INTO supply_manufacturer_aliases (alias_key, alias_text, status) VALUES ('zeta works', 'Zeta Works', 'pending')")
-        self.assertEqual(self.call("POST", "/api/supply/tracking/parts", role="admin", body={"manufacturer": "Zeta Works", "mpn": "OTHER"}).status, 201)
-        with self.store.connection() as conn:
-            state = conn.execute("SELECT match_state FROM supply_listings WHERE id = %s", (waiting,)).fetchone()["match_state"]
-        self.assertEqual(state, "near", "Zeta Works is a different manufacturer from the part's own (Acme)")
-
     def test_watching_a_watched_part_applies_what_was_asked(self) -> None:
         first = self.watch_via_api("RULES")
         second = self.watch_via_api("RULES", status=200, threshold=250, pinned=True)

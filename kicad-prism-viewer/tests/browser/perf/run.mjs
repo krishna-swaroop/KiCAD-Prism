@@ -245,7 +245,7 @@ function mountSource() {
       const el = document.createElement("prism-semantic-viewer");
       el.style.cssText = "display:block;width:${options.width}px;height:${options.height}px";
       el.setAttribute("active", "true");
-      el.setAttribute("hide-panel", "true");
+      el.setAttribute("hide-panel", "true"); // older builds draw a side panel without it
       const started = performance.now();
       const ready = new Promise((resolve, reject) => {
         el.addEventListener("prism-semantic-viewer:ready", resolve, { once: true });

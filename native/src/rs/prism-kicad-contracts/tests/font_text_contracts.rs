@@ -1,11 +1,8 @@
-use prism_kicad_contracts::generated::font_bundle_manifest::FontBundleManifestA0;
-use prism_kicad_contracts::generated::font_resolution_request::FontResolutionRequestA0;
 use prism_kicad_contracts::generated::outline_vector::OutlineVectorA0;
 use prism_kicad_contracts::generated::shaping_record::ShapingRecordA0;
 use prism_kicad_contracts::{
-    FiniteFloat, FontBundleLimits, FontResolutionLimits, PositiveU32, StableTextId,
-    resolve_font_selection_contract, validate_font_bundle_contract,
-    validate_outline_vector_contract, validate_shaping_record_contract,
+    FiniteFloat, PositiveU32, StableTextId, validate_outline_vector_contract,
+    validate_shaping_record_contract,
 };
 
 fn vectors() -> serde_json::Value {
@@ -16,40 +13,9 @@ fn vectors() -> serde_json::Value {
     .expect("font/text vectors")
 }
 
-fn manifest() -> FontBundleManifestA0 {
-    serde_json::from_value(vectors()["manifest"].clone()).expect("font manifest")
-}
-
-fn request(name: &str) -> FontResolutionRequestA0 {
-    serde_json::from_value(vectors()["resolution_requests"][name].clone())
-        .expect("font resolution request")
-}
-
-fn metadata_string_bytes(manifest: &FontBundleManifestA0) -> usize {
-    manifest
-        .fonts
-        .iter()
-        .map(|font| {
-            font.id.len()
-                + font.sha256.0.len()
-                + font.aliases.iter().map(String::len).sum::<usize>()
-                + font
-                    .variations
-                    .iter()
-                    .map(|variation| variation.axis.0.len())
-                    .sum::<usize>()
-                + font.family.as_deref().map_or(0, str::len)
-                + font.style.as_deref().map_or(0, str::len)
-                + font.postscript_name.as_deref().map_or(0, str::len)
-        })
-        .sum()
-}
-
 #[test]
 fn generated_font_text_roots_are_strict_and_round_trip() {
     let vectors = vectors();
-    let manifest: FontBundleManifestA0 =
-        serde_json::from_value(vectors["manifest"].clone()).expect("manifest");
     let shaping: ShapingRecordA0 =
         serde_json::from_value(vectors["shaping_record"].clone()).expect("shaping record");
     let shaping_index: ShapingRecordA0 =
@@ -57,7 +23,6 @@ fn generated_font_text_roots_are_strict_and_round_trip() {
             .expect("shaping index record");
     let outline: OutlineVectorA0 =
         serde_json::from_value(vectors["outline_vector"].clone()).expect("outline vector");
-    assert_eq!(manifest.fonts.len(), 2);
     assert_eq!(shaping.glyphs.len(), 1);
     assert_eq!(shaping_index.input.text.chars().count(), 4);
     assert_eq!(shaping_index.input.text.len(), 6);
@@ -75,7 +40,6 @@ fn generated_font_text_roots_are_strict_and_round_trip() {
     validate_shaping_record_contract(&shaping).expect("valid shaping record");
     validate_shaping_record_contract(&shaping_index).expect("valid UTF-8 index record");
     validate_outline_vector_contract(&outline).expect("valid outline vector");
-    assert_eq!(serde_json::to_value(manifest).unwrap(), vectors["manifest"]);
     assert_eq!(
         serde_json::to_value(shaping).unwrap(),
         vectors["shaping_record"]
@@ -116,158 +80,9 @@ fn generated_scalar_invariants_reject_invalid_values() {
     assert!(PositiveU32::try_from(0).is_err());
     assert!("bad id".parse::<StableTextId>().is_err());
 
-    let mut extra = vectors["manifest"].clone();
+    let mut extra = vectors["shaping_record"].clone();
     extra["buffers"] = serde_json::json!(["embedded bytes are forbidden"]);
-    assert!(serde_json::from_value::<FontBundleManifestA0>(extra).is_err());
-}
-
-#[test]
-fn manifest_validation_enforces_exact_slot_hash_and_metadata_semantics() {
-    let buffers: [&[u8]; 2] = [b"font-a", b"font-b"];
-    validate_font_bundle_contract(&manifest(), &buffers, FontBundleLimits::default())
-        .expect("valid bundle");
-
-    for (pointer, replacement, code) in [
-        (
-            "/fonts/1/id",
-            serde_json::json!("primary"),
-            "duplicate_font_id",
-        ),
-        ("/fonts/1/slot", serde_json::json!(0), "duplicate_font_slot"),
-        ("/fonts/1/slot", serde_json::json!(2), "invalid_slot"),
-        (
-            "/fonts/0/sha256",
-            serde_json::json!("A".repeat(64)),
-            "invalid_hash",
-        ),
-        (
-            "/fonts/0/aliases/1",
-            serde_json::json!("Primary Sans"),
-            "invalid_alias",
-        ),
-        (
-            "/fonts/0/variations/0/axis",
-            serde_json::json!("bad"),
-            "invalid_variation",
-        ),
-    ] {
-        let mut candidate = vectors()["manifest"].clone();
-        *candidate.pointer_mut(pointer).expect("registered pointer") = replacement;
-        let candidate: FontBundleManifestA0 =
-            serde_json::from_value(candidate).expect("structurally valid candidate");
-        let error =
-            validate_font_bundle_contract(&candidate, &buffers, FontBundleLimits::default())
-                .expect_err(pointer);
-        assert_eq!(error.code, code, "{pointer}");
-    }
-
-    let error = validate_font_bundle_contract(
-        &manifest(),
-        &[b"font-x", b"font-b"],
-        FontBundleLimits::default(),
-    )
-    .expect_err("hash mismatch");
-    assert_eq!(error.code, "hash_mismatch");
-    let error =
-        validate_font_bundle_contract(&manifest(), &[b"font-a"], FontBundleLimits::default())
-            .expect_err("unreferenced slot mismatch");
-    assert_eq!(error.code, "buffer_count_mismatch");
-}
-
-#[test]
-fn manifest_resource_boundaries_are_inclusive_and_checked_before_hashing() {
-    let buffers: [&[u8]; 2] = [b"font-a", b"font-b"];
-    let manifest = manifest();
-    let metadata_bytes = metadata_string_bytes(&manifest);
-    let exact = FontBundleLimits {
-        max_fonts: 2,
-        max_font_bytes: 6,
-        max_total_font_bytes: 12,
-        max_aliases_per_font: 2,
-        max_variations_per_font: 1,
-        max_metadata_string_bytes: metadata_bytes,
-    };
-    validate_font_bundle_contract(&manifest, &buffers, exact).expect("inclusive ceilings");
-    for limits in [
-        FontBundleLimits {
-            max_fonts: 1,
-            ..exact
-        },
-        FontBundleLimits {
-            max_font_bytes: 5,
-            ..exact
-        },
-        FontBundleLimits {
-            max_total_font_bytes: 11,
-            ..exact
-        },
-        FontBundleLimits {
-            max_aliases_per_font: 1,
-            ..exact
-        },
-        FontBundleLimits {
-            max_variations_per_font: 0,
-            ..exact
-        },
-        FontBundleLimits {
-            max_metadata_string_bytes: metadata_bytes - 1,
-            ..exact
-        },
-    ] {
-        let error = validate_font_bundle_contract(&manifest, &buffers, limits)
-            .expect_err("one-under ceiling");
-        assert_eq!(error.code, "resource_limit");
-    }
-}
-
-#[test]
-fn deterministic_resolution_prefers_id_and_rejects_ambiguous_aliases() {
-    let manifest = manifest();
-    let buffers: [&[u8]; 2] = [b"font-a", b"font-b"];
-    let bundle = validate_font_bundle_contract(&manifest, &buffers, FontBundleLimits::default())
-        .expect("validated bundle");
-    assert_eq!(
-        resolve_font_selection_contract(
-            &bundle,
-            &request("explicit"),
-            FontResolutionLimits::default(),
-        )
-        .unwrap()
-        .id
-        .as_str(),
-        "primary"
-    );
-    assert_eq!(
-        resolve_font_selection_contract(
-            &bundle,
-            &request("unique_alias"),
-            FontResolutionLimits::default(),
-        )
-        .unwrap()
-        .id
-        .as_str(),
-        "secondary"
-    );
-    assert_eq!(
-        resolve_font_selection_contract(
-            &bundle,
-            &request("ambiguous_alias"),
-            FontResolutionLimits::default(),
-        )
-        .unwrap_err()
-        .code,
-        "ambiguous_font"
-    );
-    assert_eq!(
-        resolve_font_selection_contract(
-            &bundle,
-            &request("missing"),
-            FontResolutionLimits::default(),
-        )
-        .unwrap_err()
-        .code,
-        "missing_font"
-    );
+    assert!(serde_json::from_value::<ShapingRecordA0>(extra).is_err());
 }
 
 #[test]
@@ -321,56 +136,6 @@ fn shaping_indices_require_utf8_code_point_boundaries() {
     let error = validate_shaping_record_contract(&invalid).unwrap_err();
     assert_eq!(error.code, "duplicate_feature_tag");
     assert_eq!(error.path, "$.input.features[1].tag");
-}
-
-#[test]
-fn aggregate_resource_preflight_wins_before_any_hashing() {
-    let buffers: [&[u8]; 2] = [b"font-x", b"font-b"];
-    let limits = FontBundleLimits {
-        max_total_font_bytes: 11,
-        ..FontBundleLimits::default()
-    };
-    let error = validate_font_bundle_contract(&manifest(), &buffers, limits)
-        .expect_err("aggregate bytes must fail before the bad first hash");
-    assert_eq!(error.code, "resource_limit");
-}
-
-#[test]
-fn indexed_resolution_has_bounded_request_work_and_requires_a_valid_manifest() {
-    let manifest = manifest();
-    let buffers: [&[u8]; 2] = [b"font-a", b"font-b"];
-    let bundle =
-        validate_font_bundle_contract(&manifest, &buffers, FontBundleLimits::default()).unwrap();
-    let error = resolve_font_selection_contract(
-        &bundle,
-        &request("unique_alias"),
-        FontResolutionLimits {
-            max_request_aliases: 0,
-            max_request_string_bytes: usize::MAX,
-        },
-    )
-    .expect_err("alias count limit");
-    assert_eq!(error.code, "resource_limit");
-    let error = resolve_font_selection_contract(
-        &bundle,
-        &request("unique_alias"),
-        FontResolutionLimits {
-            max_request_aliases: usize::MAX,
-            max_request_string_bytes: "Secondary Sans".len() - 1,
-        },
-    )
-    .expect_err("request byte limit");
-    assert_eq!(error.code, "resource_limit");
-
-    let mut invalid = vectors()["manifest"].clone();
-    invalid["fonts"][1]["id"] = "primary".into();
-    let invalid: FontBundleManifestA0 = serde_json::from_value(invalid).unwrap();
-    assert_eq!(
-        validate_font_bundle_contract(&invalid, &buffers, FontBundleLimits::default())
-            .expect_err("invalid manifests cannot produce an indexed handle")
-            .code,
-        "duplicate_font_id"
-    );
 }
 
 #[test]

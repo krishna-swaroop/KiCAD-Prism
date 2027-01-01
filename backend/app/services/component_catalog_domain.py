@@ -20,10 +20,7 @@ from app.services.catalog.asset_files import CatalogAssetFiles
 from app.services.catalog.asset_imports import CatalogAssetImports
 from app.services.catalog.asset_links import CatalogAssetLinks
 from app.services.catalog.asset_registry import CatalogAssetRegistry
-from app.services.catalog.asset_types import (
-    PLACE_REQUIRED_ASSET_TYPES,
-    SUPPORTED_ASSET_TYPES,
-)
+from app.services.catalog.asset_types import SUPPORTED_ASSET_TYPES
 from app.services.catalog.locking import CatalogLockOperations, NoopCatalogLocks
 from app.services.catalog.metadata_batch_application import CatalogMetadataBatchApplication
 from app.services.catalog.metadata_batch_lifecycle import CatalogMetadataBatchLifecycle
@@ -832,8 +829,7 @@ class ComponentCatalogDomainService:
                     rows = conn.iter_rows(sql, batch_size=500)
                 else:
                     rows = iter(conn.execute(sql).fetchall())
-                for row in rows:
-                    yield self._metadata_csv.render_row(prepared, row)
+                yield from self._metadata_csv.render_row_chunks(prepared, rows)
 
         return generate()
 
@@ -1003,21 +999,6 @@ class ComponentCatalogDomainService:
                 actor=actor, expected_revision_id=expected_revision_id,
             )
             conn.commit()
-        return {"component": self.get_component(component_id)}
-
-    def detach_asset(self, component_id: str, asset_type: str, *, actor: str = "") -> dict[str, Any]:
-        if asset_type not in SUPPORTED_ASSET_TYPES:
-            raise ValueError("Unsupported asset type")
-        if asset_type in PLACE_REQUIRED_ASSET_TYPES:
-            raise ValueError(
-                "Symbol and footprint assets must be detached by asset ID after removing or reassigning their representations"
-            )
-        self.initialize()
-        with self._connect() as conn:
-            if self._asset_imports.detach_asset(
-                conn, self._runtime_for_compat(), component_id, asset_type, actor=actor
-            ):
-                conn.commit()
         return {"component": self.get_component(component_id)}
 
     def detach_asset_by_id(

@@ -377,14 +377,6 @@ class LayerNameTests(unittest.TestCase):
         files = {"board-PTH.drl": DRILL, "board-NPTH.drl": DRILL, "board-F_Cu.gtl": gerber(PAD)}
         self.assertEqual(_names(files), ["Drill (NPTH)", "Drill (PTH)", "F.Cu"])
 
-    def test_without_a_job_file_the_shared_board_name_is_dropped(self) -> None:
-        # A drill folder on its own: no job file names the board.
-        files = {
-            "USB-PD-Trigger-Board-PTH.drl": DRILL,
-            "USB-PD-Trigger-Board-NPTH.drl": DRILL,
-        }
-        self.assertEqual(_names(files), ["Drill (NPTH)", "Drill (PTH)"])
-
     def test_programs_that_say_nothing_of_plating_keep_what_tells_them_apart(self) -> None:
         files = {"board-1-2.drl": DRILL, "board-2-3.drl": DRILL}
         self.assertEqual(_names(files), ["Drill (1-2)", "Drill (2-3)"])

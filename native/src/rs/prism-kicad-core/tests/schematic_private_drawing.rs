@@ -3,8 +3,8 @@
 use crate::schematic_plot_vectors;
 
 use prism_kicad_core::{
-    PlotterTextCacheLimits, PlotterTextCacheResources, SchematicPlotContractLimits,
-    SchematicPlotLimits, schematic_plot_document_json, schematic_plot_document_with_symbols,
+    PlotDocumentProjectionLimits, PlotterTextCacheLimits, PlotterTextCacheResources,
+    SchematicPlotLimits, project_schematic_plot_document_a0, schematic_plot_document_with_symbols,
 };
 use schematic_plot_vectors::{metric_font, vector_context, vector_drawing_settings};
 use serde_json::Value;
@@ -101,7 +101,10 @@ fn plot(edit: impl Fn(&str) -> String) -> String {
         Some(&resources),
     )
     .expect("symbols plot");
-    schematic_plot_document_json(&document, SchematicPlotContractLimits::default())
+    let projected =
+        project_schematic_plot_document_a0(&document, PlotDocumentProjectionLimits::default())
+            .expect("plot projection");
+    serde_json::to_value(projected)
         .expect("plot json")
         .to_string()
 }

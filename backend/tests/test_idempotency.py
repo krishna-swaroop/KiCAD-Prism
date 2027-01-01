@@ -391,3 +391,107 @@ class BodyBufferTests(unittest.TestCase):
                     return seen
 
         self.assertEqual(asyncio.run(run()), chunk * 5)
+
+    def test_disconnect_mid_body_aborts_without_claiming_and_retry_succeeds(self) -> None:
+        import asyncio
+
+        from app.core import idempotency
+
+        store_rows: dict[tuple[str, str, str], dict] = {}
+        app_calls: list[bytes] = []
+
+        def fake_claim(caller: str, operation: str, key: str, fingerprint: str) -> bool:
+            slot = (caller, operation, key)
+            if slot in store_rows:
+                return False
+            store_rows[slot] = {"request_hash": fingerprint, "state": "pending"}
+            return True
+
+        def fake_read(caller: str, operation: str, key: str) -> dict | None:
+            return store_rows.get((caller, operation, key))
+
+        def fake_complete(
+            caller: str, operation: str, key: str, status: int, headers: list, body: bytes
+        ) -> None:
+            row = store_rows[(caller, operation, key)]
+            row.update({"state": "done", "status_code": status, "headers": headers, "body": body})
+
+        def fake_release(caller: str, operation: str, key: str) -> None:
+            store_rows.pop((caller, operation, key), None)
+
+        async def downstream(scope, receive, send):
+            chunks = []
+            while True:
+                msg = await receive()
+                if msg["type"] == "http.request":
+                    chunks.append(msg.get("body", b""))
+                    if not msg.get("more_body", False):
+                        break
+                else:
+                    break
+            app_calls.append(b"".join(chunks))
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b'{"ok":true}'})
+
+        middleware = IdempotencyMiddleware(downstream)
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/write",
+            "query_string": b"",
+            "headers": [(b"idempotency-key", b"key-disconnect-1")],
+        }
+
+        async def invoke(incoming: list[dict]) -> list[dict]:
+            queue = list(incoming)
+            sent: list[dict] = []
+
+            async def receive():
+                return queue.pop(0) if queue else {"type": "http.disconnect"}
+
+            async def send(message: dict) -> None:
+                sent.append(message)
+
+            await middleware(scope, receive, send)
+            return sent
+
+        async def run() -> None:
+            with (
+                patch.object(idempotency.idempotency_store, "claim", side_effect=fake_claim) as claim,
+                patch.object(idempotency.idempotency_store, "read", side_effect=fake_read),
+                patch.object(idempotency.idempotency_store, "complete", side_effect=fake_complete),
+                patch.object(idempotency.idempotency_store, "release", side_effect=fake_release),
+                patch.object(idempotency.idempotency_store, "sweep_expired", return_value=0),
+            ):
+                # Immediate disconnect before any chunk
+                sent_empty = await invoke([{"type": "http.disconnect"}])
+                self.assertEqual(sent_empty, [])
+                self.assertEqual(app_calls, [])
+                claim.assert_not_called()
+
+                # Client disconnects mid-body after first chunk
+                sent_partial = await invoke([
+                    {"type": "http.request", "body": b"part-", "more_body": True},
+                    {"type": "http.disconnect"},
+                ])
+                self.assertEqual(sent_partial, [])
+                self.assertEqual(app_calls, [])
+                self.assertEqual(store_rows, {})
+                claim.assert_not_called()
+
+                # Clean retry with the same Idempotency-Key and full body succeeds
+                sent_retry = await invoke([
+                    {"type": "http.request", "body": b"part-full", "more_body": False},
+                ])
+                self.assertEqual(sent_retry[0]["status"], 200)
+                self.assertEqual(app_calls, [b"part-full"])
+
+                # Subsequent retry replays the stored 200 response
+                sent_replay = await invoke([
+                    {"type": "http.request", "body": b"part-full", "more_body": False},
+                ])
+                self.assertEqual(sent_replay[0]["status"], 200)
+                self.assertIn(idempotency.REPLAYED_HEADER, sent_replay[0]["headers"])
+                self.assertEqual(app_calls, [b"part-full"])
+
+        asyncio.run(run())

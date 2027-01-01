@@ -14,16 +14,17 @@ import { useConnectorSubmit } from "./use-connector-submit";
 export function WholeInput({ id, value, low, high, onChange, className = "w-28" }: {
   id: string; value: number; low: number; high: number; onChange: (next: number) => void; className?: string;
 }) {
-  const [text, setText] = useState(String(value));
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <Input
-      id={id} inputMode="numeric" className={className} value={text}
+      id={id} inputMode="numeric" className={className} value={draft ?? String(value)}
       onChange={(event) => {
-        setText(event.target.value);
-        const next = Number(event.target.value);
-        if (event.target.value.trim() !== "" && Number.isInteger(next) && next >= low && next <= high) onChange(next);
+        const raw = event.target.value;
+        setDraft(raw);
+        const next = Number(raw);
+        if (raw.trim() !== "" && Number.isInteger(next) && next >= low && next <= high) onChange(next);
       }}
-      onBlur={() => setText(String(value))}
+      onBlur={() => setDraft(null)}
     />
   );
 }

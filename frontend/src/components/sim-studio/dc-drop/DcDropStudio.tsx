@@ -1,6 +1,6 @@
 import { type Ref, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import {
-    ArrowLeft, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, Loader2, Play, Plus, ShieldAlert, Sparkles, SquareDashed, TriangleAlert, XCircle, Zap,
+    ArrowLeft, Check, CheckCircle2, ChevronDown, Circle, Loader2, Play, Plus, ShieldAlert, Sparkles, SquareDashed, TriangleAlert, XCircle, Zap,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -19,22 +19,29 @@ import { cn } from "@/lib/utils";
 import type { PrismSemanticIndex } from "@/types/prism-selection";
 import type { PrismSemanticViewerElement } from "@/types/prism-semantic-viewer";
 
+import { runAll } from "../signoff/signoff-api";
+import { checksByNode, elementOfFact, elementOfPart, outdatedRuns, runAllText, targetOf, type RunAllResult, type SignoffAssumption, type SignoffCheck, type SignoffFinding } from "../signoff/signoff-model";
+import { useSignoff } from "../signoff/use-signoff";
 import { useLatest } from "../use-latest";
 import * as api from "../api";
-import type { SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
-
-/** The setup's DC drop analysis (the tree's own; pi-ac analyses sit beside it). */
-const dcAnalysis = (setup: SimSetup | undefined) => setup?.analyses.find((item) => item.kind === "dc-drop")?.id ?? "dc";
+import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
-import { autoArrange, mergeInferred, nodeId, treeOf, type TreeState } from "./power-tree-model";
+import { addElement, mergeInferred, nodeId, parseNode, treeOf, type TreeState } from "./power-tree-model";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
 import { boardIndex, candidatesFor, semanticIndexFor, createSetup, loadTree, saveTree, type StudioTab, type TreeRecord } from "./power-tree-session";
 import { ResultsView } from "./results/ResultsView";
+import { DecouplingView } from "../decoupling/DecouplingView";
+import { DroopView } from "../droop/DroopView";
+import { ThermalView } from "../thermal/ThermalView";
+import { ConverterLayoutView } from "../converter-layout/ConverterLayoutView";
 import { ImpedanceView } from "../pi/ImpedanceView";
-import { NoiseView } from "../pi/NoiseView";
-import { SetupSettingsPane } from "./SetupSettingsPane";
+import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
+import { acceptProposal, elementFor, gapsByNode, missingKeys } from "./readiness";
+import { SetupPanel, type SetupPanelTab } from "./SetupPanel";
+import { dcAnalysis } from "./settings";
+import { useReadiness } from "./use-readiness";
 import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 
 export type { StudioTab } from "./power-tree-session";
@@ -59,7 +66,8 @@ export type StudioProps = {
     headCommit?: string;
     onSetupChange: (setupId: string | null) => void;
     onTabChange: (tab: StudioTab) => void;
-    onBack: () => void;
+    /** To the list of simulations, when there is more than one. */
+    onBack?: () => void;
     /** Lets the page's script API drive this view. */
     controls?: Ref<StudioControls>;
 };
@@ -67,15 +75,15 @@ export type StudioProps = {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const ignorePollError = () => undefined;
 const EMPTY_BOARD = new BoardIndex(null);
+const SUITE_VIEWS = { decoupling: DecouplingView, droop: DroopView, thermal: ThermalView, "converter-layout": ConverterLayoutView };
 const SETTLED: Promise<unknown> = Promise.resolve();
 
 type Checked = { report: SetupReport; revision: number };
 
 /**
- * The DC IR drop simulation: one setup at a time, with its power tree on the
- * left, the mesher and solver settings on the right (Setup), and its runs
- * (Results). Validate, Pre-flight and Run unlock in that order for the
- * setup's current revision.
+ * Power integrity: one setup at a time, with its power tree and facts
+ * (Overview) and a tab per question. The setup's checks run after each save;
+ * a run needs them to pass.
  */
 // react-doctor-disable-next-line no-giant-component - the studio's orchestrator: tree, checks and runs share one setup record and its save queue
 export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headCommit, onSetupChange, onTabChange, onBack, controls }: StudioProps) {
@@ -98,6 +106,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const [reloadKey, setReloadKey] = useState(0);
     const [runs, setRuns] = useState<SimRun[]>([]);
     const [viewedRun, setViewedRun] = useState<string | null>(null);
+    const [panel, setPanel] = useState<SetupPanelTab>("signoff");
+    const [factFocus, setFactFocus] = useState<FactFocus | null>(null);
     const [resultsViewer, setResultsViewer] = useState<PrismSemanticViewerElement | null>(null);
 
     const commit = tree?.record.source.commit;
@@ -197,7 +207,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     });
 
     const allSetupRuns = useMemo(() => runs.filter((run) => run.setup_id === setupId), [runs, setupId]);
-    const dcId = dcAnalysis(tree?.record.setup);
+    const dcId = (tree && dcAnalysis(tree.record.setup)?.id) ?? "dc";
     // DC results and the run switcher are the DC drop analysis's runs only.
     const setupRuns = useMemo(() => allSetupRuns.filter((run) => run.analysis_id === dcId && !run.parent_run_id), [allSetupRuns, dcId]);
     useEffect(() => {
@@ -237,10 +247,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         setInferring(true);
         try {
             const inferred = await api.readPowerTree(projectId, commit);
-            await edit((state) => {
-                const merged = mergeInferred(state, inferred, mode);
-                return mode === "replace" ? autoArrange(merged) : merged;
-            });
+            await edit((state) => mergeInferred(state, inferred, mode));
             toast.success(mode === "replace" ? "Power tree inferred from the netlist." : "Added what the netlist adds.");
         } catch (error) {
             toast.error(message(error));
@@ -253,7 +260,6 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const fresh = (checked?: Checked) => (checked && record && checked.revision === record.revision ? checked.report : null);
     const validated = fresh(checks.validate);
     const preflighted = fresh(checks.preflight);
-    const latestReport = preflighted ?? validated;
 
     /** Run one check on the saved revision; `quiet` skips the toasts (the automatic checks). Returns its report. */
     const check = async (stage: "validate" | "preflight", quiet = false): Promise<SetupReport | null> => {
@@ -274,17 +280,18 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     };
 
-    // Checks run by themselves on each saved revision, so the stages always say
-    // where the setup stands; the buttons re-run them on demand.
-    const checkRef = useLatest(check);
+    /** Both checks in order; the second needs the first to pass. */
+    const checkAll = async (quiet: boolean, stopped = () => false) => {
+        const first = await check("validate", quiet);
+        if (first?.ok && !stopped()) await check("preflight", quiet);
+    };
+    // They run by themselves on each saved revision, so the button always says where the setup stands.
+    const checkRef = useLatest(checkAll);
     const revisionKey = record ? `${record.setup_id}@${record.revision}` : null;
     useEffect(() => {
         if (!revisionKey) return;
         let cancelled = false;
-        const timer = window.setTimeout(async () => {
-            const validated = await checkRef.current("validate", true);
-            if (!cancelled && validated?.ok) await checkRef.current("preflight", true);
-        }, 600);
+        const timer = window.setTimeout(() => void checkRef.current(true, () => cancelled), 600);
         return () => { cancelled = true; window.clearTimeout(timer); };
     }, [checkRef, revisionKey]);
 
@@ -294,7 +301,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         try {
             await queue.current;
             const current = treeRef.current!.record;
-            const run = await api.submitSetup(projectId, current.setup_id, current.etag, dcAnalysis(current.setup));
+            const run = await api.submitSetup(projectId, current.setup_id, current.etag, dcAnalysis(current.setup)?.id ?? "dc");
             setViewedRun(run.run_id);
             setReloadKey((key) => key + 1);
             onTabChange("results");
@@ -351,11 +358,39 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     };
 
+    const readiness = useReadiness(projectId, record?.setup_id ?? null, record?.revision, boardCommit, active);
+    const { report } = readiness;
+    const gaps = useMemo(() => gapsByNode(report), [report]);
+    const missing = useMemo(() => missingKeys(report), [report]);
+
+    const signoff = useSignoff(projectId, record?.setup_id ?? null, record?.revision, boardCommit, allSetupRuns, active);
+    const outdated = useMemo(() => outdatedRuns(signoff.report), [signoff.report]);
+    const signoffChecks = useMemo(() => checksByNode(signoff.report), [signoff.report]);
+
+    /** Open the field that holds a missing fact, or put the element it needs on the canvas. */
+    const openFact = (fact: MissingFact) => {
+        onTabChange("setup");
+        const element = elementFor(fact);
+        if (element) {
+            if (!canMutate) return;
+            const { kind, ...init } = element;
+            void edit((state, current) => addElement(state, current, kind, init)).catch(() => undefined);
+            return;
+        }
+        if (fact.node === "board") setPanel("board");
+        else selectNodes([fact.node]);
+        setFactFocus((current) => ({ key: fact.key, seq: (current?.seq ?? 0) + 1 }));
+    };
+    // Its paths count positions in the lists of the revision it was read from.
+    const acceptFact = (fact: MissingFact) => void edit((state) => (
+        report && treeRef.current?.record.revision === report.revision ? { ...state, setup: acceptProposal(state.setup, report, fact) } : state
+    )).catch(() => undefined);
+
     const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
-    /** The impedance views change the setup through the same save queue as the canvas. */
+    /** Fact fields change the setup through the same save queue as the canvas. */
     const editSetup = useCallback((change: (setup: SimSetup) => SimSetup) =>
-        edit((state) => ({ ...state, setup: change(state.setup) })), [edit]);
+        void edit((state) => ({ ...state, setup: change(state.setup) })).catch(() => undefined), [edit]);
     const refreshImpedance = useCallback(async () => {
         try {
             await queue.current;
@@ -369,6 +404,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     }, [projectId]);
     const [submitting, setSubmitting] = useState(false);
     const [piRail, setPiRail] = useState<string | null>(null);
+    const [piHz, setPiHz] = useState<number | null>(null);
+    const showRail = (analysisId: string) => { setPiRail(analysisId); setPiHz(null); };
     const runAnalysis = useCallback(async (analysisId: string) => {
         setSubmitting(true);
         try {
@@ -382,6 +419,42 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
             setSubmitting(false);
         }
     }, [projectId]);
+    const [ranAll, setRanAll] = useState<RunAllResult | null>(null);
+    const startAll = async () => {
+        setSubmitting(true);
+        try {
+            await queue.current;
+            const current = treeRef.current!.record;
+            const result = await runAll(projectId, current.setup_id, current.etag);
+            setRanAll(result);
+            setReloadKey((key) => key + 1);
+            toast.info(runAllText(result));
+        } catch (error) {
+            toast.error(message(error));
+        } finally {
+            setSubmitting(false);
+        }
+    };
+    /** Open a check's tab at its rail and, for DC drop, the run that judged it. */
+    const openCheck = (check: Pick<SignoffCheck, "question" | "analysis_id" | "run_id">, rail?: string | null) => {
+        if (!record) return;
+        const target = targetOf(record.setup, check, rail);
+        if (target.rail) showRail(target.rail);
+        if (target.run) setViewedRun(target.run);
+        onTabChange(target.tab);
+    };
+    const openFinding = (finding: SignoffFinding) => {
+        if (finding.question !== "sign-off") return openCheck(finding, finding.rail);
+        const part = record && finding.objects.map((ref) => elementOfPart(record.setup, ref)).find(Boolean);
+        selectNodes(part ? [part] : finding.rail ? [nodeId("rail", finding.rail)] : []);
+    };
+    const openAssumption = (item: SignoffAssumption) => {
+        const node = record && elementOfFact(record.setup, item.key);
+        if (!node) return;
+        if (node === "board") setPanel("board");
+        else selectNodes([node]);
+        setFactFocus((current) => ({ key: item.key, seq: (current?.seq ?? 0) + 1 }));
+    };
     useImperativeHandle(controls, () => ({
         setupId,
         open: onSetupChange,
@@ -395,13 +468,15 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     const shownRun = setupRuns.find((run) => run.run_id === viewedRun) ?? null;
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
+        // the dark theme's red is a fill, too dark for the text, icons and marks of a failed check
+        <div className="flex h-full min-h-0 flex-col dark:[--destructive:0_84%_60%]">
             <header className="flex h-11 shrink-0 items-center gap-1.5 overflow-hidden border-b px-2">
-                <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={onBack} title="All simulations" aria-label="All simulations">
-                    <ArrowLeft className="size-4" aria-hidden />
-                </Button>
-                <span className="flex shrink-0 items-center gap-1.5 text-sm font-semibold"><Zap className="size-4 text-primary" aria-hidden /> Power Integrity</span>
-                <span className="text-muted-foreground">/</span>
+                {onBack && (
+                    <Button variant="ghost" size="icon" className="size-8 shrink-0" onClick={onBack} title="All simulations" aria-label="All simulations">
+                        <ArrowLeft className="size-4" aria-hidden />
+                    </Button>
+                )}
+                <span className={cn("hidden shrink-0 items-center gap-1.5 text-sm font-semibold", tab === "results" ? "min-[1800px]:flex" : "2xl:flex")}><Zap className="size-4 text-primary" aria-hidden /> Power integrity <span className="font-normal text-muted-foreground">/</span></span>
                 <SetupSwitcher setups={setups} current={record ?? null} canMutate={canMutate}
                     onPick={onSetupChange} onNew={() => setCreating(true)} />
                 <Tabs value={tab} onValueChange={(value) => onTabChange(value as StudioTab)} className="shrink-0">
@@ -412,34 +487,26 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             {setupRuns.some((run) => run.status === "queued" || run.status === "running") && <Loader2 className="size-3 animate-spin" aria-hidden />}
                         </StudioTabsTrigger>
                         <StudioTabsTrigger value="impedance">Impedance</StudioTabsTrigger>
-                        <StudioTabsTrigger value="noise">Plane noise</StudioTabsTrigger>
-                        <StudioTabsTrigger value="droop" disabled title="Needs load steps">Droop</StudioTabsTrigger>
-                        <StudioTabsTrigger value="thermal" disabled title="Needs heat sources">Thermal</StudioTabsTrigger>
+                        <StudioTabsTrigger value="decoupling">Decoupling</StudioTabsTrigger>
+                        <StudioTabsTrigger value="droop">Droop</StudioTabsTrigger>
+                        <StudioTabsTrigger value="thermal">Thermal</StudioTabsTrigger>
+                        <StudioTabsTrigger value="converter-layout">Converter layout</StudioTabsTrigger>
                     </StudioTabsList>
                 </Tabs>
                 {tab === "results" && <RunSwitcher runs={setupRuns} current={shownRun} onPick={setViewedRun} />}
                 <span className="min-w-0 flex-1" />
-                <div className="hidden w-64 min-w-[10rem] shrink xl:block">
+                <div className={cn("hidden w-64 min-w-[10rem] shrink", tab === "results" ? "min-[1500px]:block" : "min-[1400px]:block")}>
                     <DesignSearchField inline semanticIndex={semanticIndex} active={active} onPick={pickSearch} loading={!semanticIndex && !!tree} />
                 </div>
-                {latestReport && <IssuesButton report={latestReport} onSelect={selectIssue} />}
-                <div className="flex shrink-0 items-center" role="group" aria-label="Checks and run">
-                    <StageButton label="Validate" report={validated} busy={checking === "validate"} disabled={!record || checking !== null}
-                        title="Check the setup against the contract and the board" onClick={() => void check("validate")} />
-                    <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                    <StageButton label="Pre-flight" report={preflighted} busy={checking === "preflight"} disabled={!validated?.ok || checking !== null}
-                        title={validated?.ok ? "Check that the engine can run it" : "Validate first"} onClick={() => void check("preflight")} />
-                    {(tab === "setup" || tab === "results") && (
-                        <>
-                            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                            <Button size="sm" className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
-                                title={preflighted?.ok ? "Freeze this revision and queue the DC drop run" : "Pre-flight first"}>
-                                {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
-                                Run
-                            </Button>
-                        </>
-                    )}
-                </div>
+                <ChecksButton validated={validated} preflighted={preflighted} busy={checking === "validate" || checking === "preflight"} disabled={!record}
+                    onCheck={() => void checkAll(false)} onSelect={selectIssue} />
+                {(tab === "setup" || tab === "results") && (
+                    <Button size="sm" variant={tab === "setup" ? "outline" : "default"} className="h-8 shrink-0" disabled={!canMutate || !preflighted?.ok || checking !== null} onClick={() => void submit()}
+                        title={preflighted?.ok ? "Run the DC drop analysis of this revision" : "Fix what the checks found first"}>
+                        {checking === "run" ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" aria-hidden />}
+                        {tab === "setup" ? "Run DC drop" : "Run"}
+                    </Button>
+                )}
             </header>
 
             {setups !== null && setups.length === 0 && !setupId ? (
@@ -449,6 +516,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
             ) : (
                 <>
                 {tab === "setup" && (
+                <FactProvider value={{ projectId, setup: state.setup, board, canEdit: canMutate, onSetup: editSetup, focus: factFocus, missing } satisfies FactEditing}>
                 <div className="flex min-h-0 flex-1">
                     <div className="min-w-0 flex-1">
                         <PowerTreeCanvas
@@ -458,26 +526,42 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             canEdit={canMutate}
                             active={active && tab === "setup" && !creating}
                             selected={selected}
-                            onSelect={setSelected}
+                            onSelect={(node) => { setSelected(node); setFactFocus(null); }}
                             onEdit={edit}
                             onInfer={(mode) => void infer(mode)}
                             inferring={inferring}
                             focus={focus}
+                            gaps={gaps}
+                            checks={signoffChecks}
+                            onCheck={(item, element) => openCheck(item, element.kind === "rail" ? parseNode(element.node).id : element.rail ?? element.output_rail)}
                         />
                     </div>
-                    <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={300} maxWidth={720}
-                        aria-label="Simulation settings">
-                        <SetupSettingsPane setup={state.setup} canEdit={canMutate}
-                            onChange={(setup) => void edit((current) => ({ ...current, setup })).catch(() => undefined)} />
+                    <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={340} maxWidth={720}
+                        aria-label="Power tree facts and settings">
+                        <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
+                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}
+                            onChange={(setup) => editSetup(() => setup)}
+                            signoff={{
+                                projectId, signoff, canRun: canMutate, starting: submitting,
+                                skipped: ranAll && ranAll.setup_id === record?.setup_id && ranAll.revision === record.revision ? ranAll.skipped : [],
+                                onRunAll: () => void startAll(), onCheck: openCheck, onFinding: openFinding, onAssumption: openAssumption,
+                            }} />
                     </ResizablePanel>
                 </div>
+                </FactProvider>
                 )}
-                {(tab === "impedance" || tab === "noise") && record && (() => {
-                    const View = tab === "impedance" ? ImpedanceView : NoiseView;
+                {tab === "impedance" && record && (
+                    <ImpedanceView projectId={projectId} setupId={record.setup_id} setup={record.setup} outdated={outdated} runs={allSetupRuns} commit={boardCommit}
+                        canMutate={canMutate} visible={active} onRefresh={refreshImpedance} onRun={runAnalysis}
+                        running={submitting} rail={piRail} onRail={showRail} frequency={piHz} onFrequency={setPiHz} report={report} onFact={openFact} onElement={(node) => { onTabChange("setup"); selectNodes([node]); }} />
+                )}
+                {(tab === "decoupling" || tab === "droop" || tab === "thermal" || tab === "converter-layout") && record && (() => {
+                    const View = SUITE_VIEWS[tab];
                     return (
-                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} runs={allSetupRuns} commit={boardCommit}
-                            canMutate={canMutate} visible={active} onSetup={editSetup} onRefresh={refreshImpedance} onRun={runAnalysis}
-                            running={submitting} rail={piRail} onRail={setPiRail} />
+                        <View projectId={projectId} setupId={record.setup_id} setup={record.setup} outdated={outdated} runs={allSetupRuns} commit={boardCommit}
+                            canMutate={canMutate} visible={active} report={report} onFact={openFact} onSetup={editSetup} onRefresh={refreshImpedance}
+                            onRun={runAnalysis} running={submitting} rail={piRail} onRail={showRail}
+                            onImpedance={(analysisId, hz) => { setPiRail(analysisId); setPiHz(hz); onTabChange("impedance"); }} />
                     );
                 })()}
                 {/* Results stay mounted once opened (hidden on Setup), so switching tabs keeps the
@@ -486,7 +570,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <div className={cn("flex min-h-0 flex-1 flex-col", tab !== "results" && "hidden")}>
                         {shownRun?.status === "succeeded"
                             ? <ResultsView key={shownRun.run_id} projectId={projectId} run={shownRun} canMutate={canMutate} onViewer={setResultsViewer}
-                                visible={tab === "results"} />
+                                visible={tab === "results"} report={report} onFact={openFact} />
                             : shownRun?.status === "failed" || shownRun?.status === "cancelled"
                                 ? <FailedRun run={shownRun} onSetup={() => onTabChange("setup")} />
                                 : <NoResult runs={setupRuns} />}
@@ -509,66 +593,55 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     );
 }
 
-/** A check stage: its name, and whether it has not run, is running, passed (with warnings) or failed. */
-function StageButton({ label, report, busy, disabled, title, onClick }: {
-    label: string;
-    report: SetupReport | null;
+/** Where the setup stands with its checks, which run by themselves after each save, and what they found. */
+function ChecksButton({ validated, preflighted, busy, disabled, onCheck, onSelect }: {
+    validated: SetupReport | null;
+    preflighted: SetupReport | null;
     busy: boolean;
     disabled: boolean;
-    title: string;
-    onClick: () => void;
+    onCheck: () => void;
+    onSelect: (issue: SetupIssue) => void;
 }) {
-    const errors = report?.issues.filter((issue) => issue.severity === "error").length ?? 0;
-    const warnings = (report?.issues.length ?? 0) - errors;
-    const state = busy ? "busy" : !report ? "idle" : !report.ok ? "failed" : warnings ? "warned" : "passed";
+    const report = preflighted ?? validated;
+    const issues = report?.issues ?? [];
+    const errors = issues.filter((issue) => issue.severity === "error").length;
+    const warnings = issues.length - errors;
+    const done = preflighted || validated?.ok === false;
+    const state = busy || (report && !done) ? "busy" : !report ? "idle" : errors || !report.ok ? "failed" : warnings ? "warned" : "passed";
     const look = {
-        idle: { icon: <Circle className="size-3.5 text-muted-foreground" aria-hidden />, tone: "", note: null },
-        busy: { icon: <Loader2 className="size-3.5 animate-spin" aria-hidden />, tone: "", note: null },
-        passed: { icon: <CheckCircle2 className="size-3.5 text-success" aria-hidden />, tone: "border-success/50", note: null },
-        warned: { icon: <CheckCircle2 className="size-3.5 text-warning" aria-hidden />, tone: "border-warning/50",
-            note: <span className="tabular-nums text-warning">{warnings}</span> },
-        failed: { icon: <XCircle className="size-3.5 text-destructive" aria-hidden />, tone: "border-destructive/60",
-            note: <span className="tabular-nums text-destructive">{errors}</span> },
+        idle: { icon: <Circle className="size-3.5 text-muted-foreground" aria-hidden />, tone: "", count: "", text: "not run" },
+        busy: { icon: <Loader2 className="size-3.5 animate-spin" aria-hidden />, tone: "", count: "", text: "running" },
+        passed: { icon: <CheckCircle2 className="size-3.5 text-success" aria-hidden />, tone: "", count: "", text: "passed" },
+        warned: { icon: <TriangleAlert className="size-3.5 text-warning" aria-hidden />, tone: "text-warning", count: warnings, text: `passed with ${warnings} warning(s)` },
+        failed: { icon: <XCircle className="size-3.5 text-destructive" aria-hidden />, tone: "text-destructive", count: errors, text: `${errors} error(s)` },
     }[state];
-    const status = { idle: "not run", busy: "running", passed: "passed", warned: `passed with ${warnings} warning(s)`, failed: `${errors} error(s)` }[state];
-    return (
-        <Button variant="outline" size="sm" className={cn("h-8 shrink-0", look.tone)} disabled={disabled} onClick={onClick}
-            title={`${title} (${status})`} aria-label={`${label}: ${status}`}>
-            {look.icon}
-            {label}
-            {look.note}
-        </Button>
-    );
-}
-
-function IssuesButton({ report, onSelect }: { report: SetupReport; onSelect: (issue: SetupIssue) => void }) {
-    const errors = report.issues.filter((issue) => issue.severity === "error").length;
-    const warnings = report.issues.length - errors;
-    if (!report.issues.length) return null;
     return (
         <Popover>
             <PopoverTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-2" title="Issues from the last check"
-                    aria-label={`Issues: ${errors} error(s), ${warnings} warning(s)`}>
-                    {errors > 0
-                        ? <ShieldAlert className="size-3.5 text-destructive" aria-hidden />
-                        : <TriangleAlert className="size-3.5 text-warning" aria-hidden />}
-                    <span className={cn("tabular-nums", errors > 0 ? "text-destructive" : "text-warning")}>{errors || warnings}</span>
+                <Button variant="outline" size="sm" className="h-8 shrink-0" disabled={disabled} aria-label={`Checks: ${look.text}`} title={`Checks ${look.text}`}>
+                    {look.icon} Checks
+                    {look.count !== "" && <span className={cn("tabular-nums", look.tone)}>{look.count}</span>}
                 </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="max-h-96 w-[28rem] overflow-auto p-2">
-                <ul className="space-y-1 text-xs">
-                    {report.issues.map((issue) => (
-                        <li key={`${issue.code}:${issue.path}:${issue.message}`}>
-                            <button type="button" onClick={() => onSelect(issue)} className="flex w-full gap-2 rounded px-2 py-1.5 text-left hover:bg-muted">
-                                {issue.severity === "error"
-                                    ? <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden />
-                                    : <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-600" aria-hidden />}
-                                <span>{issue.message} <span className="font-mono text-muted-foreground">{issue.path}</span></span>
-                            </button>
-                        </li>
-                    ))}
-                </ul>
+            <PopoverContent align="end" className="w-[28rem] p-0">
+                <div className="flex items-center gap-2 border-b px-3 py-2 text-xs">
+                    <span className="flex-1 font-medium first-letter:uppercase">{look.text}</span>
+                    <Button variant="outline" size="xs" disabled={busy} onClick={onCheck}>Check again</Button>
+                </div>
+                {issues.length > 0 && (
+                    <ul className="themed-scrollbar max-h-96 space-y-1 overflow-y-auto p-2 text-xs">
+                        {issues.map((issue) => (
+                            <li key={`${issue.code}:${issue.path}:${issue.message}`}>
+                                <button type="button" onClick={() => onSelect(issue)} className="flex w-full gap-2 rounded px-2 py-1.5 text-left hover:bg-muted">
+                                    {issue.severity === "error"
+                                        ? <XCircle className="mt-0.5 size-3.5 shrink-0 text-destructive" aria-hidden />
+                                        : <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />}
+                                    <span>{issue.message}</span>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
             </PopoverContent>
         </Popover>
     );
@@ -624,7 +697,7 @@ function NoSetups({ canMutate, onNew }: { canMutate: boolean; onNew: () => void 
     return (
         <div className="flex flex-1 items-center justify-center p-6">
             <div className="max-w-sm text-center">
-                <p className="font-semibold">No DC IR drop setups yet</p>
+                <p className="font-semibold">No power integrity setups yet</p>
                 {canMutate && <Button className="mt-4" onClick={onNew}><Plus className="mr-1.5 size-4" aria-hidden /> New setup</Button>}
             </div>
         </div>
@@ -636,19 +709,21 @@ const SEED_OPTIONS = [
     { value: "blank" as const, icon: SquareDashed, title: "Blank canvas" },
 ];
 
+const DEFAULT_NAME = "Nominal";
+
 function NewSetupDialog({ open, onOpenChange, onCreate }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onCreate: (name: string, seed: "inferred" | "blank") => Promise<void>;
 }) {
-    const [name, setName] = useState("");
+    const [name, setName] = useState(DEFAULT_NAME);
     const [seed, setSeed] = useState<"inferred" | "blank">("inferred");
     const [busy, setBusy] = useState(false);
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="sm:max-w-lg">
                 <DialogHeader>
-                    <DialogTitle>New DC IR drop setup</DialogTitle>
+                    <DialogTitle>New power integrity setup</DialogTitle>
                     <DialogDescription className="sr-only">Each setup keeps its own power tree, loads and solver settings.</DialogDescription>
                 </DialogHeader>
                 <form className="space-y-4" onSubmit={(event) => {
@@ -656,11 +731,11 @@ function NewSetupDialog({ open, onOpenChange, onCreate }: {
                     if (!name.trim()) return;
                     setBusy(true);
                     onCreate(name.trim(), seed)
-                        .then(() => { setName(""); onOpenChange(false); })
+                        .then(() => { setName(DEFAULT_NAME); onOpenChange(false); })
                         .catch((error) => toast.error(message(error)))
                         .finally(() => setBusy(false));
                 }}>
-                    <Input autoFocus aria-label="Setup name" placeholder="Name" value={name} onChange={(event) => setName(event.target.value)} />
+                    <Input autoFocus onFocus={(event) => event.target.select()} aria-label="Setup name" placeholder="Name" value={name} onChange={(event) => setName(event.target.value)} />
                     <div className="grid grid-cols-2 gap-3" role="radiogroup" aria-label="Start from">
                         {SEED_OPTIONS.map((option) => (
                             <button key={option.value} type="button" role="radio" aria-checked={seed === option.value} onClick={() => setSeed(option.value)}
@@ -692,7 +767,7 @@ function RunSwitcher({ runs, current, onPick }: { runs: SimRun[]; current: SimRu
             <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1.5 px-2">
                     {current ? <RunStatus run={current} /> : null}
-                    <span className="text-xs">{current ? <>rev {current.setup_revision}<span className="hidden xl:inline"> · {runTime(current)}</span></> : "Pick a run"}</span>
+                    <span className="text-xs">{current ? <>rev {current.setup_revision}<span className="hidden min-[1800px]:inline"> · {runTime(current)}</span></> : "Pick a run"}</span>
                     <ChevronDown className="size-3.5" aria-hidden />
                 </Button>
             </DropdownMenuTrigger>

@@ -1,0 +1,163 @@
+name: kicad-prism-geometry wheels
+
+# The Python package other tools use to read boards (ADR amendment G). It has its own version and
+# release: a `kicad-prism-geometry-v<version>` tag attaches the wheels to that GitHub release. Pull
+# requests and manual runs only build and test them: on every platform when the package itself or this
+# file changes, on Linux alone when something the wheel is made of does.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/kicad-prism-geometry.yml"
+      - "native/src/rs/kicad-prism-geometry/**"
+      - "native/src/rs/prism-kicad-core/**"
+      - "native/src/rs/prism-kicad-contracts/**"
+      - "native/contracts/generated/schema/MaterializationDocumentA1.json"
+      - "native/Cargo.toml"
+      - "native/Cargo.lock"
+      - "native/rust-toolchain.toml"
+      # Copied into the package, or read by its tests.
+      - "LICENSE"
+      - "NOTICE"
+      - "native/LICENSE"
+      - "native/licenses/**"
+      - "fixtures/release-studio/**/*.kicad_pcb"
+  push:
+    tags:
+      - "kicad-prism-geometry-v*"
+
+concurrency:
+  group: kicad-prism-geometry-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    name: Platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.choose.outputs.include }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2 # a pull request's merge commit and its parents
+
+      - name: Choose the platforms
+        id: choose
+        run: |
+          set -euo pipefail
+          linux='{"os":"ubuntu-24.04","platform":"linux-x64","args":"--compatibility manylinux2014 --zig"}'
+          others='{"os":"macos-15","platform":"macos-arm64","args":""},{"os":"windows-2025","platform":"windows-x64","args":""}'
+          include="[$linux,$others]"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            git diff --quiet HEAD^1 HEAD -- .github/workflows/kicad-prism-geometry.yml native/src/rs/kicad-prism-geometry; then
+            include="[$linux]"
+          fi
+          echo "include=$include" | tee -a "$GITHUB_OUTPUT"
+
+  wheel:
+    name: Wheel / ${{ matrix.platform }}
+    needs: platforms
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.platforms.outputs.include) }}
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/src/rs/kicad-prism-geometry
+
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+    steps:
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        working-directory: ${{ github.workspace }}
+        run: git config --global core.autocrlf false
+
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: The tag names the package's version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          test "$TAG" = "kicad-prism-geometry-v$version"
+
+      - name: Install the pinned toolchain
+        run: |
+          set -euo pipefail
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' ../../../rust-toolchain.toml)"
+          # With the components rust-toolchain.toml names, or cargo installs them in the middle of the build.
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
+
+      - name: Build
+        env:
+          ARGS: ${{ matrix.args }}
+        # Activated, not `pipx run`: maturin finds zig through the `python3` on PATH.
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/build"
+          bin="$RUNNER_TEMP/build/bin"
+          [ -d "$bin" ] || bin="$RUNNER_TEMP/build/Scripts"
+          . "$bin/activate"
+          python -m pip install --quiet "maturin[zig]==1.9.6"
+          maturin build --release --locked --out dist $ARGS
+
+      - name: Test the wheel
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          bin="$RUNNER_TEMP/venv/bin"
+          [ -d "$bin" ] || bin="$RUNNER_TEMP/venv/Scripts"
+          "$bin/python" -m pip install --quiet pytest==8.4.2 dist/*.whl
+          "$bin/python" -m pytest -q tests
+
+      - name: Upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: wheel-${{ matrix.platform }}
+          path: native/src/rs/kicad-prism-geometry/dist/*.whl
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Attach to the GitHub release
+    if: github.ref_type == 'tag'
+    needs: wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download the wheels
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum *.whl | tee SHA256SUMS
+
+      - name: Attach
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          files: |
+            dist/*.whl
+            dist/SHA256SUMS
+          # Prism's own release stays the repository's latest one.
+          make_latest: false

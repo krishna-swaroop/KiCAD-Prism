@@ -339,6 +339,69 @@ def indexed_keys(project_id: str, commit: str, *, connect: Connect | None = None
     return {str(row["revision_key"]) for row in rows}
 
 
+def served_bundles_for_commits(
+    project_id: str,
+    commits: Iterable[str],
+    generator_digest: str,
+    *,
+    connect: Connect | None = None,
+) -> list[dict[str, Any]]:
+    """Return own or aliased bundle rows serving any indexed revision key of ``commits``."""
+
+    wanted = sorted(set(commits))
+    if not wanted:
+        return []
+    with _with(connect)() as conn:
+        result = conn.execute(
+            """
+            WITH idx AS (
+                SELECT DISTINCT commit_sha, revision_key
+                FROM ws_design_bundle_commit_index
+                WHERE project_id = %s AND commit_sha = ANY(%s)
+            )
+            SELECT
+                idx.commit_sha,
+                own.bundle_key        AS own_bundle_key,
+                own.revision_key      AS own_revision_key,
+                own.generator_digest  AS own_generator_digest,
+                own.state             AS own_state,
+                own.updated_at        AS own_updated_at,
+                own.design_key        AS own_design_key,
+                tgt.bundle_key        AS alias_bundle_key,
+                tgt.revision_key      AS alias_revision_key,
+                tgt.generator_digest  AS alias_generator_digest,
+                tgt.state             AS alias_state,
+                tgt.updated_at        AS alias_updated_at,
+                tgt.design_key        AS alias_design_key
+            FROM idx
+            LEFT JOIN ws_design_bundles own
+              ON own.project_id = %s
+             AND own.revision_key = idx.revision_key
+             AND own.generator_digest = %s
+            LEFT JOIN ws_design_bundle_aliases al
+              ON own.bundle_key IS NULL
+             AND al.project_id = %s
+             AND al.revision_key = idx.revision_key
+             AND al.algorithm = %s
+             AND al.generator_digest = %s
+            LEFT JOIN ws_design_bundles tgt
+              ON tgt.project_id = %s
+             AND tgt.bundle_key = al.bundle_key
+            """,
+            (
+                project_id,
+                wanted,
+                project_id,
+                generator_digest,
+                project_id,
+                ALGORITHM,
+                generator_digest,
+                project_id,
+            ),
+        ).fetchall()
+    return [dict(row) for row in result]
+
+
 def recent_bundles(project_id: str, generator_digest: str, *, limit: int, connect: Connect | None = None) -> list[dict[str, Any]]:
     """The project's latest stored bundles of one generator, newest ``updated_at`` first."""
 

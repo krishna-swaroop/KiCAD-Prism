@@ -5,36 +5,14 @@ in button handlers (where a branch is published, what a push without an upstream
 into, when a commit needs a branch, whether a switch can go ahead) are tested here.
 """
 
-import importlib.util
-import sys
-import types
-from pathlib import Path
-
 import pytest
 
-PLUGIN = Path(__file__).resolve().parent.parent / "kicad_plugin"
+from plugin_modules import load_plugin_modules
 
-
-def _load_git_workflow():
-    """kicad_plugin/__init__.py imports pcbnew/wx; load the modules under a package
-    name private to this file (see test_agent_client_errors)."""
-    pkg_name = "kicad_plugin_git_workflow_test"
-    pkg = types.ModuleType(pkg_name)
-    pkg.__path__ = [str(PLUGIN)]
-    sys.modules[pkg_name] = pkg
-    for name in ("profiles", "loopback", "agent_client", "git_workflow"):
-        spec = importlib.util.spec_from_file_location(
-            f"{pkg_name}.{name}", PLUGIN / f"{name}.py"
-        )
-        module = importlib.util.module_from_spec(spec)
-        module.__package__ = pkg_name
-        sys.modules[f"{pkg_name}.{name}"] = module
-        spec.loader.exec_module(module)
-    return sys.modules[f"{pkg_name}.git_workflow"]
-
-
-gw = _load_git_workflow()
-AgentUnavailable = sys.modules["kicad_plugin_git_workflow_test.agent_client"].AgentUnavailable
+_, _, agent_client, gw = load_plugin_modules(
+    "kicad_plugin_git_workflow_test", "profiles", "loopback", "agent_client", "git_workflow"
+)
+AgentUnavailable = agent_client.AgentUnavailable
 
 
 class FakeAgent:

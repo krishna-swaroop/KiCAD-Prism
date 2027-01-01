@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 # Direct unittest/pytest module runs use the same backend import root as the suite.
 import sys
 from pathlib import Path
@@ -18,8 +19,14 @@ if str(_BACKEND) not in sys.path:
 
 from app.api import repository_models as api
 from app.core import errors
+from app.core.config import settings
 from app.services import repository_models as models
 from support.repo import init_repo, commit_all
+
+
+def _request(**headers: str) -> Request:
+    raw = [(name.replace("_", "-").encode(), value.encode()) for name, value in headers.items()]
+    return Request({"type": "http", "method": "GET", "path": "/", "headers": raw})
 
 
 class RepositoryModelTests(unittest.TestCase):
@@ -112,7 +119,7 @@ class RepositoryModelAccessTests(unittest.TestCase):
     def test_both_routes_check_the_callers_project_role_before_reading(self):
         user = SimpleNamespace(role="viewer")
         for operation, args in [(api.list_repository_models, ("p1", None, user)),
-                                (api.preview_repository_model, ("p1", "core.step", "a" * 40, user))]:
+                                (api.preview_repository_model, (_request(), "p1", "core.step", "a" * 40, user))]:
             with self.subTest(route=operation.__name__), patch.object(api, "get_project_for_role_or_404", side_effect=HTTPException(404)) as lookup:
                 with self.assertRaises(HTTPException):
                     asyncio.run(operation(*args))
@@ -120,6 +127,25 @@ class RepositoryModelAccessTests(unittest.TestCase):
 
     def test_preview_uses_private_cache_headers(self):
         with patch.object(api, "get_project_for_role_or_404", return_value=object()), patch.object(models, "model_glb", return_value=b"glTF"):
-            result = asyncio.run(api.preview_repository_model("p1", "core.step", "a" * 40, SimpleNamespace(role="viewer")))
+            result = asyncio.run(api.preview_repository_model(_request(), "p1", "core.step", "a" * 40, SimpleNamespace(role="viewer")))
         self.assertEqual(result.media_type, "model/gltf-binary")
         self.assertEqual(result.headers["cache-control"], "private, max-age=300")
+
+    def test_a_large_preview_is_compressed_once_and_reused(self):
+        glb = b"glTF" + bytes(2 << 20)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(settings, "PRISM_JOB_ARTIFACT_ROOT", tmp), \
+                patch.object(api, "get_project_for_role_or_404", return_value=object()), \
+                patch.object(models, "model_glb", return_value=glb):
+            def preview(**headers):
+                return asyncio.run(api.preview_repository_model(
+                    _request(**headers), "p1", "core.step", "a" * 40, SimpleNamespace(role="viewer")))
+
+            first = preview(accept_encoding="gzip")
+            self.assertEqual(first.headers["content-encoding"], "gzip")
+            self.assertEqual(gzip.decompress(Path(first.path).read_bytes()), glb)
+            with patch("app.services.file_service.gzip.GzipFile", side_effect=AssertionError("compressed twice")):
+                self.assertEqual(preview(accept_encoding="gzip").path, first.path)
+            plain = preview()
+            self.assertNotIn("content-encoding", plain.headers)
+            self.assertEqual(plain.body, glb)

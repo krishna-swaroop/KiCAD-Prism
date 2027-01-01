@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, useConfirmTarget } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
-import { fetchApi, readApiError } from "@/lib/api";
+import { fetchApi, fetchJson, readApiError } from "@/lib/api";
 
 /**
  * Agent tokens: the tokens a KiCad desktop agent holds to act on Prism as a
@@ -52,11 +52,9 @@ export function useAgentTokens(enabled: boolean) {
         }
         setLoading(true);
         try {
-            const response = await fetchApi("/api/agent/tokens?all_users=true");
-            if (!response.ok) {
-                throw new Error(await readApiError(response, "Failed to load agent tokens"));
-            }
-            const tokens = (await response.json()) as AgentToken[];
+            const tokens = await fetchJson<AgentToken[]>(
+                "/api/agent/tokens?all_users=true", undefined, "Failed to load agent tokens",
+            );
             const grouped: Record<string, AgentToken[]> = {};
             for (const token of tokens) {
                 const key = token.email.trim().toLowerCase();

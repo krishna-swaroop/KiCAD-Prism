@@ -16,7 +16,7 @@ from app.services.comment_permissions import ActorIdentity, CommentPermissionErr
 from app.services.comments_store_service import comments_store
 from app.services.trackers.health import aggregate_project_health
 from app.services.trackers.projections import (
-    list_thread_history,
+    load_thread_history,
     load_thread_status,
     repromote_thread_sync,
     retry_thread_sync,
@@ -57,21 +57,6 @@ def _publication_response(exc: PublicationDenied) -> JSONResponse:
 
 def _dispatch_response(exc: DispatchPause) -> JSONResponse:
     return error_response(exc.refusal())
-
-
-def _live_thread_for_comment(conn, project_id: str, comment_id: str) -> dict | None:
-    row = conn.execute(
-        """
-        SELECT t.*
-        FROM tracked_threads t
-        JOIN comments c ON c.id = t.comment_id
-        WHERE c.project_id = %s AND c.id = %s AND c.deleted_at IS NULL AND t.unlinked_at IS NULL
-        ORDER BY t.id DESC
-        LIMIT 1
-        """,
-        (project_id, comment_id),
-    ).fetchone()
-    return dict(row) if row else None
 
 
 @router.get("/{project_id}/tracker/health")
@@ -176,20 +161,10 @@ async def thread_sync_history(
 
     def read() -> dict[str, Any]:
         with comments_store._connect() as conn:
-            comment = conn.execute(
-                "SELECT id FROM comments WHERE project_id = %s AND id = %s AND deleted_at IS NULL",
-                (project_id, comment_id),
-            ).fetchone()
-            if comment is None:
-                raise HTTPException(status_code=404, detail="Comment not found")
-            thread = _live_thread_for_comment(conn, project_id, comment_id)
-            if thread is None:
-                return {"commentId": comment_id, "trackedThreadId": None, "operations": []}
-            return {
-                "commentId": comment_id,
-                "trackedThreadId": str(thread["id"]),
-                "operations": list_thread_history(conn, str(thread["id"])),
-            }
+            try:
+                return load_thread_history(conn, project_id=project_id, comment_id=comment_id)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail="Comment not found") from exc
 
     return await _run(read)
 

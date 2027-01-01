@@ -2,7 +2,7 @@
 
 Reads only. The outage models, quote ratios, pooled repricings and lifecycle rates are kept, since every part's forecast uses
 them. Each is kept against a marker of what it is made from (the day, and a cheap read of the rows it pools), so a process
-works them out again once those rows change, and the API and the worker agree. Each cache has its own ``forget`` for tests.
+works them out again once those rows change, and the API and the worker agree.
 """
 
 from __future__ import annotations
@@ -153,11 +153,6 @@ def _with_fallback(outage: dict[str, models.OutageModel | None]) -> dict[str, mo
     return _Fallback(outage)
 
 
-def forget_outage_pool() -> None:
-    global _pooled
-    _pooled = None
-
-
 def default_quantity(conn, part_id: str) -> int:
     from app.services.supply import price_quantity
 
@@ -202,11 +197,6 @@ def pooled_moves(conn, part_ids: Sequence[str], now: datetime) -> models.Moves:
     return result
 
 
-def forget_price_pool() -> None:
-    global _pool
-    _pool = None
-
-
 # --- lifecycle -------------------------------------------------------------
 
 _rates: tuple[tuple[Any, ...], dict[str, Any]] | None = None
@@ -225,11 +215,6 @@ def pooled_rates(conn, today: date) -> dict[str, Any]:
     found = rates(conn, today)
     _rates = (key, found)
     return found
-
-
-def forget_lifecycle_rates() -> None:
-    global _rates
-    _rates = None
 
 
 def rates(conn, today: date | None = None) -> dict[str, Any]:

@@ -129,13 +129,24 @@ def in_progress(repo: Path) -> str:
     return ""
 
 
+def _parent_dirs(rel: str) -> list[str]:
+    """Every ancestor directory prefix of a slash-separated relative path."""
+    parents = []
+    idx = rel.find("/")
+    while idx != -1:
+        parents.append(rel[:idx])
+        idx = rel.find("/", idx + 1)
+    return parents
+
+
 def would_be_overwritten(repo: Path, sha: str, untracked: list[str]) -> list[str]:
     """Untracked files that the target commit ALSO has, so a checkout would clobber them.
 
     The hole in "untracked files always survive a checkout": they survive only if the
-    target does not contain a file of the same name. If it does, git refuses outright
-    ("The following untracked working tree files would be overwritten by checkout ...
-    Aborting"), because writing the committed version would destroy the local one.
+    target does not contain a file of the same name (or a file/directory path conflict at
+    the same prefix). If it does, git refuses outright ("The following untracked working
+    tree files would be overwritten by checkout ... Aborting"), because writing the
+    committed version would destroy the local one.
 
     Real, not hypothetical: a KiCad project routinely has `fp-info-cache` untracked in
     one checkout and committed in another, and that alone is enough to abort every
@@ -143,9 +154,26 @@ def would_be_overwritten(repo: Path, sha: str, untracked: list[str]) -> list[str
     """
     if not sha or not untracked:
         return []
-    listing = _git(repo, "ls-tree", "-r", "--name-only", sha, check=False)
-    in_target = set(listing.splitlines())
-    return sorted(set(untracked) & in_target)
+    # `-z`: NUL-separated and unquoted, matching `dirty_files()`. Without `-z`, git
+    # C-quotes non-ASCII filenames (e.g. `"caf\303\251.txt"`), so the match misses them.
+    listing = _git(
+        repo, "ls-tree", "-r", "-z", "--name-only", sha, check=False, strip=False
+    )
+    in_target = {p for p in listing.split("\0") if p}
+    target_dirs: set[str] = set()
+    for item in in_target:
+        target_dirs.update(_parent_dirs(item))
+
+    clobbered = []
+    for rel in set(untracked):
+        norm = rel.rstrip("/")
+        if (
+            norm in in_target
+            or norm in target_dirs
+            or any(parent in in_target for parent in _parent_dirs(norm))
+        ):
+            clobbered.append(rel)
+    return sorted(clobbered)
 
 
 def dirty_files(repo: Path) -> dict:
@@ -162,8 +190,11 @@ def dirty_files(repo: Path) -> dict:
     # in quotes, and `.strip('"')` is not a fix, it is a patch that fails the moment a
     # filename legitimately contains one. A KiCad project called "Git test" produces
     # exactly these paths.
-    out = _git(repo, "status", "--porcelain", "-z", strip=False)
+    # -uall: list individual untracked files inside untracked directories so collision
+    # detection sees `sub/cache.txt` instead of only a collapsed `sub/` entry.
+    out = _git(repo, "status", "--porcelain", "-z", "-uall", strip=False)
     staged, modified, untracked, unmerged = [], [], [], []
+    renamed_from: dict[str, str] = {}
 
     entries = [e for e in out.split("\0") if e]
     i = 0
@@ -177,7 +208,10 @@ def dirty_files(repo: Path) -> dict:
         # A rename or copy emits its ORIGINAL path as the next entry, with no status
         # prefix. Consume it, or the loop reads a bare filename as a status line and
         # invents a file whose name is its own third character onwards.
+        orig = ""
         if x in ("R", "C") or y in ("R", "C"):
+            if i < len(entries):
+                orig = entries[i]
             i += 1
 
         if x == "?" and y == "?":
@@ -187,6 +221,8 @@ def dirty_files(repo: Path) -> dict:
         else:
             if x != " ":
                 staged.append(path)
+                if x == "R" and orig:
+                    renamed_from[path] = orig
             if y != " ":
                 modified.append(path)
 
@@ -195,6 +231,7 @@ def dirty_files(repo: Path) -> dict:
         "modified": modified,
         "untracked": untracked,
         "unmerged": unmerged,
+        "renamed_from": renamed_from,
         # Untracked deliberately excluded: they survive a checkout, so they are not a
         # reason to refuse one.
         "blocking": sorted(set(staged) | set(modified)),
@@ -381,6 +418,7 @@ def status(repo: str | Path, ref: str = "") -> dict:
         "detached": detached,
         "head": head,
         "target": target,
+        "clobbered": [],
         **dirt,
     }
 
@@ -403,19 +441,9 @@ def status(repo: str | Path, ref: str = "") -> dict:
         )
         return result
 
-    if dirt["blocking"]:
-        # THE one that loses data. A commit can always be recovered; an uncommitted edit
-        # to a board cannot. So this is a refusal, not a warning.
-        result.update(
-            can=False,
-            reason="dirty",
-            message=(
-                f"{len(dirt['blocking'])} file(s) have uncommitted changes. "
-                "Commit or stash them first."
-            ),
-        )
-        return result
-
+    # Validate the target ref BEFORE reporting 'dirty' so a caller that clears dirty
+    # changes (stash or discard) never touches uncommitted work for an invalid or
+    # already-checked-out target.
     if ref and not target.get("found"):
         result.update(
             can=False,
@@ -444,12 +472,27 @@ def status(repo: str | Path, ref: str = "") -> dict:
             return result
 
     # An untracked file the TARGET also has. Git refuses these outright, and it is right
-    # to: writing the committed version would destroy the local one. We have to catch it
-    # ourselves, because otherwise git's own "Aborting" is all the user ever sees, and it
-    # names neither the file nor the way out.
+    # to: writing the committed version would destroy the local one. Compute BEFORE
+    # returning 'dirty' so callers clearing a dirty tree also know about colliding
+    # untracked files and clear both together instead of discarding/stashing edits and
+    # then failing on the collision.
     clobbered = would_be_overwritten(path, target.get("sha", ""), dirt["untracked"])
+    result["clobbered"] = clobbered
+
+    if dirt["blocking"]:
+        # THE one that loses data. A commit can always be recovered; an uncommitted edit
+        # to a board cannot. So this is a refusal, not a warning.
+        result.update(
+            can=False,
+            reason="dirty",
+            message=(
+                f"{len(dirt['blocking'])} file(s) have uncommitted changes. "
+                "Commit or stash them first."
+            ),
+        )
+        return result
+
     if clobbered:
-        result["clobbered"] = clobbered
         result.update(
             can=False,
             reason="untracked_collision",
@@ -462,7 +505,6 @@ def status(repo: str | Path, ref: str = "") -> dict:
         )
         return result
 
-    result["clobbered"] = []
     return result
 
 
@@ -558,6 +600,23 @@ def unstage_all(repo: str | Path) -> dict:
 # -- discarding ------------------------------------------------------------
 
 
+def _safe_repo_target(repo_root: Path, rel: str) -> Path:
+    """Resolve `rel` under `repo_root` without following a repo-local leaf symlink.
+
+    Refuses absolute paths, `..` traversal, and any parent symlink that escapes
+    `repo_root`, so `discard(repo, also=...)` can never unlink a file outside the repo.
+    """
+    if not rel:
+        raise CheckoutError("Refusing to delete an empty path.")
+    rel_path = Path(rel)
+    if rel_path.is_absolute() or ".." in rel_path.parts or not rel_path.name:
+        raise CheckoutError(f"Refusing to delete path outside repository: {rel}")
+    parent = (repo_root / rel_path).parent.resolve()
+    if not parent.is_relative_to(repo_root):
+        raise CheckoutError(f"Refusing to delete path outside repository: {rel}")
+    return parent / rel_path.name
+
+
 def discard(repo: str | Path, also: list[str] | None = None) -> dict:
     """Throw away uncommitted changes so the tree can move.
 
@@ -575,29 +634,65 @@ def discard(repo: str | Path, also: list[str] | None = None) -> dict:
     and unlike a stash there is nothing to undo it with.
     """
     path = Path(repo)
+    repo_root = path.resolve()
     also = also or []
+
+    # Validate caller-supplied `also` paths upfront before mutating index or files.
+    for rel in also:
+        _safe_repo_target(repo_root, rel)
 
     dirt = dirty_files(path)
     losing = sorted(set(dirt["blocking"]) | set(also))
     if not losing:
         raise CheckoutError("There are no uncommitted changes to discard.")
 
-    # Tracked files: back to what HEAD says. `--` so a path that looks like a flag or a
-    # ref cannot be reinterpreted as one.
-    if dirt["blocking"]:
-        _git(path, "checkout", "HEAD", "--", *dirt["blocking"])
+    has_head = _ok(path, "rev-parse", "--verify", "--quiet", "HEAD")
+    orig_paths = list((dirt.get("renamed_from") or {}).values())
 
-    # Untracked ones have no committed version to restore, so they are deleted. Only the
-    # named ones, and only because the checkout would have clobbered them regardless.
+    if has_head and dirt["blocking"]:
+        head_files = set(
+            _git(path, "ls-tree", "-r", "-z", "--name-only", "HEAD", strip=False)
+            .split("\0")
+        )
+        head_files.discard("")
+    else:
+        head_files = set()
+
+    tracked_candidates = sorted(set(dirt["blocking"]) | set(orig_paths))
+    in_head = [p for p in tracked_candidates if p in head_files]
+    new_only = [p for p in dirt["blocking"] if p not in head_files]
+
+    # Unstage first so staged new files, staged renames, and intent-to-add (`git add -N`,
+    # porcelain `' A'`) entries leave the index before we restore HEAD's paths or delete
+    # newly added files.
+    index_paths = sorted(set(dirt["staged"]) | set(orig_paths) | set(new_only))
+    if index_paths:
+        if has_head:
+            _git(path, "reset", "-q", "HEAD", "--", *index_paths)
+        else:
+            # `-f` is required on an unborn HEAD when a staged new file also has unstaged
+            # working-tree edits (`AM`); discard is explicitly throwing them away.
+            _git(path, "rm", "--cached", "-f", "-q", "--", *index_paths)
+
+    # Newly added staged files (including rename destinations not in HEAD) and colliding
+    # untracked files have no committed version to restore, so delete them first. Doing
+    # this before `git checkout HEAD` also keeps case-only renames safe on
+    # case-insensitive filesystems.
     deleted = []
-    for rel in also:
-        target = path / rel
+    for rel in sorted(set(new_only) | set(also)):
+        target = _safe_repo_target(repo_root, rel)
         try:
-            if target.is_file():
+            if target.is_file() or target.is_symlink():
                 target.unlink()
                 deleted.append(rel)
         except OSError as exc:
             raise CheckoutError(f"Couldn't delete {rel}: {exc}") from exc
+
+    # Tracked files that exist in HEAD (including original paths of staged renames): back
+    # to what HEAD says. `--` so a path that looks like a flag or a ref cannot be
+    # reinterpreted as one.
+    if in_head:
+        _git(path, "checkout", "HEAD", "--", *in_head)
 
     log.info("Discarded %d file(s) in %s", len(losing), path)
     return {"ok": True, "discarded": losing, "deleted": deleted, "count": len(losing)}
@@ -644,13 +739,51 @@ def stash(
     label = (message or "").strip() or "Uncommitted changes"
     encoded = _encode_origin(label, origin, path)
 
-    if also:
-        # `-u` alone would take EVERY untracked file. Scoped to named paths it takes only
-        # those, which is exactly what we want: the ones the checkout would clobber, and
-        # not the user's gerber exports and 3D renders that merely happen to be lying
-        # around. Without `-u`, git refuses a path that is not tracked ("Did you forget
-        # to 'git add'?"), so it is required here, not optional.
-        _git(path, "stash", "push", "-u", "-m", f"{STASH_PREFIX}{encoded}", "--", *taking)
+    if also and not dirt["blocking"]:
+        # Only colliding untracked files to sweep. `-u` scoped to named paths takes ONLY
+        # those files (leaving unrelated untracked files alone) and keeps them in the
+        # untracked parent of the stash so `restore()` puts them back untracked.
+        _git(
+            path,
+            "stash",
+            "push",
+            "-u",
+            "-m",
+            f"{STASH_PREFIX}{encoded}",
+            "--",
+            *sorted(set(also)),
+        )
+    elif also:
+        # Both tracked/staged changes AND colliding untracked files. Passing pathspecs to
+        # `git stash push -u -- ...` fails on staged deletions and staged renames (while
+        # leaving an orphaned stash entry and a dirty tree). Stage only the colliding
+        # untracked files and run a whole-tree `git stash push` (no `-u`, no pathspecs)
+        # so all tracked/staged changes plus `also` stash atomically while unrelated
+        # untracked files stay untouched.
+        staged_set = set(dirt["staged"])
+        also_to_stage = sorted(p for p in set(also) if p not in staged_set)
+        if also_to_stage:
+            _git(path, "add", "--", *also_to_stage)
+        try:
+            _git(path, "stash", "push", "-m", f"{STASH_PREFIX}{encoded}")
+        except CheckoutError:
+            if also_to_stage:
+                if _ok(path, "rev-parse", "--verify", "--quiet", "HEAD"):
+                    _git(
+                        path, "reset", "-q", "HEAD", "--", *also_to_stage, check=False
+                    )
+                else:
+                    _git(
+                        path,
+                        "rm",
+                        "--cached",
+                        "-f",
+                        "-q",
+                        "--",
+                        *also_to_stage,
+                        check=False,
+                    )
+            raise
     else:
         _git(path, "stash", "push", "-m", f"{STASH_PREFIX}{encoded}")
 
@@ -895,6 +1028,9 @@ def checkout(
     saw a moment ago. The user may have saved a board in KiCad in between, and a stale
     "it was clean" is exactly how the data loss happens.
     """
+    if not ref or not ref.strip():
+        raise CheckoutError("No commit or branch given.")
+
     path = Path(repo)
     state = status(path, ref)
 

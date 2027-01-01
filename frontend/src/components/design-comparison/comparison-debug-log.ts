@@ -178,8 +178,3 @@ export function logComparisonDebugError(
 ): void {
     logComparisonDebug(event, { ...payload, error: serializeError(error) });
 }
-
-/** Wait for queued writes; primarily useful to settle diagnostics in tests. */
-export function flushComparisonDebugLog(): Promise<void> {
-    return writeTail.catch(() => undefined);
-}

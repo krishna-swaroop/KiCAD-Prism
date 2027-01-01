@@ -54,13 +54,6 @@ def hints_applier_mounted() -> bool:
     return _hints_applier_mounted
 
 
-def reset_scheduler_throttle() -> None:
-    """Test helper: allow the next scheduler pass without waiting."""
-
-    global _last_scheduler_scan_at
-    _last_scheduler_scan_at = None
-
-
 @contextmanager
 def _default_connect() -> Iterator[Any]:
     from app.services.postgres_database import database

@@ -1,4 +1,4 @@
-//! Generated transport types for KiCad Monkey operation boundaries.
+//! Generated contract types for KiCad Monkey operation boundaries.
 
 #![forbid(unsafe_code)]
 #![allow(
@@ -8,11 +8,10 @@
 
 mod board_plot_contract;
 mod compiled_graph_contract;
-mod font_bundle_contract;
 mod font_text_contract;
 pub mod generated;
 pub mod materialization_contract;
-mod native_transport_contract;
+mod native_svg_contract;
 mod presence;
 mod schematic_plot_contract;
 mod source_bundle_contract;
@@ -25,25 +24,13 @@ pub use compiled_graph_contract::{
     CompiledGraphDecodeError, decode_compiled_schematic_graph_a0,
     validate_compiled_schematic_graph_contract,
 };
-pub use font_bundle_contract::{
-    FontBundleLimits, FontResolutionLimits, ValidatedFontBundle, resolve_font_selection_contract,
-    validate_font_bundle_contract,
-};
 pub use font_text_contract::{
     validate_outline_vector_contract, validate_shaping_input_contract,
     validate_shaping_record_contract,
 };
-pub use native_transport_contract::{
-    NativeTransportDecodeError, decode_native_design_facts_request_a0,
-    decode_native_design_facts_request_a1, decode_native_design_facts_result_a0,
-    decode_native_design_facts_result_a1, decode_native_error_a0, decode_native_handshake_a0,
-    decode_native_handshake_a1, decode_native_handshake_a2, decode_native_svg_render_request_a0,
-    decode_native_svg_render_result_a0, validate_native_design_facts_request_a1_contract,
-    validate_native_design_facts_request_contract, validate_native_design_facts_result_a1_contract,
-    validate_native_design_facts_result_contract, validate_native_error_contract,
-    validate_native_handshake_a1_contract, validate_native_handshake_a2_contract,
-    validate_native_handshake_contract, validate_native_svg_render_request_contract,
-    validate_native_svg_render_result_contract,
+pub use native_svg_contract::{
+    NativeSvgDecodeError, decode_native_svg_render_request_a0, decode_native_svg_render_result_a0,
+    validate_native_svg_render_request_contract, validate_native_svg_render_result_contract,
 };
 pub use schematic_plot_contract::validate_schematic_plot_document;
 pub use source_bundle_contract::{

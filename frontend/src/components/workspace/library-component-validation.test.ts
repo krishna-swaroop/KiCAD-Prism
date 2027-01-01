@@ -28,7 +28,7 @@ import {
   useLibraryComponentValidation,
   watchCatalogValidationJob,
 } from "./library-component-validation";
-import { getValidationJob, queueComponentValidation } from "./catalog-client";
+import { queueComponentValidation } from "./catalog-client";
 
 const jobResponse = (payload: Partial<PrismJobStatus> & Pick<PrismJobStatus, "status">): Response =>
   new Response(JSON.stringify({
@@ -81,7 +81,6 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.mocked(fetchApi).mockReset();
-  vi.mocked(getValidationJob).mockReset();
   vi.mocked(queueComponentValidation).mockReset();
   vi.mocked(toast.error).mockReset();
   vi.mocked(toast.success).mockReset();
@@ -90,46 +89,31 @@ afterEach(() => {
 });
 
 describe("resolveCatalogValidationResult", () => {
-  it("settles failed and cancelled jobs distinctly", async () => {
-    await expect(resolveCatalogValidationResult(prismJob({
+  it("settles failed and cancelled jobs distinctly", () => {
+    expect(resolveCatalogValidationResult(prismJob({
       status: "failed",
       error_message: "worker boom",
-    }))).resolves.toEqual({ kind: "failed", error: "worker boom" });
+    }))).toEqual({ kind: "failed", error: "worker boom" });
 
-    await expect(resolveCatalogValidationResult(prismJob({
+    expect(resolveCatalogValidationResult(prismJob({
       status: "cancelled",
       message: "operator cancelled",
-    }))).resolves.toEqual({ kind: "cancelled", message: "operator cancelled" });
+    }))).toEqual({ kind: "cancelled", message: "operator cancelled" });
   });
 
-  it("extracts the component from unified result metadata", async () => {
+  it("extracts the component from unified result metadata", () => {
     const component = catalogComponent("comp-a", "warning");
-    await expect(resolveCatalogValidationResult(prismJob({
+    expect(resolveCatalogValidationResult(prismJob({
       status: "completed",
       result_metadata: { component, errors: [] },
-    }))).resolves.toEqual({ kind: "completed", component });
-    expect(getValidationJob).not.toHaveBeenCalled();
+    }))).toEqual({ kind: "completed", component });
   });
 
-  it("reads the catalog job once when metadata has no component", async () => {
-    const component = catalogComponent("comp-a");
-    vi.mocked(getValidationJob).mockResolvedValueOnce({ component, errors: [] });
-
-    await expect(resolveCatalogValidationResult(prismJob({
-      status: "completed",
-      result_metadata: { validated: 1, total: 1, errors: [] },
-    }))).resolves.toEqual({ kind: "completed", component });
-
-    expect(getValidationJob).toHaveBeenCalledTimes(1);
-    expect(getValidationJob).toHaveBeenCalledWith("job-1", undefined);
-  });
-
-  it("uses the first catalog error when a completed job has no component", async () => {
-    vi.mocked(getValidationJob).mockRejectedValueOnce(new Error("legacy lookup failed"));
-    await expect(resolveCatalogValidationResult(prismJob({
+  it("uses the first catalog error when a completed job has no component", () => {
+    expect(resolveCatalogValidationResult(prismJob({
       status: "completed",
       result_metadata: { errors: [{ error: "symbol missing" }] },
-    }))).resolves.toEqual({
+    }))).toEqual({
       kind: "completed_without_component",
       error: "symbol missing",
     });

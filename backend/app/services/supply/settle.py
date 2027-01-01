@@ -30,16 +30,30 @@ MIN_SUPPORT = 2
 
 
 def _evidence(conn, part_id: str, key: str) -> list[dict[str, Any]]:
-    numbers = parts.part_number_keys(conn, part_id) | {key}
-    rows = conn.execute(
+    return _evidence_of(conn, {part_id: key}).get(part_id, [])
+
+
+def _evidence_of(conn, keys: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
+    """``_evidence`` of many parts (id to own number key) in two queries: each part's listings that carry one of its numbers."""
+
+    if not keys:
+        return {}
+    ids = list(keys)
+    numbers: dict[str, set[str]] = {part_id: {key} for part_id, key in keys.items()}
+    for row in conn.execute("SELECT part_id, match_key FROM supply_part_numbers WHERE part_id = ANY(%s)", (ids,)).fetchall():
+        numbers[row["part_id"]].add(row["match_key"])
+    found: dict[str, list[dict[str, Any]]] = {}
+    for row in conn.execute(
         """
-        SELECT l.id, l.connector_id, c.display_name AS connector, l.raw_mpn, l.raw_manufacturer, l.match_state
+        SELECT l.part_id, l.id, l.connector_id, c.display_name AS connector, l.raw_mpn, l.raw_manufacturer, l.match_state
         FROM supply_listings l JOIN supply_connectors c ON c.id = l.connector_id
-        WHERE l.part_id = %s AND l.match_state <> 'rejected' ORDER BY l.first_seen_at
+        WHERE l.part_id = ANY(%s) AND l.match_state <> 'rejected' ORDER BY l.part_id, l.first_seen_at, l.id
         """,
-        (part_id,),
-    ).fetchall()
-    return [row for row in rows if match_key(row["raw_mpn"] or "") in numbers]
+        (ids,),
+    ).fetchall():
+        if match_key(row["raw_mpn"] or "") in numbers[row["part_id"]]:
+            found.setdefault(row["part_id"], []).append({key: value for key, value in row.items() if key != "part_id"})
+    return found
 
 
 def _clusters(rows: list[dict[str, Any]], canon) -> list[dict[str, Any]]:
@@ -162,15 +176,18 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
 
     canon = parts._known_keys(conn).get  # noqa: SLF001
     found: list[dict[str, Any]] = []
+    only = "AND p.id = ANY(%s)" if part_ids is not None else ""
     rows = conn.execute(
-        """
+        f"""
         SELECT p.id, p.mpn, p.match_key, p.ask_maker, m.name AS maker, m.provisional FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id
-        WHERE m.provisional OR NOT EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND supply_counted(l.match_state))
+        WHERE (m.provisional OR NOT EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND supply_counted(l.match_state))) {only}
         ORDER BY lower(p.mpn)
-        """
+        """,
+        (list(part_ids),) if part_ids is not None else (),
     ).fetchall()
+    evidence = _evidence_of(conn, {part["id"]: part["match_key"] for part in rows})
     for part in rows:
-        clusters = _clusters(_evidence(conn, part["id"], part["match_key"]), canon)
+        clusters = _clusters(evidence.get(part["id"], []), canon)
         if not clusters:
             continue
         if part["provisional"]:
@@ -178,28 +195,32 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
                 found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "maker", "options": [_option(c) for c in clusters]})
         elif _worth_asking(clusters, part["maker"]):
             found.append({"part_id": part["id"], "mpn": part["mpn"], "manufacturer": part["maker"], "kind": "unlisted", "options": [_option(c) for c in clusters]})
-    found += _number_questions(conn, canon)
-    return [item for item in found if part_ids is None or item["part_id"] in part_ids]
+    return found + _number_questions(conn, canon, part_ids)
 
 
-def _number_questions(conn, canon) -> list[dict[str, Any]]:
+def _number_questions(conn, canon, part_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Parts no distributor lists by their own number, while the same maker lists numbers that begin with it (a family number)."""
 
     questions = []
+    only = "AND p.id = ANY(%s)" if part_ids is not None else ""
     rows = conn.execute(
-        """
+        f"""
         SELECT p.id, p.mpn, p.match_key, m.name AS maker FROM supply_parts p JOIN supply_manufacturers m ON m.id = p.manufacturer_id
         WHERE NOT m.provisional AND NOT EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND supply_counted(l.match_state))
-          AND EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND l.match_state = 'near')
+          AND EXISTS (SELECT 1 FROM supply_listings l WHERE l.part_id = p.id AND l.match_state = 'near') {only}
         ORDER BY lower(p.mpn)
-        """
+        """,
+        (list(part_ids),) if part_ids is not None else (),
     ).fetchall()
+    near: dict[str, list[dict[str, Any]]] = {}
+    for listing in conn.execute(
+        "SELECT l.part_id, l.raw_mpn, l.raw_manufacturer, c.display_name AS connector FROM supply_listings l JOIN supply_connectors c ON c.id = l.connector_id "
+        "WHERE l.part_id = ANY(%s) AND l.match_state = 'near' ORDER BY l.part_id, l.first_seen_at, l.id", ([part["id"] for part in rows],)
+    ).fetchall():
+        near.setdefault(listing["part_id"], []).append(listing)
     for part in rows:
         seen: dict[str, dict[str, Any]] = {}
-        for listing in conn.execute(
-            "SELECT l.raw_mpn, l.raw_manufacturer, c.display_name AS connector FROM supply_listings l JOIN supply_connectors c ON c.id = l.connector_id "
-            "WHERE l.part_id = %s AND l.match_state = 'near'", (part["id"],)
-        ).fetchall():
+        for listing in near.get(part["id"], []):
             key = match_key(listing["raw_mpn"] or "")
             if key and key != part["match_key"] and key.startswith(part["match_key"]) and same_maker(listing["raw_manufacturer"] or "", part["maker"], canon):
                 item = seen.setdefault(key, {"key": key, "spelling": listing["raw_mpn"], "spellings": [listing["raw_mpn"]], "connectors": set(), "listings": 0})
@@ -332,7 +353,7 @@ def accept_matched(conn, actor: str, alias_keys: list[str], part_ids: list[str])
     for row in kept:
         write_audit(conn, actor, "alias.accept", row["alias_key"], {}, subject_kind="manufacturer_alias")
     settled = conn.execute(
-        "SELECT DISTINCT subject_id FROM supply_audit_events WHERE action = 'part.settle' AND actor = %s AND subject_id = ANY(%s)", (SYSTEM, part_ids),
+        "SELECT DISTINCT subject_id FROM supply_audit_events WHERE subject_kind = 'part' AND subject_id = ANY(%s) AND action = 'part.settle' AND actor = %s", (part_ids, SYSTEM),
     ).fetchall()
     for row in settled:
         write_audit(conn, actor, "part.settle_accept", row["subject_id"], {}, subject_kind="part")

@@ -65,5 +65,35 @@ class GitHttpPathTests(unittest.TestCase):
         self.assertEqual(caught.exception.status_code, 404)
 
 
+class GitHttpAsyncTests(unittest.TestCase):
+    def test_authenticate_runs_in_a_worker_thread_off_the_event_loop(self) -> None:
+        import asyncio
+        import threading
+        from types import SimpleNamespace
+
+        seen_threads: list[threading.Thread] = []
+
+        def fake_authenticate(_request):
+            seen_threads.append(threading.current_thread())
+            return _user("viewer")
+
+        async def run() -> threading.Thread:
+            loop_thread = threading.current_thread()
+            request = SimpleNamespace(headers={}, method="GET", url=SimpleNamespace(query=""), client=None)
+            with (
+                patch.object(git_http, "_authenticate", side_effect=fake_authenticate),
+                patch.object(git_http, "_authorise"),
+                patch.object(git_http.git_host_service, "exists", return_value=False),
+            ):
+                with self.assertRaises(HTTPException) as caught:
+                    await git_http.git_http("prj_abc.git/info/refs", request)
+                self.assertEqual(caught.exception.status_code, 404)
+            return loop_thread
+
+        loop_thread = asyncio.run(run())
+        self.assertEqual(len(seen_threads), 1)
+        self.assertIsNot(seen_threads[0], loop_thread)
+
+
 if __name__ == "__main__":
     unittest.main()

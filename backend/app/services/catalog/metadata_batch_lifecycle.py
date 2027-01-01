@@ -92,8 +92,10 @@ class CatalogMetadataBatchLifecycle:
             return self._batches.batch_payload(conn, batch_id) or {}
 
     def stage_csv(self, file_content: str, *, actor: str, change_summary: str) -> dict[str, Any]:
-        """Stage the rows of an edited metadata export that differ from the catalog.
+        """Stage a CSV's rows: edits that differ from the catalog, and components it does not have.
 
+        A row without ``component_id`` is matched by manufacturer and part number
+        (``metadata_batch_creation.py``).
         Unknown columns become proposed fields; rows with no change are counted
         in ``skipped_unchanged_rows`` and not staged.
         """
@@ -104,11 +106,14 @@ class CatalogMetadataBatchLifecycle:
                 for field in self._metadata_fields.list_fields(conn, include_archived=True)
             }
             parsed = self._metadata_csv.parse_preview(file_content, list(fields.values()))
+            planned = self._workflow.plan_csv_rows(conn, self._runtime, parsed.parsed_rows)
             changes = self._metadata_csv.filter_preview_changes(
-                parsed.parsed_rows,
+                planned.updates,
                 self._batches.current_revision_rows(conn),
                 fields,
                 parsed.proposed_fields,
+                errors=planned.update_errors,
+                creates=planned.creates,
             )
             batch_id = self._workflow.stage(
                 conn,

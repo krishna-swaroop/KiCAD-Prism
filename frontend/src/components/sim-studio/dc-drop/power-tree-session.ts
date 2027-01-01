@@ -2,17 +2,16 @@ import * as api from "../api";
 import { registerModuleCacheReset } from "@/lib/module-caches";
 import type { PrismSemanticIndex } from "@/types/prism-selection";
 
-import type { SetupRecord, SimSetup } from "../types";
+import type { SetupRecord } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { NO_CANDIDATES, type Candidates } from "./candidates";
-import { asLayout, autoArrange, emptyLayout, mergeInferred, type CanvasLayout, type TreeState } from "./power-tree-model";
-import { withSetting } from "./settings";
+import { asLayout, emptyLayout, type CanvasLayout, type TreeState } from "./power-tree-model";
 
-/** The workspace's views: the tree (Overview), DC drop results, Impedance and Plane noise. */
-export type StudioTab = "setup" | "results" | "impedance" | "noise";
+/** The workspace's views: the tree (Overview), and what each analysis of it answers. */
+export const STUDIO_TABS = ["setup", "results", "impedance", "decoupling", "droop", "thermal", "converter-layout"] as const;
 
-export const STUDIO_TABS: readonly StudioTab[] = ["setup", "results", "impedance", "noise"];
+export type StudioTab = (typeof STUDIO_TABS)[number];
 
 /**
  * Reads and writes one setup's power tree: the setup document (guarded by its
@@ -92,16 +91,9 @@ export function forgetSimStudioCaches(): void {
 
 registerModuleCacheReset(forgetSimStudioCaches);
 
-/** A new setup as the canvas expects one: adaptive mesh on, and blank or the inferred tree. */
+/** A new setup, its tree read from the netlist by the server or blank. */
 export async function createSetup(projectId: string, name: string, seed: "inferred" | "blank", commit?: string): Promise<TreeRecord> {
-    const record = await api.draftSetup(projectId, "dc-drop", name, commit);
-    let setup: SimSetup = withSetting(record.setup, "mesh", "adaptive", true);
-    let state: TreeState = { setup, layout: emptyLayout() };
-    if (seed === "inferred") {
-        state = autoArrange(mergeInferred(state, await api.readPowerTree(projectId, commit), "replace"));
-    } else {
-        setup = { ...setup, rails: [], analyses: setup.analyses.map((analysis) => ({ ...analysis, rails: [] })) };
-        state = { setup, layout: emptyLayout() };
-    }
-    return saveTree(projectId, { record, layout: emptyLayout() }, state);
+    const record = await api.draftSetup(projectId, "dc-drop", name, { commit, seed });
+    if (seed === "blank") return { record, layout: emptyLayout() };
+    return { record, layout: asLayout(await api.readLayout(projectId, record.setup_id)) };
 }

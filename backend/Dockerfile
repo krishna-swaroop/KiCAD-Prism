@@ -55,6 +55,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
        fi \
     && cp target/release/prism-kicad /tmp/prism-kicad
 
+# Only the binary, so CI can cache this stage as one small layer: the builder
+# stage above reruns only when native/ or its toolchain changes.
+FROM --platform=${KICAD_BASE_PLATFORM} scratch AS prism-kicad-bin
+COPY --from=prism-kicad-builder /tmp/prism-kicad /prism-kicad
+
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv-bin
 
 FROM --platform=${KICAD_BASE_PLATFORM} ${KICAD_BASE_IMAGE} AS prism-runtime
@@ -121,20 +126,17 @@ RUN set -eu; \
     /opt/geometer/geometer --version | grep -q 'abi 20260919'
 ENV GEOMETER_EXECUTABLE=/opt/geometer/geometer
 
-# Simulation Studio engines: the prism-sim-studio release pinned in
-# backend/sim-engines.lock.json (tag and sha256 per platform), installed where
-# PRISM_SIM_BIN_DIR points. The release is private, so the build reads a token
-# from the BuildKit secret `prism_sim_release_token`; without one the engines
-# are left out and Simulation Studio (opt-in) cannot run.
+# Simulation Studio engines: the public Prism-Simulation-Studio release pinned in
+# backend/sim-engines.lock.json (tag and sha256 per platform), installed with
+# its licences where PRISM_SIM_BIN_DIR points.
 COPY backend/sim-engines.lock.json /tmp/sim-engines/sim-engines.lock.json
 COPY scripts/fetch_sim_engines.py /tmp/sim-engines/fetch_sim_engines.py
-RUN --mount=type=secret,id=prism_sim_release_token,required=false \
-    case "$(dpkg --print-architecture)" in \
+RUN case "$(dpkg --print-architecture)" in \
       amd64) sim_platform=linux-x64 ;; arm64) sim_platform=linux-arm64 ;; *) sim_platform=unsupported ;; \
     esac \
-    && python3 /tmp/sim-engines/fetch_sim_engines.py --optional \
+    && python3 /tmp/sim-engines/fetch_sim_engines.py \
         --lock /tmp/sim-engines/sim-engines.lock.json --platform "$sim_platform" \
-        --token-file /run/secrets/prism_sim_release_token --dest /opt/prism-sim/bin \
+        --dest /opt/prism-sim/bin \
     && rm -rf /tmp/sim-engines
 
 # Stable on-disk identity for toolchain_digest / live CI. It depends only on the
@@ -155,6 +157,7 @@ RUN UV_NO_CACHE=1 uv python install ${PYTHON_VERSION} \
 ENV PATH="/app/venv/bin:$PATH"
 # glibc gives each thread its own malloc arena and rarely returns their memory;
 # two arenas keep a long-lived API or worker process near its working set.
+# KiCad runs without this cap (kicad_tools.tool_env).
 ENV MALLOC_ARENA_MAX=2
 
 # API, workers and Release Studio share one fully resolved runtime. The uv
@@ -180,7 +183,7 @@ COPY native/contracts/generated/schema /app/native/contracts/generated/schema
 # `prism-kicad artwork --config` reads the native configurations, so Release
 # Studio's bundle path ships them at the path app.release_studio resolves.
 COPY native/src/rs/prism-artwork/configs /app/native/src/rs/prism-artwork/configs
-COPY --from=prism-kicad-builder /tmp/prism-kicad /usr/local/bin/prism-kicad
+COPY --from=prism-kicad-bin /prism-kicad /usr/local/bin/prism-kicad
 COPY --from=remote-provider-panel /panel/dist/remote_provider/ /app/app/static/remote_provider/
 # scripts/ holds the operator CLIs run inside the container (catalog imports,
 # benchmark sessions); nothing at runtime reads it. No file name is shared

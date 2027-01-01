@@ -45,7 +45,7 @@ beforeEach(() => {
   mocked.getSupplyDashboard.mockResolvedValue(dashboardFixture());
   mocked.listSupplyAlerts.mockResolvedValue({ items: [alertFixture({ id: 1, kind: "out_of_stock", severity: "error", mpn: "OOS-1", detail: { stock: 0 } })] });
   mocked.listSupplyParts.mockResolvedValue({ items: [], total: 3, limit: 50, offset: 0, next_offset: null, forecast_state: {} });
-  mocked.getSupplyReviewQueue.mockResolvedValue(reviewQueueFixture({ aliases: [], listings: [], counts: { aliases: 1, unresolved: 2, near: 1 }, manufacturers: [] }));
+  mocked.getSupplyReviewQueue.mockResolvedValue(reviewQueueFixture({ listings: [], counts: { unresolved: 2, near: 1 } }));
 });
 afterEach(cleanup);
 

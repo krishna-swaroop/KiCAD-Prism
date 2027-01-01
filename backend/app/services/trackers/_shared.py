@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from app.services.trackers.contracts import Destination, ForgeUser, IssueDraft
 from app.services.trackers.errors import ProviderError
@@ -131,3 +131,32 @@ def split_scopes(value: Any) -> list[str]:
 def compose_body(draft: IssueDraft) -> str:
     parts = [draft.proseBlock.rstrip(), draft.marker.strip()]
     return "\n\n".join(part for part in parts if part)
+
+
+PRISM_LABEL_PREFIXES = ("severity:", "class:", "board:")
+
+
+def is_prism_managed_label(name: str) -> bool:
+    """True when ``name`` is inside Prism's managed label namespace (D5)."""
+
+    normalized = str(name or "").strip().casefold()
+    return normalized == "prism" or normalized.startswith(PRISM_LABEL_PREFIXES)
+
+
+def merge_prism_labels(remote_labels: Sequence[str], prism_labels: Sequence[str]) -> list[str]:
+    """Preserve non-Prism remote labels while replacing Prism-managed labels (D5)."""
+
+    preserved = [
+        str(label).strip()
+        for label in remote_labels
+        if str(label or "").strip() and not is_prism_managed_label(str(label))
+    ]
+    managed = [str(label).strip() for label in prism_labels if str(label or "").strip()]
+    seen: set[str] = set()
+    merged: list[str] = []
+    for label in [*preserved, *managed]:
+        key = label.casefold()
+        if key not in seen:
+            seen.add(key)
+            merged.append(label)
+    return merged

@@ -271,10 +271,6 @@ def test_label_falls_back_to_the_executable_name():
     assert KiCadInstall("", "/opt/kicad-nightly/kicad").label == "kicad"
 
 
-def test_version_key_orders_numerically():
-    assert kicad_versions._version_key("10.0") > kicad_versions._version_key("9.0")
-
-
 # -- launching with a chosen command --------------------------------------
 
 

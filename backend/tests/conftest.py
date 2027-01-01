@@ -42,6 +42,14 @@ if _WORKER:
     _worker_databases(_WORKER)
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_auto_num_workers(config):
+    """``-n auto`` fits the machine's memory as well as its CPUs; ``-n N`` is unchanged."""
+    from tests.support.workers import machine_workers
+
+    return machine_workers()
+
+
 # ---------------------------------------------------------------------------
 # CI shards (``--shard k/n``): whole test modules, balanced by their recorded duration.
 
@@ -107,3 +115,10 @@ def _application_schema_at_head():
 
     bring_every_schema_to_head()
 
+
+@pytest.fixture(autouse=True)
+def _unpinned_kicad_libraries():
+    yield
+    from app.services import kicad_libraries
+
+    kicad_libraries.unpin()
