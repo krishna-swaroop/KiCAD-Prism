@@ -10,6 +10,7 @@ module.exports = {
             // The one stacking scale. Local overlays inside a view use 10-30;
             // everything that floats over the app uses these names.
             zIndex: {
+                sticky: '10', // headings that stay while their list scrolls
                 rail: '40', // panels sliding over a canvas
                 float: '60', // comment cards pinned over a canvas
                 modal: '100', // dialogs and sheets, with their backdrops

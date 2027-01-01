@@ -41800,6 +41800,30 @@
         "title": "SettledPart",
         "type": "object"
       },
+      "Sheet": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "rows"
+        ],
+        "title": "Sheet",
+        "type": "object"
+      },
       "SheetPdf": {
         "additionalProperties": true,
         "properties": {
@@ -41858,6 +41882,22 @@
           "rows"
         ],
         "title": "SheetRows",
+        "type": "object"
+      },
+      "Sheets": {
+        "properties": {
+          "sheets": {
+            "items": {
+              "$ref": "#/components/schemas/Sheet"
+            },
+            "title": "Sheets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sheets"
+        ],
+        "title": "Sheets",
         "type": "object"
       },
       "SigninStarted": {
@@ -83110,6 +83150,45 @@
           }
         },
         "summary": "Find the systems a board is placed in",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/spreadsheet": {
+      "post": {
+        "description": "The sheets of an Excel file (.xlsx or .xlsm) as rows of text, to import a wire list from. Nothing is stored.",
+        "operationId": "read_spreadsheet",
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sheets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not a readable Excel file (`invalid_spreadsheet`)."
+          },
+          "413": {
+            "description": "The file is too large."
+          }
+        },
+        "summary": "Read a spreadsheet",
         "tags": [
           "systems"
         ]

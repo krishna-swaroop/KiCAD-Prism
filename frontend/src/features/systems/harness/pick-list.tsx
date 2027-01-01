@@ -29,7 +29,7 @@ export function PickList({ label, options, value, clear, modal, children, onPick
             if (event.key === "Enter") { event.preventDefault(); if (shown[active]) onPick(shown[active].value, true); }
             if (event.key === "Tab" && onTab) { event.preventDefault(); onTab(event.shiftKey); }
           }} />
-        <div role="listbox" id={list} aria-label={label} className="max-h-72 overflow-y-auto">
+        <div role="listbox" id={list} aria-label={label} className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-3.5rem))] overflow-y-auto">
           {shown.map((o, i) => (
             <Fragment key={o.value}>
             {o.group && o.group !== shown[i - 1]?.group ? <div role="presentation" className="sticky top-0 bg-popover px-2 pb-0.5 pt-1.5 font-semibold">{o.group}</div> : null}

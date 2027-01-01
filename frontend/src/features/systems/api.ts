@@ -724,6 +724,12 @@ export const readAssembly = (id: string, key: string, signal?: AbortSignal) => f
 export const cutModels = (id: string, key: string, paths: string[]) =>
   fetchJson<{ items: { path: string; model: SystemModel | null; reason: string | null }[] }>(at(id, `/assemblies/${key}/models`), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paths }) }, "Could not read the shapes");
 
+export interface Sheet { name: string; rows: string[][] }
+
+/** The sheets of an Excel file as rows of text. */
+export const readSpreadsheet = async (file: File): Promise<Sheet[]> =>
+  (await fetchJson<{ sheets: Sheet[] }>("/api/systems/spreadsheet", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file }, "Could not read the spreadsheet")).sheets;
+
 /** One thing the 3D view draws. `path` is its ids from the system down; a board's zero is halfway through it. */
 export interface SceneItem extends Pose {
   path: string;

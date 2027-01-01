@@ -136,7 +136,7 @@ export function netsDiffer(h: ViewHarness, a: WireEnd, b: WireEnd): boolean {
 }
 
 /** `C1-12`, `J4 12` or `S1` as a point of the harness. */
-export function parsePoint(h: ViewHarness, text: string): WireEnd | { error: string } {
+export function parsePoint(h: ViewHarness, text: string, pin?: string): WireEnd | { error: string } {
   const wanted = text.trim();
   const named = (name: string) => {
     const needle = name.toLowerCase();
@@ -150,7 +150,7 @@ export function parsePoint(h: ViewHarness, text: string): WireEnd | { error: str
     if (found.length > 1) return { error: `${wanted.slice(0, i)} is ${found.map((f) => designator(f.id)).join(" or ")}` };
     if (!found.length) continue;
     const at = found[0].id;
-    const cavity = wanted.slice(i).replace(/^[\s:./-]+/, "");
+    const cavity = i === wanted.length && pin ? pin : wanted.slice(i).replace(/^[\s:./-]+/, "");
     const end = endOf(h, at);
     const node = nodeOf(h, at);
     if (node?.kind === "splice" || end?.kind === "terminal" || end?.kind === "lead") return cavity ? { error: `${designator(at)} has no pins` } : { at };

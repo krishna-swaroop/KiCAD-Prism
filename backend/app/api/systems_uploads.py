@@ -1,6 +1,7 @@
-"""A model or CAD assembly from a client that sends only JSON, such as an MCP tool.
+"""Files read for a system: a spreadsheet someone imports, and a model or CAD assembly from a client that sends only JSON,
+such as an MCP tool.
 
-It opens a slot, ``PUT``s the file to the slot's signed URL, then names the slot to bring the file in. A client that can
+Such a client opens a slot, ``PUT``s the file to the slot's signed URL, then names the slot to bring the file in. A client that can
 send the file itself posts it to ``/systems/{id}/models`` or ``/systems/{id}/assemblies`` instead.
 """
 
@@ -18,6 +19,7 @@ from app.core import errors
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer
 from app.services.catalog.staged_uploads import StagedUploads
+from app.services.supply import spreadsheet
 from app.systems import assembly as system_assembly, models as system_models
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
@@ -46,6 +48,35 @@ class SystemUploadReceipt(BaseModel):
     uploadId: str
     sizeBytes: int
     sha256: str
+
+
+#: Of an Excel file as sent, and of all in it once unpacked.
+SHEET_MAX_BYTES, SHEET_MAX_UNPACKED = 2 * 2**20, 40 * 2**20
+MOST_SHEETS = 20
+
+
+class Sheet(BaseModel):
+    name: str
+    rows: list[list[str]]
+
+
+class Sheets(BaseModel):
+    sheets: list[Sheet]
+
+
+@router.post("/spreadsheet", response_model=Sheets, summary="Read a spreadsheet",
+             openapi_extra={"requestBody": {"required": True, "content": {
+                 "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+             responses={400: {"description": "Not a readable Excel file (`invalid_spreadsheet`)."}, 413: {"description": "The file is too large."}})
+async def read_spreadsheet(request: Request, _user: AuthenticatedUser = Depends(require_designer)):
+    """The sheets of an Excel file (.xlsx or .xlsm) as rows of text, to import a wire list from. Nothing is stored."""
+    data = b""
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > SHEET_MAX_BYTES:
+            raise errors.BadRequest(f"The file is over {SHEET_MAX_BYTES // 2**20} MiB", status_code=413)
+    found = await run_in_threadpool(spreadsheet.sheet_rows, data, max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS)
+    return {"sheets": [{"name": name, "rows": rows} for name, rows in found]}
 
 
 @router.post("/{system_id}/uploads", response_model=SystemUpload, status_code=201, summary="Open an upload for a CAD file")

@@ -59,6 +59,9 @@ function lettingGoFirst(changes: HarnessChange[], ids: string[]): string[] {
   return out;
 }
 
+/** The most different changes to wires sent one by one; a batch takes 500 ops. */
+export const MOST_SETS = 450;
+
 /** `before` goes ahead of the system's own undo ops, `after` behind them; `gone` is what they take out. */
 export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after: Op[]; gone: string[] } {
   const [before, after, last, gone]: [Op[], Op[], Op[], string[]] = [[], [], [], []];
@@ -82,7 +85,10 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     // Connector ends come and go with the links.
     const linked = (c: HarnessChange) => ["connector", "patch"].includes(((c.before ?? c.after) as HarnessEnd).kind);
     // A bundle or wire that moved is lifted and put back: on the way it could close a loop, or take a pin still in use.
-    const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return /\/(bundles|wires)$/.test(c.list) && !!p && !!q && (text(p.a) !== text(q.a) || text(p.b) !== text(q.b)); };
+    // So are wires of more different changes than one batch has room for.
+    const sets = of("wires").flatMap((c) => (c.before && c.after ? [text(patch(c.after as Fields, c.before as Fields))] : []));
+    const many = new Set(sets).size > MOST_SETS;
+    const ran = (c: HarnessChange) => { const [p, q] = [c.before, c.after] as (Fields | undefined)[]; return /\/(bundles|wires)$/.test(c.list) && !!p && !!q && ((many && c.list.endsWith("/wires")) || text(p.a) !== text(q.a) || text(p.b) !== text(q.b)); };
     const back = (list: HarnessList) => of(list).filter((c) => (c.after === undefined || ran(c)) && !(list === "ends" && linked(c)));
     const out = (list: HarnessList) => of(list).filter((c) => (c.before === undefined || ran(c)) && !(list === "ends" && linked(c)));
     const add = (list: HarnessList) => {
