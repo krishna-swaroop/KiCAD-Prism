@@ -37,6 +37,7 @@ interface RailProps extends Wired {
   onTrace: (start: TraceStart) => void;
   onDelete: (ids: string[]) => void;
   onDeleteHarness: () => void;
+  onCopyHarness: (id: string) => void;
   onOpenLink: (id: string) => void;
   onOpenHarness: (id: string) => void;
   /** The connectors drawn by their part's 3D model, by end, where 3D is in view. */
@@ -66,7 +67,7 @@ export function HarnessRail(props: RailProps) {
     const open = props.missing.filter((m) => m.key === key);
     if (open.length === 1) props.onPin(open[0].a); else if (open.length) props.onSelect([open[0].a.at]);
   };
-  return <HarnessPanel key={harness.id} {...props} id={harness.id} onMissing={toMissing} lengths={props.layout} onDelete={props.onDeleteHarness} onLink={props.onOpenLink} onEnd={(e) => props.onSelect([e.id])} onBundle={(b) => props.onSelect([b])} />;
+  return <HarnessPanel key={harness.id} {...props} id={harness.id} onMissing={toMissing} lengths={props.layout} onCopy={props.onCopyHarness} onDelete={props.onDeleteHarness} onLink={props.onOpenLink} onEnd={(e) => props.onSelect([e.id])} onBundle={(b) => props.onSelect([b])} />;
 }
 
 function ManyPanel({ harness, selected, canEdit, onSelect, onApply, onDelete }: RailProps) {

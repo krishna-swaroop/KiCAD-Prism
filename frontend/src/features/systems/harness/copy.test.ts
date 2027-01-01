@@ -1,0 +1,62 @@
+import { expect, it } from "vitest";
+
+import type { Op, SystemDocument, ViewOccurrence } from "../api";
+import { changesBetween, preview, undoOps } from "../working-copy";
+import { copyOps, notCopied } from "./copy";
+
+const cav = (at: string, cavity: string) => ({ at, cavity });
+const end = (occ: string, subport?: string) => ({ occ, conn: "J1", ...(subport ? { subport } : {}) });
+const unit = (id: string, pins: number, closed: string[] = []) => ({
+  id, name: id, connectors: [{ name: "J1", pins: Array.from({ length: pins }, (_, i) => ({ number: String(i + 1), name: null, type: closed.includes(String(i + 1)) ? "no_connect" : null, net: null })) }],
+}) as unknown as ViewOccurrence;
+const SEEN = [unit("a", 4), unit("b", 4), unit("c", 4), unit("d", 4), unit("small", 1), unit("shut", 4, ["2"])];
+
+const BASE = preview({ occurrences: SEEN.map((o) => ({ id: o.id, name: o.name })) } as unknown as SystemDocument, [
+  { op: "add-subport", id: "sp1", occ: "a", conn: "J1", name: "Fan", pins: ["1", "2"] },
+  { op: "connect", id: "l1", kind: "link", a: end("a", "sp1"), b: end("b"), mapping: { kind: "pin-map", pinMap: { 1: "2", 2: "1" } }, testOnly: true },
+  { op: "add-harness", id: "h1", name: "Fan", links: ["l1"], content: {
+    defaults: { awg: 24 }, ends: [{ id: "c1", kind: "connector", ...end("a"), part: "HSG" }, { id: "c2", kind: "connector", ...end("b") }, { id: "t1", kind: "lead" }],
+    wires: [{ id: "w1", a: cav("c1", "1"), b: cav("c2", "2"), color: "red" }, { id: "w4", a: cav("c1", "2"), b: cav("c2", "1") }],
+    bundles: [{ id: "b1", a: "c1", b: "c2", lengthMm: 250, measured: { tool: "x", design: "y" }, path: [[0, 0, 0], [1, 0, 0]] }],
+  } },
+  { op: "set-layout", items: { "h1/c2": { lx: 50, ly: 0 } } },
+] as Op[]);
+const source = BASE.harnesses![0];
+const copy = (to: [string, string][], document = BASE) => copyOps(document, SEEN, source, "Fan 2", new Map(to));
+const made = (to: [string, string][]) => { const out = copy(to); if ("error" in out) throw new Error(out.error); return out; };
+
+it("makes the harness again on other connectors, with a link of its own", () => {
+  const { id, ops, left } = made([["c1", "c/J1"], ["c2", "d/J1"]]);
+  const after = preview(BASE, ops);
+  const twin = after.harnesses!.find((h) => h.id === id)!;
+  expect(left).toEqual([]);
+  expect(twin.ends!.map((e) => [e.id, e.occ, e.part])).toEqual([["c1", "c", "HSG"], ["c2", "d", undefined], ["t1", undefined, undefined]]);
+  expect(twin.wires).toEqual(source.wires);
+  expect(twin.defaults).toEqual({ awg: 24 });
+  expect(twin.bundles).toEqual([{ id: "b1", a: "c1", b: "c2", lengthMm: 250, estimated: true }]);
+  expect(after.layout![`${id}/c2`]).toEqual({ lx: 50, ly: 0 });
+  const link = after.connections!.find((c) => c.id === twin.links[0].link)!;
+  expect(link).toMatchObject({ a: { occ: "c" }, b: { occ: "d" }, testOnly: true, mapping: { pinMap: { 1: "2", 2: "1" } } });
+  expect(after.subports!.find((s) => s.id === link.a.subport)).toMatchObject({ occ: "c", name: "Fan", pins: ["1", "2"] });
+  expect(after.harnesses![0]).toEqual(source);
+  // One undo takes all of it back.
+  const back = preview(after, undoOps(after, changesBetween(BASE, after))!);
+  expect([back.harnesses, back.connections, back.subports]).toEqual([BASE.harnesses, BASE.connections, BASE.subports]);
+});
+
+it("takes a link that is on the sheet and free", () => {
+  const sheet = preview(BASE, [{ op: "add-subport", id: "sp2", occ: "c", conn: "J1", name: "Fan", pins: ["1", "2"] }, { op: "connect", id: "l2", kind: "link", a: end("c", "sp2"), b: end("d") }]);
+  const out = copy([["c1", "c/J1"], ["c2", "d/J1"]], sheet);
+  expect("ops" in out && out.ops.map((o) => o.op)).toEqual(["add-harness", "set-layout"]);
+});
+
+it("leaves out wires whose pin is not there or is kept unconnected, and says which", () => {
+  expect(made([["c1", "c/J1"], ["c2", "small/J1"]]).left).toEqual(["W1 (C2-2)"]);
+  expect(made([["c1", "c/J1"], ["c2", "shut/J1"]]).left).toEqual(["W1 (C2-2)"]);
+});
+
+it("refuses the connectors a harness already joins, and a harness on a patch connector", () => {
+  expect(copy([["c1", "a/J1"], ["c2", "b/J1"]])).toEqual({ error: "Fan already joins these connectors" });
+  expect(notCopied(source)).toBeNull();
+  expect(notCopied({ ...source, ends: [{ id: "c1", kind: "patch", patch: "pc1", half: "a" }] })).toContain("patch connector");
+});

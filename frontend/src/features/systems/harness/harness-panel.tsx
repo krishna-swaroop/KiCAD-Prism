@@ -1,12 +1,13 @@
 /** A harness in the side panel: its links, its connectors with their housings, its bundles with their lengths, its wire defaults. */
 import { useMemo } from "react";
-import { Maximize2, X } from "lucide-react";
+import { Copy, Maximize2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import { connectionName, type HarnessCad, type Op, type Stretch, type SystemDocument, type SystemView, type ViewBundle, type ViewEnd, type ViewHarness } from "../api";
 import { Figure, Progress } from "../rail-figures";
 import { AddMenu, Between, Head, Issues, Item, Section, State, Title } from "../rail-parts";
+import { notCopied } from "./copy";
 import { setItems, designator, endTitle, unsure } from "./model";
 import { NumberField, PartField, useAdded } from "./fields";
 import { wireOps, type LinkPins } from "./route";
@@ -100,12 +101,13 @@ const EXTRA = { odMm: "Diameter", endAllowanceMm: "Extra per end", bendRatio: "B
 
 export function HarnessPanel(props: Wired & {
   id: string; /** Its lengths are what is being worked on. */ lengths?: boolean; cad?: HarnessCad | null;
-  onOpen?: () => void; /** Goes to what a link still needs. */ onMissing?: (key: string) => void; onDelete: () => void; onLink: (id: string) => void; onEnd: (end: ViewEnd) => void; onBundle?: (id: string) => void;
+  onOpen?: () => void; /** Goes to what a link still needs. */ onMissing?: (key: string) => void; onCopy: (id: string) => void; onDelete: () => void; onLink: (id: string) => void; onEnd: (end: ViewEnd) => void; onBundle?: (id: string) => void;
 }) {
-  const { document, view, model, id, lengths, canEdit, onApply, onOpen, onMissing, onDelete, onLink, onEnd, onBundle } = props;
+  const { document, view, model, id, lengths, canEdit, onApply, onOpen, onMissing, onCopy, onDelete, onLink, onEnd, onBundle } = props;
   const [added, add] = useAdded();
   const own = document.harnesses!.find((h) => h.id === id)!;
   const harness = view.harnesses.find((h) => h.id === id);
+  const uncopied = notCopied(own);
   const defaults = own.defaults ?? {};
   const set = (patch: object) => onApply([{ op: "set-harness", id, defaults: patch }]);
   const relink = (links: Stretch[]) => onApply([{ op: "set-harness", id, links }]);
@@ -123,7 +125,12 @@ export function HarnessPanel(props: Wired & {
   return (
     <>
       <Head type="harness" name={<Title label="Harness name" name={own.name} canEdit={canEdit} onRename={(name) => onApply([{ op: "set-harness", id, name }])} />} note={designator(id)}
-        action={onOpen ? <Button size="sm" variant="outline" onClick={onOpen}><Maximize2 /> Open</Button> : null} onDelete={canEdit ? onDelete : undefined} deleteLabel="Delete harness" />
+        action={(
+          <>
+            {onOpen ? <Button size="sm" variant="outline" onClick={onOpen}><Maximize2 /> Open</Button> : null}
+            {canEdit ? <Button size="icon-sm" variant="ghost" className="text-muted-foreground" title={uncopied ?? "Copy harness"} aria-label="Copy harness" disabled={uncopied !== null} onClick={() => onCopy(id)}><Copy /></Button> : null}
+          </>
+        )} onDelete={canEdit ? onDelete : undefined} deleteLabel="Delete harness" />
       <Figure>
         <Progress rows={[
           { label: "Pins wired", done: strands.reduce((n, r) => n + r.done, 0), of: strands.reduce((n, r) => n + r.strands.length, 0), onNext: openLink && onMissing ? () => onMissing(openLink.key) : undefined },

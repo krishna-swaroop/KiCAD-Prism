@@ -28,6 +28,12 @@ The **Harness** tab has three views of the same harness:
 You can also select **New harness** in the **Harness** tab, then tick links from the sheet
 or choose the connectors to join.
 
+To make the same harness again between other connectors, select **Copy harness** at the
+top of its side panel and choose a connector in place of each one. The copy has its own
+links, wires, parts, lengths and layout, and changing it leaves the first one alone. Prism
+names any wire it left out because the new connector has no such pin, or its board keeps
+the pin unconnected. A harness that ends on a patch connector cannot be copied.
+
 The bars in the side panel show what is left to do: pins wired, housings, contacts and
 lengths. Select a bar to go to the first thing missing.
 
