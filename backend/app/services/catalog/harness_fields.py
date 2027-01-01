@@ -3,7 +3,7 @@
 Housings, contacts, cables and coverings are ordinary ``part`` components.
 Their harness attributes are metadata fields in the ``harness`` group, stored in
 a revision's ``extra_fields`` and seeded as built-in definitions by catalog
-migration 15, so they are versioned and reviewed with the revision. All are
+migrations 15 and 29, so they are versioned and reviewed with the revision. All are
 optional; :func:`harness_facts` reads them the way a system build does.
 """
 
@@ -14,9 +14,10 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 GROUP = "harness"
-ROLES = ("housing", "contact", "cable", "sleeve", "heat-shrink", "tape", "zip-ties", "label", "marker", "wire", "seal")
-#: The roles migration 15 seeded, before single wires and seals.
-FIRST_ROLES = ROLES[:-2]
+#: The roles migration 15 seeded, those migration 27 left, and those there are now (migration 29).
+FIRST_ROLES = ("housing", "contact", "cable", "sleeve", "heat-shrink", "tape", "zip-ties", "label", "marker")
+SECOND_ROLES = (*FIRST_ROLES, "wire", "seal")
+ROLES = (*SECOND_ROLES, "backshell", "terminal", "splice")
 
 
 @dataclass(frozen=True)
@@ -43,9 +44,24 @@ HARNESS_FIELDS: tuple[HarnessField, ...] = (
     HarnessField("harness_diameter_min_mm", "Fits diameter min", "number", "diameterMinMm", unit="mm"),
     HarnessField("harness_diameter_max_mm", "Fits diameter max", "number", "diameterMaxMm", unit="mm"),
     HarnessField("harness_shrink_ratio", "Shrink ratio", "number", "shrinkRatio"),
+    HarnessField("harness_area_min_mm2", "Wire size min", "number", "areaMinMm2", unit="mm²"),
+    HarnessField("harness_area_max_mm2", "Wire size max", "number", "areaMaxMm2", unit="mm²"),
+    HarnessField("harness_strip_mm", "Strip length", "number", "stripMm", unit="mm"),
+    HarnessField("harness_insertion_mm", "Insertion depth", "number", "insertionMm", unit="mm"),
+    HarnessField("harness_entry_mm", "Entry length", "number", "entryMm", unit="mm"),
+    HarnessField("harness_wall_mm", "Wall thickness", "number", "wallMm", unit="mm"),
+    HarnessField("harness_jacket", "Jacket material", "text", "jacket"),
+    HarnessField("harness_voltage_v", "Rated voltage", "number", "voltageV", unit="V"),
+    HarnessField("harness_temperature_min_c", "Temperature min", "number", "temperatureMinC", unit="°C"),
+    HarnessField("harness_temperature_max_c", "Temperature max", "number", "temperatureMaxC", unit="°C"),
+    HarnessField("harness_mass_g_per_m", "Mass per metre", "number", "massGPerM", unit="g/m"),
+    HarnessField("harness_bend_radius_mm", "Bend radius min", "number", "bendRadiusMm", unit="mm"),
+    HarnessField("harness_markings", "Markings", "text", "markings"),
 )
 
 _COUNTS = {"cavities", "conductors"}
+#: Measures that may be zero or less.
+_SIGNED = {"temperatureMinC", "temperatureMaxC"}
 _TRUE = {"1", "true", "yes", "y"}
 _FALSE = {"0", "false", "no", "n"}
 
@@ -55,7 +71,7 @@ def _number(text: str) -> float | None:
         value = float(text)
     except ValueError:
         return None
-    return value if math.isfinite(value) and value >= 0 else None
+    return value if math.isfinite(value) else None
 
 
 def _fact(field: HarnessField, raw: Any) -> Any:
@@ -73,6 +89,8 @@ def _fact(field: HarnessField, raw: Any) -> Any:
             return None
         if field.fact in _COUNTS:
             return int(value) if value.is_integer() and value >= 1 else None
+        if field.fact in _SIGNED:
+            return value
         return value if value > 0 else None
     return text
 
@@ -81,7 +99,8 @@ def harness_facts(extra_fields: Mapping[str, Any]) -> dict[str, Any] | None:
     """The ``harness`` block of a part (§16.2), or None without a valid role.
 
     Blank or unparseable values are left out: a count must be a whole number of
-    at least one, a measure positive, a role one of :data:`ROLES`.
+    at least one, a measure positive (a temperature any number), a role one of
+    :data:`ROLES`.
     """
 
     facts: dict[str, Any] = {}

@@ -38,7 +38,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.services.catalog import system_builder_migration
-from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES
+from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES, SECOND_ROLES
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
 from app.services.catalog.normalization import utc_now_iso
 from app.services.catalog.postgres_projections import (
@@ -481,7 +481,20 @@ def _harness_wire_and_seal_roles(conn: Any) -> None:
     conn.execute(
         "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
         "WHERE id = 'builtin:harness_role' AND enum_values_json = %s",
-        (json.dumps(list(ROLES)), utc_now_iso(), json.dumps(list(FIRST_ROLES))),
+        (json.dumps(list(SECOND_ROLES)), utc_now_iso(), json.dumps(list(FIRST_ROLES))),
+    )
+
+
+def _harness_manufacturing_fields(conn: Any) -> None:
+    """What a workshop needs of a harness part: sizes in mm², lengths, ratings, and three more roles.
+
+    The roles stay as they are where someone has changed the list.
+    """
+    _harness_fields(conn)
+    conn.execute(
+        "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
+        "WHERE id = 'builtin:harness_role' AND enum_values_json = %s",
+        (json.dumps(list(ROLES)), utc_now_iso(), json.dumps(list(SECOND_ROLES))),
     )
 
 
@@ -800,6 +813,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (26, "system_builder", system_builder_migration.migrate),
     (27, "harness_wire_and_seal_roles", _harness_wire_and_seal_roles),
     (28, "device_kind", _device_kind),
+    (29, "harness_manufacturing_fields", _harness_manufacturing_fields),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

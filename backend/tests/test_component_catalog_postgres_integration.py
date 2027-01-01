@@ -28,6 +28,7 @@ from app.services.catalog.preview_files import read_preview  # noqa: E402
 from app.services.catalog.asset_imports import CatalogAssetImports  # noqa: E402
 from app.services.catalog.asset_registry import CatalogAssetRegistry  # noqa: E402
 from app.services.catalog.postgres_runtime import CatalogPostgresConnection, PostgresCatalogRuntime  # noqa: E402
+from app.services.catalog.harness_fields import ROLES, SECOND_ROLES  # noqa: E402
 from app.services.catalog.inventory_csv import CatalogInventoryCsv  # noqa: E402
 from app.services.catalog.preview_pipeline import CatalogPreviewPipeline  # noqa: E402
 from app.services.catalog.preview_renderer import CatalogPreviewRenderer  # noqa: E402
@@ -207,6 +208,8 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         self.assertLessEqual({"heat-shrink", "wire", "seal"}, set(role["enum_values"]))
         self.assertTrue(role["built_in"])
         self.assertEqual(fields["harness_od_mm"]["unit"], "mm")
+        self.assertLessEqual({"backshell", "terminal", "splice"}, set(role["enum_values"]))
+        self.assertEqual((fields["harness_strip_mm"]["type"], fields["harness_strip_mm"]["unit"]), ("number", "mm"))
         exported = Path(self.service.export_kicad_dbl_bundle()["export_root"])
         config = "".join(path.read_text(encoding="utf-8") for path in exported.glob("*.kicad_dbl"))
         self.assertTrue(config)
@@ -1783,6 +1786,38 @@ class ComponentCatalogPostgresIntegrationTests(unittest.TestCase):
         survivor = upgraded.get_component(component["id"])
         self.assertIsNotNone(survivor)
         self.assertEqual(survivor["slug"], component["slug"])
+
+    def test_an_older_catalog_gains_the_harness_manufacturing_fields(self) -> None:
+        """A catalog from before migration 29 gets the new fields and roles; a list of roles someone changed stays."""
+        for before, after in ((list(SECOND_ROLES), list(ROLES)), (["housing", "bracket"], ["housing", "bracket"])):
+            with self.subTest(roles=before):
+                with self.service.connection() as conn:
+                    conn.execute("DELETE FROM catalog_schema_versions WHERE version >= 29")
+                    conn.execute("DELETE FROM catalog_field_definitions WHERE id = 'builtin:harness_strip_mm'")
+                    conn.execute(
+                        "UPDATE catalog_field_definitions SET enum_values_json = %s WHERE id = 'builtin:harness_role'",
+                        (json.dumps(before),),
+                    )
+                    conn.commit()
+                ComponentCatalogPostgresService(
+                    store_root=Path(self.tempdir.name) / "components",
+                    database_url=CATALOG_URL,
+                ).initialize()
+                with self.service.connection() as conn:
+                    rows = {
+                        row["id"]: row["enum_values_json"]
+                        for row in conn.execute(
+                            "SELECT id, enum_values_json FROM catalog_field_definitions "
+                            "WHERE id IN ('builtin:harness_strip_mm', 'builtin:harness_role')"
+                        ).fetchall()
+                    }
+                    conn.execute(
+                        "UPDATE catalog_field_definitions SET enum_values_json = %s WHERE id = 'builtin:harness_role'",
+                        (json.dumps(list(ROLES)),),
+                    )
+                    conn.commit()
+                self.assertIn("builtin:harness_strip_mm", rows)
+                self.assertEqual(json.loads(rows["builtin:harness_role"]), after)
 
     def test_repeated_startup_does_not_rewrite_widened_columns(self) -> None:
         """Replaying the column widening rewrites whole tables for nothing."""
