@@ -132,7 +132,7 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
 
     canon = parts._known_keys(conn).get  # noqa: SLF001
     own = any(sold_as(spelling, part.manufacturer_name, canon) for spelling in leader["spellings"]) and _written(part.manufacturer_name)
-    target, maker = part.manufacturer_id, part.manufacturer_name
+    target = part.manufacturer_id
     if not own:
         if _held(conn, part, leader):
             return "conflict"
@@ -160,6 +160,8 @@ def _apply(conn, part: parts.PartRecord, clusters: list[dict[str, Any]], leader:
                     "UPDATE supply_listings SET match_state = 'near', match_reason = %s, matched_by = %s WHERE id = %s AND match_state NOT IN ('manual', 'rejected')",
                     ("same part number, different maker", actor, row["id"]),
                 )
+    # The name Prism keeps, not the one listed: a joint name holds both makers.
+    maker = conn.execute("SELECT name FROM supply_manufacturers WHERE id = %s", (target,)).fetchone()["name"]
     for spelling in leader["spellings"]:
         # Who sells the maker's parts today is not a spelling of the maker, nor the other way round.
         if same_maker(spelling, maker) or not (successor(spelling, maker) or successor(maker, spelling)):

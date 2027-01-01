@@ -226,25 +226,33 @@ class StoredListingTests(unittest.TestCase):
 
     def test_a_part_added_later_takes_the_listing_of_its_own_number(self) -> None:
         for maker in ("Linear Technology", "Analog Devices"):
-            for undone in (False, True):
-                with self.subTest(maker=maker, undone=undone):
-                    self.setUp()
-                    listing = ("s", "LT3045EDD#PBF", "Analog Devices Inc.")
-                    with self.store.connection() as conn:
-                        (bare,) = self.library(conn, (maker, "LT3045EDD"))
-                    self.search(bare, listing)
-                    self.assertEqual(self.holders(), {"s": (bare, "exact")})
-                    if undone and maker == "Analog Devices":
-                        from app.services.supply.discovery import reject_listing
+            with self.subTest(maker=maker):
+                self.setUp()
+                listing = ("s", "LT3045EDD#PBF", "Analog Devices Inc.")
+                with self.store.connection() as conn:
+                    (bare,) = self.library(conn, (maker, "LT3045EDD"))
+                self.search(bare, listing)
+                self.assertEqual(self.holders(), {"s": (bare, "exact")})
+                with self.store.connection() as conn:
+                    (own,) = self.library(conn, (maker, "LT3045EDD#PBF"))
+                for part in (own, bare, own, bare):
+                    self.search(part, listing)
+                    self.resort()
+                self.assertEqual(self.holders(), {"s": (own, "exact")})
 
-                        with self.store.connection() as conn:
-                            reject_listing(conn, conn.execute("SELECT id FROM supply_listings").fetchone()["id"], "qa@example.com")
-                    with self.store.connection() as conn:
-                        (own,) = self.library(conn, (maker, "LT3045EDD#PBF"))
-                    for part in (own, bare, own, bare):
-                        self.search(part, listing)
-                        self.resort()
-                    self.assertEqual(self.holders(), {"s": (own, "exact")})
+    def test_a_rejected_listing_stays_rejected_whichever_part_is_searched(self) -> None:
+        from app.services.supply.discovery import reject_listing
+
+        listing = ("s", "N1", "Analog Devices Inc./Maxim Integrated")
+        with self.store.connection() as conn:
+            maxim, analog = self.library(conn, ("Maxim Integrated", "N1"), ("Analog Devices", "N1"))
+        self.search(maxim, listing)
+        with self.store.connection() as conn:
+            reject_listing(conn, conn.execute("SELECT id FROM supply_listings").fetchone()["id"], "qa@example.com")
+        for part in (analog, maxim, analog):
+            self.search(part, listing)
+            self.resort()
+        self.assertEqual(self.holders(), {"s": (maxim, "rejected")})
 
     def test_a_number_a_person_also_gave_the_part_is_theirs(self) -> None:
         from app.services.supply import parts
@@ -326,6 +334,17 @@ class StoredListingTests(unittest.TestCase):
             self.assertEqual(settle.settle_part(conn, part), "settled")
             keys = {row["alias_key"] for row in conn.execute("SELECT alias_key FROM supply_part_spellings").fetchall()}
         self.assertNotIn("analog devices", keys)
+
+    def test_a_joint_name_settles_a_part_without_teaching_the_successors_name(self) -> None:
+        from app.services.supply import parts
+
+        with self.store.connection() as conn:
+            parts.ensure_manufacturer(conn, "Maxim Integrated", "ana@example.com")
+            (part,) = self.unwritten(conn, "N1")
+        self.search(part, ("s1", "N1", "Analog Devices Inc./Maxim Integrated"), ("s2", "N1", "Analog Devices Inc./Maxim Integrated"), ("s3", "N1", "Analog Devices"))
+        with self.store.connection() as conn:
+            self.assertEqual(parts.get_part(conn, part).manufacturer_name, "Maxim Integrated")
+            self.assertNotIn("analog devices", {row["alias_key"] for row in conn.execute("SELECT alias_key FROM supply_part_spellings").fetchall()})
 
     def test_of_two_parts_a_listing_could_follow_from_the_first_keeps_it(self) -> None:
         with self.store.connection() as conn:

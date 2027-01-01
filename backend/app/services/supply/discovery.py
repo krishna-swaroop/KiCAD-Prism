@@ -226,9 +226,7 @@ class DiscoveryService:
             return state
         current = existing["match_state"]
         elsewhere = existing["part_id"] not in (None, part_id)
-        # Rejected for one part, a listing is still free for the part whose own maker and number it names.
-        sticky = current in _STICKY and not (current == REJECTED and elsewhere and state == EXACT and reason not in claims.INDIRECT)
-        keep = sticky or (current == EXACT and state != EXACT)
+        keep = current in _STICKY or (current == EXACT and state != EXACT)
         # A listing waiting for review stays a candidate for the first part it was
         # found for, so searching for another part does not keep moving it.
         if current in _WAITING and state in _WAITING and elsewhere:
