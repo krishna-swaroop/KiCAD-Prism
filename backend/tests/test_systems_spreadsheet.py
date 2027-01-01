@@ -49,17 +49,21 @@ class SpreadsheetTests(unittest.TestCase):
         with patch.object(spreadsheet, "_MOST_ROWS", 2):
             found = self.read(book(Log=[["x"]] * 3, Wires=[["From", "To"], ["C1-1", "C2-1"]])).json()
             self.assertEqual([sheet["name"] for sheet in found["sheets"]], ["Wires"])
-            self.assertEqual(self.read(book(Log=[["x"]] * 3)).json()["detail"], "Log has more than 2 rows.")
+            self.assertEqual(self.read(book(Log=[["x"]] * 3)).json()["detail"], "Log is too large. One sheet holds at most 2 rows.")
         with patch.object(spreadsheet, "_MOST_TEXT", 10):
             self.assertEqual(self.read(book(A=[["x" * 11]])).status_code, 400)
+            found = self.read(book(Log=[["x" * 11]], Wires=[["From", "To"]])).json()
+            self.assertEqual([sheet["name"] for sheet in found["sheets"]], ["Wires"])
 
     def test_a_cell_far_out_costs_nothing(self) -> None:
         made = Workbook()
         made.active.append(["From", "To"])
+        made.active.cell(30, 1, " ")
         made.active.cell(1_048_576, 16_384, "far")
         out = io.BytesIO()
         made.save(out)
-        self.assertEqual(self.read(out.getvalue()).status_code, 400)
+        self.assertEqual(self.read(out.getvalue()).json()["sheets"][0]["rows"], [["From", "To"]])
+        self.assertEqual(spreadsheet.first_sheet_rows(out.getvalue(), max_bytes=10**6, max_unpacked=10**8), [["From", "To"]])
 
     def test_what_cannot_be_read_says_why(self) -> None:
         refused = self.read(b"From,To")

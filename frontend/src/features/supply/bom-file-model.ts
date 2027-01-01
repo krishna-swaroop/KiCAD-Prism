@@ -17,7 +17,7 @@ const GUESSES: Record<Role, readonly string[]> = {
   references: ["references", "reference", "designator", "designators", "refs", "ref"],
 };
 
-/** Rows of a delimited file, quotes and doubled quotes honoured. The delimiter is the one the first line uses most. */
+/** Rows of a delimited file, quotes and doubled quotes honoured where a cell starts with one: `12"` is a length. The delimiter is the one the first line uses most. */
 export function parseTable(text: string): string[][] {
   const source = text.replace(/^\uFEFF/, "");
   const firstLine = source.split(/\r?\n/, 1)[0] ?? "";
@@ -32,7 +32,7 @@ export function parseTable(text: string): string[][] {
       if (char === '"' && source[index + 1] === '"') { cell += '"'; index += 1; }
       else if (char === '"') quoted = false;
       else cell += char;
-    } else if (char === '"') quoted = true;
+    } else if (char === '"' && !cell.trim()) { quoted = true; cell = ""; }
     else if (char === delimiter) { row.push(cell); cell = ""; }
     else if (char === "\n" || char === "\r") {
       if (char === "\r" && source[index + 1] === "\n") index += 1;

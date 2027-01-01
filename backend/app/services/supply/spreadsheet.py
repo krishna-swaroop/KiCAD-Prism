@@ -40,20 +40,26 @@ _MOST_ROWS, _MOST_COLUMNS, _MOST_TEXT = 20_000, 256, 8_000_000
 
 
 def _rows(sheet: Any, left: list[int]) -> list[list[str]] | None:
-    """The sheet's rows as text, taking their length from ``left``; None when there are too many."""
-    out, width = [], 0
+    """The sheet's rows that hold any text, taking its length from ``left``; None, and nothing taken, when it is too much.
+    Nothing is looked for beyond a gap as long as the longest sheet: one formatted cell can be a million rows down."""
+    out, width, room, gap = [], 0, left[0], 0
     columns = min(sheet.max_column or _MOST_COLUMNS, _MOST_COLUMNS)
-    for number, cells in enumerate(sheet.iter_rows(values_only=True, max_row=_MOST_ROWS + 1, max_col=columns), 1):
-        if number > _MOST_ROWS:
+    for cells in sheet.iter_rows(values_only=True, max_col=columns):
+        row = [_text(cell) for cell in cells] if any(cell is not None for cell in cells) else []
+        used = max((at for at, cell in enumerate(row, 1) if cell.strip()), default=0)
+        if not used:
+            gap += 1
+            if gap > _MOST_ROWS:
+                break
+            continue
+        gap, width = 0, max(width, used)
+        left[0] -= sum(map(len, row))
+        out.append(row[:used])
+        # A row is as long as the longest, which counts too.
+        if len(out) > _MOST_ROWS or left[0] < 0 or len(out) * width > _MOST_TEXT:
+            left[0] = room
             return None
-        row = [_text(cell) for cell in cells]
-        left[0] -= sum(map(len, row)) + len(row)
-        if left[0] < 0:
-            raise SpreadsheetError("The spreadsheet holds too much text.")
-        if used := max((at for at, cell in enumerate(row, 1) if cell.strip()), default=0):
-            out.append(row)
-            width = max(width, used)
-    return [row[:width] for row in out]
+    return [row + [""] * (width - len(row)) for row in out]
 
 
 def first_sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int) -> list[list[str]]:
@@ -62,7 +68,7 @@ def first_sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int) -> list[
 
 
 def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -> list[tuple[str, list[list[str]]]]:
-    """The first ``sheets`` sheets by name, each with its non-blank rows, every cell as text. One with too many rows is left
+    """The first ``sheets`` sheets by name, each with its non-blank rows, every cell as text. One that is too large is left
     out, unless they all have."""
     from openpyxl import load_workbook
 
@@ -80,7 +86,7 @@ def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -
                 raise SpreadsheetError("The spreadsheet has no sheet with cells.")
             found = [(title, rows) for title, rows in read if rows is not None]
             if not found:
-                raise SpreadsheetError(f"{read[0][0]} has more than {_MOST_ROWS:,} rows.")
+                raise SpreadsheetError(f"{read[0][0]} is too large. One sheet holds at most {_MOST_ROWS:,} rows.")
         finally:
             book.close()
     except SpreadsheetError:
