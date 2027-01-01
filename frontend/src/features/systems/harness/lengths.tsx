@@ -42,7 +42,7 @@ function source(term: LengthTerm | undefined, at: string): string {
 
 function Line({ label, children, field, strong }: { label: ReactNode; children?: ReactNode; field: ReactNode; strong?: boolean }) {
   return (
-    <div className={cn("grid min-h-8 grid-cols-[6rem_minmax(0,1fr)_6.5rem] items-center gap-x-2 text-xs", strong && "mt-1 border-t pt-1 font-medium")}>
+    <div className={cn("grid min-h-8 grid-cols-[6rem_minmax(0,1fr)_5.75rem] items-center gap-x-2 text-xs", strong && "mt-1 border-t pt-1 font-medium")}>
       <span className={cn("truncate", !strong && "text-muted-foreground")}>{label}</span>
       <span className="min-w-0 truncate">{children}</span>
       {field}
@@ -117,7 +117,12 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
   const lacks = !typed && SIDES.some((side) => ADDED.some((t) => wire.lengths[side][t]?.missing && wire[side].lengths?.[key(t)] === undefined));
   const sum = !typed && wire.route.length > 0;
   return (
-    <Section title="Cut length" action={canEdit && offered.length ? <AddMenu label="Add a length" choices={offered} onAdd={add} /> : null}>
+    <Section title="Cut length" action={(
+      <span className="flex items-center gap-1">
+        {lacks ? <Badge variant="warning">Not in the catalog</Badge> : null}
+        {canEdit && offered.length ? <AddMenu label="Add a length" choices={offered} onAdd={add} /> : null}
+      </span>
+    )}>
       <div data-fields>
         {sum ? <Line label="Bundles" field={<span className="pl-2.5 tabular-nums">{wire.lengths.bundlesMm === null ? "—" : `${mm(wire.lengths.bundlesMm)} mm`}</span>}><span className="font-mono text-muted-foreground">{wire.route.map(designator).join(" ")}</span></Line> : null}
         {typed ? null : SIDES.map((side) => (ADDED.some((t) => has(side, t)) ? (
@@ -129,9 +134,7 @@ export function CutLengthSection({ harness, wire, canEdit, onApply }: { harness:
         <Line strong={!typed} label="Cut to" field={(
           <NumberField bare label="Cut length" unit="mm" value={wire.lengthMm} missing="No length" inherited={wire.cutMm === null ? undefined : mm(wire.cutMm)} disabled={!canEdit}
             onSave={(lengthMm) => onApply([setItems(harness, "wires", [wire.id], { lengthMm })])} />
-        )}>
-          {lacks ? <Badge variant="warning">Not in the catalog</Badge> : null}
-        </Line>
+        )} />
         {SIDES.map((side) => line(side, "strip", `Strip ${pointName(wire[side])}`))}
       </div>
     </Section>
