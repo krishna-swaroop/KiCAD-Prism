@@ -27,7 +27,7 @@ from app.services.catalog.metadata_normalization import (
     normalize_metadata,
 )
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
-from app.services.catalog.normalization import json_loads, slugify, utc_now_iso
+from app.services.catalog.normalization import canonical_json, json_loads, slugify, utc_now_iso
 from app.services.catalog.revision_finalization import CatalogRevisionFinalizer
 from app.services.catalog.revision_kernel import REVISION_MANIFEST_A3, CatalogRevisionKernel
 from app.services.catalog.runtime import CatalogRuntime
@@ -139,7 +139,7 @@ def merge_metadata_patch(
         if key in updates:
             merged[column] = str(updates[key] or "")
     if "extra_fields" in updates:
-        merged["extra_fields"] = dict(updates["extra_fields"] or {})
+        merged["extra_fields"] = harness_parts.with_role(revision, dict(updates["extra_fields"] or {}))
     return normalize_metadata(merged)
 
 
@@ -619,32 +619,50 @@ class CatalogComponentWriter:
         actor: str,
         change_summary: str,
         expected_revision_id: str,
-    ) -> str:
+        expected_manifest_hash: str,
+    ) -> bool:
         """Give a part the wires it is bought with and the harness role they stand for, or take them away.
 
-        Returns "" when it has these already, otherwise the new revision.
+        A draft that is being worked on changes in place, so that trying things out makes no
+        revisions; any other revision gets a new one after it. As a draft keeps its id, the hash
+        says whether it is still the one that was read. False when the part has these wires already.
         """
+        # Identity first, then the component, as every writer that checks the identity does.
+        _, head = self._revision_kernel.active_revision_row(conn, component_id, released=False)
+        if head:
+            self._catalog_locks.lock_component_identity(conn, str(head["manufacturer"] or ""), str(head["mpn"] or ""))
         self._catalog_locks.lock_component_for_mutation(conn, component_id)
         component, revision = self._revision_kernel.active_revision_row(conn, component_id, released=False)
         if not component or not revision or not int(component["is_active"] or 0) or str(component["kind"]) != "part":
             raise NotFound("Component not found")
         if str(revision["id"]) != expected_revision_id:
             raise revision_conflict(component_id=component_id, current_revision_id=str(revision["id"]))
+        if str(revision["manifest_hash"] or "") != expected_manifest_hash:
+            raise revision_conflict(component_id=component_id, current_revision_id=str(revision["id"]))
         if harness_parts.pinout_of(revision) == pinout:
-            return ""
+            return False
         role = {} if pinout is None else {"harness_role": harness_parts.pinout_role(pinout)}
-        metadata = merge_metadata_patch(component, revision, {"extra_fields": {**json_loads(revision.get("extra_fields"), {}), **role}})
+        extra_fields = {**json_loads(revision.get("extra_fields"), {}), **role}
+        metadata = merge_metadata_patch(component, {**revision, "interface_json": "{}"}, {"extra_fields": extra_fields})
+        interface = {} if pinout is None else {"pinout": pinout}
+        fields = {"extra_fields": canonical_json(metadata["extra_fields"]), "search_document": metadata_search_document(metadata)} if role else {}
+        if self._finalizer.amend_draft(
+            conn, component_id=component_id, revision=revision, changes={"interface_json": canonical_json(interface), **fields},
+            actor=actor, details={"change_summary": change_summary},
+        ):
+            conn.execute("UPDATE components SET updated_at = %s WHERE id = %s", (utc_now_iso(), component_id))
+            return True
         _, revision_id = self.upsert_metadata_row(
             conn, runtime, component_id=component_id, metadata=metadata, now=utc_now_iso(), existing_component_id=component_id,
             actor=actor, change_summary=change_summary, expected_revision_id=expected_revision_id, finalize_revision=False,
             change_kind="edit", keep_record=False,
         )
-        self._revision_kernel.write_interface(conn, revision_id, {} if pinout is None else {"pinout": pinout})
+        self._revision_kernel.write_interface(conn, revision_id, interface)
         self._finalizer.finalize_revision(
             conn, runtime, component_id=component_id, revision_id=revision_id, event_type="revision.created",
             actor=actor, details={"change_kind": "edit", "change_summary": change_summary},
         )
-        return revision_id
+        return True
 
     def update_metadata(
         self,

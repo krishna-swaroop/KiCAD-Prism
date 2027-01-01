@@ -33,7 +33,7 @@ export function HarnessPartOverview({ component, type, historical, canMutate, on
   const facts = factsOf(component.extra_fields);
   const rows = rowsOf(type);
   const [editing, setEditing] = useState(false);
-  const related = useServerState(historical ? null : ["catalog", "component", component.id, "harness-part", component.revision_id], (signal) => readHarnessPart(component.id, signal));
+  const related = useServerState(historical ? null : ["catalog", "component", component.id, "harness-part", component.manifest_hash], (signal) => readHarnessPart(component.id, signal));
   const model = component.assets.find((asset) => asset.asset_type === "3dmodel");
   const goesWith = related.data?.goesWith ?? [];
   const edit = canMutate ? <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button> : undefined;

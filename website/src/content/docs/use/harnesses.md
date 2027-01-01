@@ -204,8 +204,8 @@ wires from a pinout in the catalog, which you enter once per part:
 2. Enter the length.
 3. Add each wire's pin, color and size. A cable's wire also has the pin at its other end. You can
    paste rows from a spreadsheet into a **Pin** field, with the columns in the order shown.
-4. Select **Save**. The pinout is in a new revision of the part, which goes through review and release
-   like any other change.
+4. Select **Save**. While the part is **Open** or **In progress**, its revision keeps your changes. Once it was
+   in review or released, the first change starts a new revision, which goes through review and release.
 
 Choosing the part in a harness gives its wires the part's colors and sizes. It does not draw
 wires: connect them as usual.

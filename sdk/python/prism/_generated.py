@@ -5694,6 +5694,7 @@ class PinoutRequest(TypedDict, total=False):
     """The whole pinout. Without wires the part has none."""
     change_summary: str
     lengthMm: float | None
+    manifest_hash: str
     wires: list[PinoutWire]
 
 

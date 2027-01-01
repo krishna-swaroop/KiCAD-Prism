@@ -31,6 +31,7 @@ LISTS = ("contacts", "seals")
 SINGLES = ("housing", "plug", "backshell")
 FIELDS = ("name", "default", *SINGLES, *LISTS)
 MAX_WIRES = 500
+ROLE_FIXED = "Delete the pinout before changing the harness role"
 WIRE_FIELDS = ("pin", "to", "color", "stripe", "awg", "mm2")
 
 
@@ -175,7 +176,7 @@ def with_role(revision: Mapping[str, Any], extra_fields: Mapping[str, str]) -> d
         return dict(extra_fields)
     role = pinout_role(pinout)
     if extra_fields.get("harness_role") not in (None, "", role):
-        raise ValueError("Delete the pinout before changing the harness role")
+        raise ValueError(ROLE_FIXED)
     return {**extra_fields, "harness_role": role}
 
 
@@ -202,4 +203,4 @@ def engine_sets(conn: Any, component_ids: Iterable[str]) -> dict[str, list[dict[
     return {str(row["component_id"]): sorted(_read(row["part_sets"]), key=lambda s: not s.get("default")) for row in rows}
 
 
-__all__ = ["Changed", "engine_pinouts", "engine_sets", "part_sets", "pinout_of", "pinout_role", "set_part_sets", "validate_pinout", "validate_sets", "with_role"]
+__all__ = ["ROLE_FIXED", "Changed", "engine_pinouts", "engine_sets", "part_sets", "pinout_of", "pinout_role", "set_part_sets", "validate_pinout", "validate_sets", "with_role"]

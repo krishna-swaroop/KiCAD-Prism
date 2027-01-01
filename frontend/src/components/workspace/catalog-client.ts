@@ -262,9 +262,10 @@ export function readPinout(componentId: string, signal?: AbortSignal) {
   return fetchJson<Pinout>(`${component(componentId)}/pinout`, withSignal(signal));
 }
 
-/** Replaces it whole in a new revision, which takes the harness role it stands for. */
-export function savePinout(componentId: string, { lengthMm, wires }: Pinout, revisionId: string) {
-  return fetchJson<CatalogComponent>(`${component(componentId)}/pinout`, guarded(componentId, revisionId, { method: "PUT", body: JSON.stringify({ lengthMm: lengthMm ?? null, wires }) }));
+/** Replaces it whole, in the draft being worked on or in a new one, which takes the harness role it stands for. A draft keeps its id
+ *  while its pinout changes, so `over` has the hash too. */
+export function savePinout(componentId: string, { lengthMm, wires }: Pinout, over: Pick<CatalogComponent, "revision_id" | "manifest_hash">) {
+  return fetchJson<CatalogComponent>(`${component(componentId)}/pinout`, guarded(componentId, over.revision_id, { method: "PUT", body: JSON.stringify({ lengthMm: lengthMm ?? null, wires, manifest_hash: over.manifest_hash }) }));
 }
 
 /** The STEP models of the current revision, or of `revisionId` (a revision a system pins). */

@@ -32990,6 +32990,12 @@
             "description": "How long the wires are, mm",
             "title": "Lengthmm"
           },
+          "manifest_hash": {
+            "description": "Of the revision it was written from. A draft keeps its id while its pinout changes",
+            "maxLength": 100,
+            "title": "Manifest Hash",
+            "type": "string"
+          },
           "wires": {
             "items": {
               "$ref": "#/components/schemas/PinoutWire"
@@ -32999,7 +33005,8 @@
           }
         },
         "required": [
-          "wires"
+          "wires",
+          "manifest_hash"
         ],
         "title": "PinoutRequest",
         "type": "object"
@@ -58039,7 +58046,7 @@
         ]
       },
       "put": {
-        "description": "Makes a new draft revision, unless nothing changed, whose harness role is ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
+        "description": "A revision that is Open or In progress, and was never reviewed or released, changes in place; after any other a new\ndraft is made. Its harness role becomes ``pre-wired-connector``, or\n``ready-made-cable`` when the wires have a pin at both ends. ``If-Match`` names the revision it was written from.",
         "operationId": "write_pinout",
         "parameters": [
           {

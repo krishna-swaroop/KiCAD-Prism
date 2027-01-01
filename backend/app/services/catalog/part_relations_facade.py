@@ -132,13 +132,15 @@ class CatalogPartRelationsFacade:
             found = harness_parts.engine_pinouts(conn, [component_id]).get(component_id)
             return {"lengthMm": None, "wires": [], **(found or {})}
 
-    def write_pinout(self, component_id: str, pinout: dict[str, Any] | None, *, actor: str, change_summary: str, expected_revision_id: str) -> None:
-        """Replace the wires the part is bought with in a new revision; nothing happens when they are the same."""
+    def write_pinout(self, component_id: str, pinout: dict[str, Any] | None, *, actor: str, change_summary: str, expected_revision_id: str,
+                     expected_manifest_hash: str) -> None:
+        """Replace the wires the part is bought with, in the draft being worked on or a new one; nothing happens when they are the same."""
         checked = harness_parts.validate_pinout(pinout)
         self._initialize()
         with self._connect() as conn:
             if self._component_writer.write_pinout(
-                    conn, self._runtime, component_id, checked, actor=actor, change_summary=change_summary, expected_revision_id=expected_revision_id):
+                    conn, self._runtime, component_id, checked, actor=actor, change_summary=change_summary, expected_revision_id=expected_revision_id,
+                    expected_manifest_hash=expected_manifest_hash):
                 conn.commit()
 
     def search_harness_parts(self, **filters: Any) -> dict[str, Any]:

@@ -85,8 +85,9 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         pigtail = self._part("TAIL")
         self._part("RESISTOR")
         self.assertEqual(self._names(), {"PIN", "PIN-BIG", "HSG"})
+        before = self.service.get_component(pigtail)
         self.relations.write_pinout(pigtail, {"lengthMm": 300, "wires": [{"pin": "1", "awg": 28}, {"pin": "2", "awg": 28}]}, actor=AUTHOR,
-                                    change_summary="Pinout", expected_revision_id=self.service.get_component(pigtail)["revision_id"])
+                                    change_summary="Pinout", expected_revision_id=before["revision_id"], expected_manifest_hash=before["manifest_hash"])
         self.assertEqual(self._names(kind="contact"), {"PIN", "PIN-BIG"})
         self.assertEqual(self._names(size="30 AWG"), {"PIN"})
         self.assertEqual(self._names(size="28 AWG"), {"PIN", "TAIL"})
@@ -132,7 +133,8 @@ class HarnessCatalogStoreTest(unittest.TestCase):
     def test_a_released_pinout_changes_only_with_a_review(self) -> None:
         part = self._part("TAIL", role="pre-wired-connector")
         write = lambda pinout: self.relations.write_pinout(  # noqa: E731
-            part, pinout, actor=AUTHOR, change_summary="Pinout", expected_revision_id=self.service.get_component(part)["revision_id"])
+            part, pinout, actor=AUTHOR, change_summary="Pinout", expected_revision_id=(head := self.service.get_component(part))["revision_id"],
+            expected_manifest_hash=head["manifest_hash"])
         write({"wires": [{"pin": "1", "color": "red"}]})
         released = self._release(part)
         write({"wires": [{"pin": "1", "color": "blue"}]})

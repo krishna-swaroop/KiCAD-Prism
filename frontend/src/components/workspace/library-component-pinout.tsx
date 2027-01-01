@@ -141,12 +141,12 @@ export function PinoutPanel({ component, canMutate, kind, pins = 1, onSaved }: {
   kind?: PinoutKind;
   /** How many pins it has, for a new pinout. */
   pins?: number;
-  /** It is in a new revision. */
+  /** It is in the part's current revision. */
   onSaved: () => void;
 }) {
   const data = pinoutOf(component);
-  // What is being edited, as it was, and the revision a save goes over.
-  const [editing, setEditing] = useState<{ page: Pinout; over: string } | null>(null);
+  // What is being edited, as it was, and the part as a save goes over it.
+  const [editing, setEditing] = useState<{ page: Pinout; over: CatalogComponent } | null>(null);
   if (!canMutate && !data.wires.length) return null;
   const save = async (pinout: Pinout) => {
     try {
@@ -157,14 +157,14 @@ export function PinoutPanel({ component, canMutate, kind, pins = 1, onSaved }: {
       const there = error instanceof ApiHttpError && error.isStale ? await getComponent(component.id).catch(() => null) : null;
       if (there) {
         // What was typed stays, and the next save is over what is there now.
-        setEditing({ ...editing!, over: there.revision_id });
+        setEditing({ ...editing!, over: there });
         toast.error(`${there.created_by || "Someone else"} changed this part. Save again to replace its pinout.`);
       } else toast.error(error instanceof Error ? error.message : "Could not save the pinout");
     }
   };
   return (
     <PanelCard title="Pinout" action={canMutate && !editing ? (
-      <Button size="sm" variant="outline" aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing({ page: data, over: component.revision_id })}>{data.wires.length ? <><Pencil /> Edit</> : <><Plus /> Add</>}</Button>
+      <Button size="sm" variant="outline" aria-label={data.wires.length ? "Edit the pinout" : "Add a pinout"} onClick={() => setEditing({ page: data, over: component })}>{data.wires.length ? <><Pencil /> Edit</> : <><Plus /> Add</>}</Button>
     ) : null}>
       {editing ? <Editor page={editing.page} kind={kind} pins={pins} onSave={save} onCancel={() => setEditing(null)} /> : data.wires.length ? (
         <>

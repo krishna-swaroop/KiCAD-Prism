@@ -11,7 +11,7 @@ vi.mock("./catalog-client", async (original) => ({ ...(await original<typeof cli
 
 const onSaved = vi.fn();
 const show = (pinout: object, canMutate = true) => {
-  render(<PinoutPanel component={{ id: "p1", revision_id: "r1", interface: "wires" in pinout ? { pinout } : {} } as unknown as CatalogComponent} canMutate={canMutate} onSaved={onSaved} />);
+  render(<PinoutPanel component={{ id: "p1", revision_id: "r1", manifest_hash: "h1", interface: "wires" in pinout ? { pinout } : {} } as unknown as CatalogComponent} canMutate={canMutate} onSaved={onSaved} />);
 };
 const type = (label: string, value: string, at = 0) => { const field = screen.getByRole("textbox", { name: label === "Length" ? label : `${label} of wire ${at + 1}` }); fireEvent.change(field, { target: { value } }); fireEvent.blur(field); };
 beforeEach(() => { onSaved.mockReset(); vi.mocked(client.savePinout).mockReset(); vi.mocked(client.savePinout).mockResolvedValue({} as CatalogComponent); });
@@ -24,7 +24,7 @@ it("saves the wires typed, numbered on, all at once", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Add a wire" }));
   expect(client.savePinout).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(client.savePinout).toHaveBeenCalledWith(expect.any(String), { lengthMm: 300, wires: [{ pin: "1", awg: 28, mm2: null }, { pin: "2", awg: 28, mm2: null }] }, "r1"));
+  await waitFor(() => expect(client.savePinout).toHaveBeenCalledWith(expect.any(String), { lengthMm: 300, wires: [{ pin: "1", awg: 28, mm2: null }, { pin: "2", awg: 28, mm2: null }] }, expect.objectContaining({ revision_id: "r1", manifest_hash: "h1" })));
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
 });
 
@@ -60,14 +60,14 @@ it("keeps what was typed when someone else changed the part, and then saves over
   fireEvent.click(await screen.findByRole("button", { name: "Edit the pinout" }));
   type("Length", "500");
   vi.mocked(client.savePinout).mockRejectedValueOnce(new ApiHttpError(412, "Changed"));
-  vi.mocked(client.getComponent).mockResolvedValue({ revision_id: "r2", created_by: "them" } as CatalogComponent);
+  vi.mocked(client.getComponent).mockResolvedValue({ revision_id: "r1", manifest_hash: "h2", created_by: "them" } as CatalogComponent);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.getComponent).toHaveBeenCalled());
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
   expect(onSaved).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
-  expect(vi.mocked(client.savePinout).mock.calls.map((c) => [c[1].lengthMm, c[2]])).toEqual([[500, "r1"], [500, "r2"]]);
+  expect(vi.mocked(client.savePinout).mock.calls.map((c) => [c[1].lengthMm, c[2].manifest_hash])).toEqual([[500, "h1"], [500, "h2"]]);
 });
 
 it("reads rows from a spreadsheet", () => {

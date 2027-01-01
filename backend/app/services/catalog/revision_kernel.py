@@ -123,10 +123,12 @@ class CatalogRevisionKernel:
             (f"audit_head:{component_id}", event_hash),
         )
 
-    def revision_manifest_hash(self, conn: Any, revision_id: str) -> str:
+    def revision_manifest_hash(self, conn: Any, revision_id: str, changes: dict[str, Any] | None = None) -> str:
+        """The hash of what the revision holds, or would hold with ``changes`` to its columns."""
         revision = self.revision_row(conn, revision_id)
         if not revision:
             return ""
+        revision = {**revision, **(changes or {})}
         excluded = {
             "id",
             "component_id",

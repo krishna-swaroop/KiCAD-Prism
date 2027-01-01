@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from app.services.catalog import harness_parts
 from app.services.catalog.field_rules import CONTEXT_BULK, field_error, is_field_required
 from app.services.catalog.harness_fields import harness_facts
 from app.services.catalog.normalization import json_loads as _json_loads
@@ -101,6 +102,10 @@ class CatalogMetadataBatchStaging:
                 required_error = field_error(field, resulting, context=CONTEXT_BULK, identity_kind=identity_kind)
                 if required_error:
                     errors.append(f"{field['label']}: {required_error}")
+            role = normalized_patch.get("harness_role")
+            pinout = harness_parts.pinout_of(component)
+            if role is not None and pinout and role != harness_parts.pinout_role(pinout):
+                errors.append(harness_parts.ROLE_FIXED)
             target_manufacturer = normalized_patch.get("manufacturer", str(component["manufacturer"] or ""))
             target_mpn = normalized_patch.get("mpn", str(component["mpn"] or ""))
             target_name = normalized_patch.get("name", str(component["name"] or ""))
