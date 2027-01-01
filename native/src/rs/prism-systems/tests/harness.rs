@@ -1814,3 +1814,135 @@ fn the_part_sets_of_what_an_end_mates_are_offered_until_it_has_parts() {
         assert!(offered(&chosen).is_null(), "{given}");
     }
 }
+
+#[test]
+fn a_fuse_joins_a_link_s_pins_and_parts_two_nets() {
+    let through = |kind: &str| {
+        done(
+            &wired(),
+            &json!([
+                add("nodes", &json!([{ "kind": kind }])),
+                set(
+                    "wires",
+                    &json!(["w1"]),
+                    &json!({ "b": cav(if kind == "fuse" { "f1" } else { "r1" }, "1") })
+                ),
+                add(
+                    "wires",
+                    &json!([{ "a": cav(if kind == "fuse" { "f1" } else { "r1" }, "2"), "b": cav("c2", "1") }])
+                )
+            ]),
+        )
+    };
+    assert_eq!(said(&through("resistor"), "harness.link-unwired").len(), 1);
+    let fused = through("fuse");
+    assert!(said(&fused, "harness.link-unwired").is_empty());
+    let harness = &view(&fused).harnesses[0];
+    let wire = |id: &str| {
+        harness
+            .wires
+            .iter()
+            .find(|w| w.item.id == id)
+            .expect("it is there")
+    };
+    assert_ne!(wire("w1").net, wire("w5").net);
+    assert_eq!(harness.continuity.parts.len(), 1);
+}
+
+#[test]
+fn a_fuse_hides_no_voltage_and_no_ground() {
+    // +12V on C1-1, through two fuses to a ground pin of C2.
+    let doc = done(
+        &base(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "part": "RATED" } },
+            add("nodes", &json!([{ "kind": "fuse" }, { "kind": "fuse" }])),
+            add(
+                "wires",
+                &json!([{ "a": cav("c1", "1"), "b": cav("f1", "1") }, { "a": cav("f1", "2"), "b": cav("f2", "1") },
+                        { "a": cav("f2", "2"), "b": cav("c2", "2") }])
+            )
+        ]),
+    );
+    assert_eq!(
+        said(&doc, "harness.wire-voltage"),
+        ["W1, W2, W3: RATED is rated for 10 V, the net is at 12 V"]
+    );
+    assert_eq!(said(&doc, "electrical.ground").len(), 1);
+}
+
+#[test]
+fn only_a_fuse_has_a_fuse() {
+    let nodes = |kind: &str| json!([add("nodes", &json!([{ "kind": kind, "fuse": "FUSE" }]))]);
+    assert_eq!(refused(&base(), &nodes("resistor")).0, "invalid");
+    assert!(refused(&base(), &nodes("relay")).1.ends_with("diode, fuse"));
+}
+
+#[test]
+fn fuses_and_other_parts_are_bought_and_change_nothing_else() {
+    let bare = done(
+        &wired(),
+        &json!([add(
+            "bundles",
+            &json!([{ "a": "c1", "b": "c2", "lengthMm": 50 }])
+        )]),
+    );
+    let doc = done(
+        &bare,
+        &json!([
+            add(
+                "nodes",
+                &json!([{ "kind": "fuse", "part": "HOLDER", "fuse": "FUSE", "value": "3 A" }, { "kind": "fuse" }])
+            ),
+            set(
+                "bundles",
+                &json!(["b1"]),
+                &json!({ "parts": [{ "part": "CLIP", "quantity": 3 }, { "part": "FERRITE" }] })
+            ),
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "parts": [{ "part": "CLIP" }, {}] })
+            )
+        ]),
+    );
+    let found = view(&doc);
+    let lines: Vec<(&str, Option<&str>, usize)> = found.harnesses[0]
+        .bom
+        .iter()
+        .filter(|l| ["fuse", "fuse holder", "other"].contains(&l.kind.as_str()))
+        .map(|l| (l.kind.as_str(), l.mpn.as_deref(), l.quantity))
+        .collect();
+    let mut sorted = lines.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        sorted,
+        [
+            ("fuse", None, 1),
+            ("fuse", Some("FUSE"), 1),
+            ("fuse holder", Some("HOLDER"), 1),
+            ("other", None, 1),
+            ("other", Some("CLIP"), 4),
+            ("other", Some("FERRITE"), 1)
+        ]
+    );
+    let unlisted = said(&doc, "harness.part-unresolved").join(" ");
+    for mpn in ["HOLDER", "FUSE", "CLIP", "FERRITE"] {
+        assert!(unlisted.contains(mpn), "{mpn} in {unlisted}");
+    }
+    let (was, now) = (view(&bare), view(&doc));
+    assert_eq!(was.harnesses[0].wires, now.harnesses[0].wires);
+    assert_eq!(
+        was.harnesses[0].bundles[0].diameter_mm,
+        now.harnesses[0].bundles[0].diameter_mm
+    );
+    let (reason, _) = refused(
+        &bare,
+        &json!([set(
+            "bundles",
+            &json!(["b1"]),
+            &json!({ "parts": [{ "part": "CLIP", "quantity": 0 }] })
+        )]),
+    );
+    assert_eq!(reason, "invalid");
+}

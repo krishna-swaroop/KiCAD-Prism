@@ -1,6 +1,6 @@
 /** Inputs of the harness rail. Each saves when it is left; empty takes the value away and shows what is inherited. */
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
-import { Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 
 import { AsyncSearchPicker } from "@/components/workspace/async-search-picker";
 import { listComponents } from "@/components/workspace/catalog-client";
@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 import { cn } from "@/lib/utils";
 
-import type { Fitting, ViewPart } from "../api";
+import type { Fitting, OtherPart, ViewPart } from "../api";
 import { AddMenu, Row, Section } from "../rail-parts";
 import { WIRE_COLOURS, readNumber, readSize, sizeText } from "./model";
 import { WireSwatch } from "./wire-table";
@@ -258,6 +258,30 @@ export function Coverings({ kinds, values, disabled, cut, onSave }: { kinds: str
     </Section>
   );
 }
+
+/** Ferrites, clips and whatever else is bought with an end or a bundle. */
+export function OtherParts({ values, disabled, onSave }: { values: OtherPart[]; disabled: boolean; onSave: (values: OtherPart[] | null) => void }) {
+  if (disabled && !values.length) return null;
+  const save = (next: OtherPart[]) => onSave(next.length ? next : null);
+  const put = (i: number, value: OtherPart) => save(values.map((p, j) => (j === i ? value : p)));
+  return (
+    <Section title="Other parts" action={disabled ? null : <AddPart onAdd={() => save([...values, {}])} />}>
+      <div data-fields>
+        {values.map((p, i) => (
+          <Removable key={`${i}/${p.part ?? ""}`} what={p.part ?? "part"} disabled={disabled} onRemove={() => save(values.filter((_, j) => j !== i))}>
+            <div className="grid min-h-8 grid-cols-[minmax(0,1fr)_4rem] items-center gap-x-1">
+              <PartField bare label={`Other part ${i + 1}`} missing="Not chosen" value={p.part} disabled={disabled} onSave={(part) => put(i, { ...(part ? { part } : {}), ...(p.quantity ? { quantity: p.quantity } : {}) })} />
+              <NumberField bare whole min={1} max={1000} label={`Quantity of ${p.part ?? `part ${i + 1}`}`} unit="×" value={p.quantity ?? 1} disabled={disabled}
+                onSave={(quantity) => put(i, { ...(p.part ? { part: p.part } : {}), ...(quantity && quantity > 1 ? { quantity } : {}) })} />
+            </div>
+          </Removable>
+        ))}
+      </div>
+    </Section>
+  );
+}
+
+const AddPart = ({ onAdd }: { onAdd: () => void }) => <Button size="icon-xs" variant="ghost" title="Add a part" aria-label="Add a part" onClick={onAdd}><Plus /></Button>;
 
 /** Fields that stay away until they are added or have a value. */
 export function useAdded(): [(key: string) => boolean, (key: string) => void] {

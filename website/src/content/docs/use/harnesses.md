@@ -60,7 +60,10 @@ Then set the details:
 - **Twist.** Select two or more wires, then **Twist**.
 - **Cable.** Select the wires that are its cores, then **Cable**. A cable can have a
   shield.
-- **Splice, resistor or diode.** Select a wire, open **Insert** and choose one.
+- **Splice, resistor, diode or fuse.** Select a wire, open **Insert** and choose one. A fuse
+  takes the part number of the fuse and, if it has one, of its holder.
+- **Other parts.** Select a bundle or connector and choose **+** beside **Other parts** to add
+  a ferrite, a clip or anything else you buy for it. These only go on the parts list.
 
 Prism checks that every contact, terminal and splice takes its wires, from the sizes in
 the catalog. It compares conductor areas, so a wire in mm² is checked against a contact

@@ -47,6 +47,7 @@ fn sane(field: &str, value: &Value) -> Step {
             let ok = match field {
                 "awg" => (-3.0..=50.0).contains(&n),
                 "mm2" => n > 0.0 && n <= 1000.0,
+                "quantity" => (1.0..=1000.0).contains(&n),
                 "lengthMm" | "endAllowanceMm" | "stripMm" | "insertionMm" | "entryMm"
                 | "extraMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
@@ -316,7 +317,7 @@ fn letters(list: &str, item: &Map<String, Value>) -> Step<&'static str> {
         },
         "nodes" => serde_json::from_value::<NodeKind>(kind)
             .map(NodeKind::letters)
-            .map_err(|_| bad("branch, splice, resistor, diode")),
+            .map_err(|_| bad("branch, splice, resistor, diode, fuse")),
         "cables" => serde_json::from_value::<CableKind>(kind)
             .map(CableKind::letters)
             .map_err(|_| bad("cable, twist")),

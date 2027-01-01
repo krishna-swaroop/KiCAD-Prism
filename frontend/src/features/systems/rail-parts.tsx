@@ -50,7 +50,7 @@ const TYPES = {
   mate: ["Mate", Unplug, "link"], link: ["Link", Link2, "link"], suggestion: ["Suggested mate", Unplug, "link"], net: ["Net", Network, "link"],
   harness: ["Harness", Cable, "harness"], harnesses: ["Wiring", Cable, "harness"], patch: ["Patch connector", Unplug, "harness"], end: ["Connector", Plug, "harness"], terminal: ["Terminal", Plug, "harness"], lead: ["Flying lead", Plug, "harness"], wire: ["Wire", Spline, "harness"],
   cable: ["Cable", Cable, "harness"], twist: ["Twisted wires", Spline, "harness"], bundle: ["Bundle", Spline, "harness"], branch: ["Branch", GitFork, "harness"], splice: ["Splice", Merge, "harness"],
-  resistor: ["Resistor", Component, "harness"], diode: ["Diode", Component, "harness"], section: ["Section", Group, "plain"], model: ["Model", FileBox, "plain"], several: ["Selection", Layers, "plain"],
+  resistor: ["Resistor", Component, "harness"], diode: ["Diode", Component, "harness"], fuse: ["Fuse", Component, "harness"], section: ["Section", Group, "plain"], model: ["Model", FileBox, "plain"], several: ["Selection", Layers, "plain"],
 } satisfies Record<string, [string, LucideIcon, keyof typeof TINT]>;
 export type PanelType = keyof typeof TYPES;
 

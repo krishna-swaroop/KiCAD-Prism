@@ -252,7 +252,9 @@ def _shape(pen: _Pen, place: _Place, girth: float) -> None:
     if kind == "branch":
         return
     pen.box(-16, -7, 32, 14, width=0.4)
-    bars = {"splice": ((-7, 0.3), (7, 0.3)), "resistor": ((-8, 0.6), (-2, 0.6), (8, 0.6)), "diode": ((9, 0.9),)}[kind]
+    bars = {"splice": ((-7, 0.3), (7, 0.3)), "resistor": ((-8, 0.6), (-2, 0.6), (8, 0.6)), "diode": ((9, 0.9),), "fuse": ()}[kind]
+    if kind == "fuse":
+        pen.path((-16, 0), (16, 0), width=0.4)
     for x, width in bars:
         pen.path((x, -7), (x, 7), width=width)
 
@@ -479,6 +481,11 @@ def _table(title: str, columns: Sequence[tuple[str, float]], rows: Sequence[Sequ
                  rows=tuple(tuple(row[i] for i in kept) for row in cells), max_cell_lines=40)
 
 
+def _others(item: Mapping[str, Any]) -> list[str]:
+    """Ferrites, clips and the like, as printed."""
+    return [f"{p['quantity']} × {p['part']}" if p.get("quantity", 1) > 1 else p["part"] for p in item.get("parts") or [] if p.get("part")]
+
+
 def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
     out, names = [], outputs.place_names(h)
     for end in outputs.in_order(h["ends"]):
@@ -487,7 +494,7 @@ def _connector_tables(h: Mapping[str, Any]) -> list[Table]:
         printed = [(r["pin"] if r["pin"] != p.get("pin") else "", r.get("signal") or r["net"] or "", r.get("wire") or r["status"],
                     r.get("awg"), r.get("mm2"), _color(r), f"{r['to']} {r['to_pin']}".strip() if r.get("to") else "", number(r.get("strip_mm")),
                     *(r[k] and r[k] + ("*" if k in r["not_checked"] else "") for k in ("contact", "seal")), r["plug"]) for p, r in zip([{}, *rows], rows)]
-        fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []]
+        fitted = [" ".join(filter(None, (_title_case(a["kind"]), a.get("part")))) for a in end.get("accessories") or []] + _others(end)
         name = names[end["id"]] or _title_case(end["kind"])
         title = "  ".join(filter(None, (end["designator"], name, end.get("part") or outputs.FINISHES.get(end.get("finish") or "") or "No housing chosen", *fitted)))
         out.append(_table(title, (("PIN", 13), ("SIGNAL", 36), ("WIRE", 15), ("AWG", 9), ("MM²", 9), ("COLOR", 20), ("TO", 20), ("STRIP MM", 15), ("CONTACT", 26),
@@ -502,7 +509,7 @@ def _inner_table(h: Mapping[str, Any]) -> list[Table]:
             continue
         on = [w["designator"] + (f" ({side['cavity'].upper()})" if side.get("cavity") else "")
               for w in h["wires"] for side in (w["a"], w["b"]) if side["at"] == node["id"]]
-        rows.append((node["designator"], _title_case(node["kind"]), node.get("value"), node.get("part"), " ".join(on),
+        rows.append((node["designator"], _title_case(node["kind"]), node.get("value"), " ".join(filter(None, (node.get("part"), node.get("fuse")))), " ".join(on),
                      ", ".join(" ".join(filter(None, (_title_case(c["kind"]), c.get("part")))) for c in node.get("coverings") or [])))
     return [_table("INSIDE THE HARNESS", (("ITEM", 14), ("KIND", 20), ("VALUE", 24), ("PART", 34), ("WIRES", 60), ("COVERING", 40)), rows)] if rows else []
 
@@ -532,10 +539,10 @@ def _bundle_table(h: Mapping[str, Any]) -> list[Table]:
     called = outputs.designators(h)
     rows = [(b["designator"], b.get("label"), called[b["a"]], called[b["b"]], number(b.get("lengthMm")) or "Unknown", _length_source(b),
              len(b["wires"]), number(b.get("diameterMm")), number(b.get("minBendMm")),
-             ", ".join(" ".join(filter(None, (_title_case(c["kind"]), c.get("part"), f"{number(c['lengthMm'])} mm" if c.get("lengthMm") else "")))
-                       for c in b.get("coverings") or [])) for b in h["bundles"]]
+             ", ".join([*(" ".join(filter(None, (_title_case(c["kind"]), c.get("part"), f"{number(c['lengthMm'])} mm" if c.get("lengthMm") else "")))
+                         for c in b.get("coverings") or []), *_others(b)])) for b in h["bundles"]]
     return [_table("BUNDLES", (("BUNDLE", 16), ("NAME", 24), ("FROM", 14), ("TO", 14), ("LENGTH MM", 20), ("SOURCE", 20), ("WIRES", 13), ("DIA MM", 15),
-                               ("MIN BEND MM", 23), ("COVERING", 50)), rows)] if rows else []
+                               ("MIN BEND MM", 23), ("COVERING AND PARTS", 50)), rows)] if rows else []
 
 
 def _cable_table(h: Mapping[str, Any]) -> list[Table]:

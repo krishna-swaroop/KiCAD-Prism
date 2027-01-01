@@ -3,14 +3,14 @@
  * becomes a harness of its own, every wire goes on through one pin, shields go shell to shell, and cables and twists
  * go on past it as their own. Taking it out joins the two again.
  */
-import { freeName, nextId, usedIds, type DocumentHarness, type DocumentPatch, type HarnessEnd, type HarnessList, type Op, type SystemDocument, type Through, type ViewBundle, type ViewHarness, type ViewWire, type Wire, type WireEnd } from "../api";
+import { freeName, nextId, usedIds, type DocumentHarness, type DocumentPatch, type HarnessEnd, type HarnessList, type Op, type SystemDocument, type Through, type ViewBundle, type ViewHarness, type ViewWire, type Wire, type WireEnd, type OtherPart } from "../api";
 import { preview } from "../working-copy";
 import { HARNESS_LISTS, numberer } from "./edits";
 import { tidy } from "./formboard";
 import type { Point } from "./geometry";
 import { places } from "./layout-model";
 import { designator, items, pointName, removeItems, setItems } from "./model";
-import { guessed, halves, sum, together } from "./runs";
+import { allParts, guessed, halves, sum, together } from "./runs";
 import { endsOf, linkOf, sameStretch, stretch } from "./stretches";
 
 /** The least room in the layout from a half to what is next to it, so its bundle can be seen. */
@@ -109,12 +109,15 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     return { near: { ...wire, [outer]: at(view, "near") } as Wire, far: { ...wire, [inner]: at(view, "far") } as Wire };
   });
 
+  // A fuse joins its sides, as a splice does.
+  const fuses = h.nodes.filter((n) => n.kind === "fuse").map((n): [string, string] => [placeOf({ at: n.id, cavity: "1" }), placeOf({ at: n.id, cavity: "2" })]);
   // Each link's pins take the patch pin their wire has; those with no wire yet take the next.
-  const joined = groups(h.wires.filter((w) => !cut.includes(w) && w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
+  const meets = (wires: ViewWire[]) => groups([...wires.filter((w) => w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]), ...fuses]);
+  const joined = meets(h.wires.filter((w) => !cut.includes(w)));
   const pins: NonNullable<DocumentPatch["pins"]> = {};
   // A link nobody mapped joins what its wires do. They are about to be cut, so it takes that as its mapping.
   const mappings: Op[] = [];
-  const met = groups(h.wires.filter((w) => w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
+  const met = meets(h.wires);
   for (const s of crossing) {
     const [a, b] = endsOf(document, h, s) as [ViewHarness["ends"][number], ViewHarness["ends"][number]];
     const link = linkOf(document, s.link)!;
@@ -150,7 +153,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ends: [...(own.ends ?? []).filter((e) => isFar(e.id)).map(bare), { id: ends.far, kind: "patch", patch, half: "b" }],
     nodes: (own.nodes ?? []).filter((n) => isFar(n.id)).map(bare),
     cables: (own.cables ?? []).filter((c) => uses(farWires).has(c.id)).map(bare),
-    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
+    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, parts: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
     wires: farWires.sort((p, q) => Number(p.id.slice(1)) - Number(q.id.slice(1))),
   };
   const moved = (["ends", "nodes", "bundles"] as const).flatMap((list) => (content[list] ?? []).map((x) => x.id));
@@ -251,6 +254,8 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const names = new Map<string, string>();
   const kept = new Set((own.ends ?? []).map((e) => e.id));
   const sets: Op[] = [];
+  /** Other parts that ends of this harness take over. */
+  const more = new Map<string, OtherPart[]>();
   const add = Object.fromEntries(HARNESS_LISTS.map((list) => [list, [] as object[]])) as Record<HarnessList, object[]>;
   for (const e of far?.h.ends ?? []) {
     if (e.id === far!.end.id) continue;
@@ -258,7 +263,8 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
     const same = after.ends?.find((x) => (occ ? x.occ === occ && x.conn === conn : other && x.patch === other && x.half === half));
     names.set(id, same?.id ?? next("ends", kind));
     if (!same) add.ends.push({ ...bare(rest), id: names.get(id), kind });
-    else if (!kept.has(same.id) && Object.keys(rest).length) sets.push(setItems(ref, "ends", [same.id], bare(rest)));
+    else if (kept.has(same.id)) { if (rest.parts) more.set(same.id, allParts(same, rest)!); }
+    else if (Object.keys(rest).length) sets.push(setItems(ref, "ends", [same.id], bare(rest)));
   }
   for (const n of far?.h.nodes ?? []) { names.set(n.id, next("nodes", n.kind)); add.nodes.push({ ...bare(n), id: names.get(n.id) }); }
 
@@ -294,8 +300,13 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const outward = (b: { a: string; b: string }, end: string) => (b.a === end ? b.b : b.a);
   const one = here.length === 1 && there.length === 1 ? bare({
     ...here[0], measured: undefined, estimated: guessed(here[0].estimated || there[0].estimated).estimated, path: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
-    lengthMm: sum(here[0].lengthMm, there[0].lengthMm), coverings: together(here[0], there[0]),
+    lengthMm: sum(here[0].lengthMm, there[0].lengthMm), coverings: together(here[0], there[0]), parts: allParts(here[0], there[0]),
   }) : null;
+  // What was bought with a bundle that goes on nowhere stays with a connector.
+  const stray = one ? undefined : allParts(...here, ...there);
+  const others = (own.ends ?? []).filter((e) => e.id !== near.end.id);
+  const takes = stray && (others.find((e) => here.some((b) => outward(b, near.end.id) === e.id)) ?? others[0]);
+  if (takes) more.set(takes.id, allParts({ parts: more.get(takes.id) ?? takes.parts }, { parts: stray })!);
   for (const b of far?.h.bundles ?? []) {
     if (there.includes(b)) continue;
     names.set(b.id, next("bundles"));
@@ -308,6 +319,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   if (one && turn !== undefined) layout[`${own.id}/${one.id}`] = { turn: here[0].b === near.end.id ? turn : tidy(turn + 180) };
   ops.push(
     ...sets,
+    ...[...more].map(([id, parts]) => setItems(ref, "ends", [id], { parts })),
     ...(["ends", "nodes", "cables", "bundles"] as const).flatMap((list) => (add[list].length ? [items(ref, list, add[list])] : [])),
     ...(one ? [{ ...items(ref, "bundles", [one]), restore: true }] : []),
     ...(back.length ? [{ ...items(ref, "wires", back), restore: true }] : []),

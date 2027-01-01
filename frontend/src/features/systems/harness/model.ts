@@ -3,7 +3,7 @@ import {
   spelt, type EndKind, type EndPin, type Finish, type HarnessEnd, type HarnessList, type NodeKind, type Op, type SystemDocument, type ViewEnd, type ViewHarness, type ViewNode, type ViewWire, type WireEnd,
 } from "../api";
 import { numberer } from "./edits";
-import { sum, together } from "./runs";
+import { allParts, sum, together } from "./runs";
 
 /** Insulation colours, as they look on the wire. */
 export const WIRE_COLOURS: Record<string, string> = {
@@ -12,10 +12,12 @@ export const WIRE_COLOURS: Record<string, string> = {
 };
 
 export const COVERINGS = ["braid", "heat-shrink", "sleeve", "tape", "boot"];
-export const NODE_NAMES: Record<NodeKind, string> = { branch: "Branch", splice: "Splice", resistor: "Resistor", diode: "Diode" };
+export const NODE_NAMES: Record<NodeKind, string> = { branch: "Branch", splice: "Splice", resistor: "Resistor", diode: "Diode", fuse: "Fuse" };
 const END_NAMES: Record<EndKind, string> = { connector: "Connector", patch: "Patch connector", terminal: "Terminal", lead: "Flying lead" };
 /** The sides a wire can take on a two-ended part. */
-export const SIDES: Partial<Record<NodeKind, [string, string]>> = { resistor: ["1", "2"], diode: ["a", "k"] };
+export const SIDES: Partial<Record<NodeKind, [string, string]>> = { resistor: ["1", "2"], diode: ["a", "k"], fuse: ["1", "2"] };
+/** What can be put into a wire. */
+export const INSERTS = ["splice", "resistor", "diode", "fuse"] as const;
 
 export const designator = (id: string) => id.toUpperCase();
 /** A pin as people read it. One of a board they may not see comes as a token. */
@@ -175,7 +177,7 @@ export function ungroupOps(h: ViewHarness, kind: "cable" | "twist", ids: string[
 }
 
 /** A splice or part put into `wire`, which is cut there and goes on as a new one. Without a wire, it stands alone. */
-export function insertOps(document: SystemDocument, h: ViewHarness, what: "splice" | "resistor" | "diode", wires: ViewWire[]): { ops: Op[]; id: string; /** The new wire past it, when the cable or twist does not go on with it. */ outside?: string } {
+export function insertOps(document: SystemDocument, h: ViewHarness, what: (typeof INSERTS)[number], wires: ViewWire[]): { ops: Op[]; id: string; /** The new wire past it, when the cable or twist does not go on with it. */ outside?: string } {
   const next = numberer(document, h.id);
   const cut = (wire: ViewWire, near: WireEnd, far: WireEnd) => {
     const { awg, mm2, part, odMm, color, stripe, note, b } = wire;
@@ -221,14 +223,16 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
     wires = wires.filter((w) => w !== drop).map((w) => (w === keep ? joined : w));
   }
   const dropped = new Set(of("bundles"));
-  let bundles = h.bundles.filter((b) => !dropped.has(b.id)).map(({ id, a, b, lengthMm, coverings }) => ({ id, a, b, lengthMm, coverings }));
+  let bundles = h.bundles.filter((b) => !dropped.has(b.id)).map(({ id, a, b, lengthMm, coverings, parts }) => ({ id, a, b, lengthMm, coverings, parts }));
   for (const id of holders) {
     const here = bundles.filter((b) => b.a === id || b.b === id);
     if (here.length === 0) continue;
     const fold = here.map((b) => ({ b, to: b.a === id ? b.b : b.a })).find(({ to }) => nodeOf(h, to)?.kind === "branch" && !picked.has(to));
     if (here.length > 2 && fold && nodeOf(h, id)?.kind === "branch") {
+      const first = here.find((b) => b !== fold.b);
       bundles = bundles.filter((b) => b !== fold.b).map((b) => (here.includes(b) ? {
         ...b, [b.a === id ? "a" : "b"]: fold.to, lengthMm: b.lengthMm !== undefined && fold.b.lengthMm !== undefined ? b.lengthMm + fold.b.lengthMm : undefined,
+        parts: b === first ? allParts(b, fold.b) : b.parts,
       } : b));
       dropped.add(fold.b.id);
       continue;
@@ -237,7 +241,7 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
     const [keep, drop] = here;
     if (drop) {
       const far = drop.a === id ? drop.b : drop.a;
-      const joined = { ...keep, [keep.a === id ? "a" : "b"]: far, lengthMm: sum(keep.lengthMm, drop.lengthMm), coverings: together(keep, drop) };
+      const joined = { ...keep, [keep.a === id ? "a" : "b"]: far, lengthMm: sum(keep.lengthMm, drop.lengthMm), coverings: together(keep, drop), parts: allParts(keep, drop) };
       bundles = bundles.map((b) => (b === keep ? joined : b));
     }
     dropped.add((drop ?? keep).id);
@@ -251,7 +255,7 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
   }
   for (const b of bundles) {
     const was = h.bundles.find((x) => x.id === b.id)!;
-    if (was.a !== b.a || was.b !== b.b) ops.push(setItems(h, "bundles", [b.id], { a: b.a, b: b.b, lengthMm: b.lengthMm ?? null, coverings: b.coverings ?? null }));
+    if (was.a !== b.a || was.b !== b.b) ops.push(setItems(h, "bundles", [b.id], { a: b.a, b: b.b, lengthMm: b.lengthMm ?? null, coverings: b.coverings ?? null, ...(b.parts || was.parts ? { parts: b.parts ?? null } : {}) }));
   }
   const cables = of("cables");
   const inside = (key: "cable" | "twist") => h.wires.filter((w) => !gone.has(w.id) && cables.includes(w[key] ?? "")).map((w) => w.id);

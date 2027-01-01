@@ -154,7 +154,14 @@ pub fn derive(
     let mut wiring = harness::wiring(&cx);
     mates::from_wires(&cx, &mut wiring, &mut connections);
     let nets = nets::nets(&union, &mut connections);
-    let mut harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
+    let mut fused = harness::through_fuses(&cx, &union);
+    let mut harnesses = harness::harnesses(
+        &cx,
+        (&mut union, &mut fused),
+        &mut wiring,
+        &nets,
+        &mut findings,
+    );
     patches::progress(&cx, &mut wiring, &mut connections);
     let patches = patches::patches(&cx, &mut findings);
     let bom = harness::system_bom(&harnesses, patches::parts(&cx, &mut findings));
@@ -175,7 +182,8 @@ pub fn derive(
     }
     let exports = exports::exports(&cx, union, &seats, &mut findings);
     board_safety_findings(&cx, &mut findings);
-    electrical::check(&cx, sources, &nets, &harnesses, &mut findings);
+    let live = electrical::across_fuses(&nets, &mut fused);
+    electrical::check(&cx, sources, &live, &harnesses, &mut findings);
     parts::unresolved(&cx, &mut findings);
     let subport_suggestions = subports::suggestions(&cx);
     let suggestions = suggestions::suggestions(&cx);
@@ -224,7 +232,9 @@ pub(crate) fn derive_for_trace(
     let mut wiring = harness::wiring(&cx);
     mates::from_wires(&cx, &mut wiring, &mut connections);
     let nets = nets::nets(&union, &mut connections);
-    let harnesses = harness::harnesses(&cx, &mut union, &mut wiring, &nets, &mut findings);
+    let mut fused = harness::through_fuses(&cx, &union);
+    let unions = (&mut union, &mut fused);
+    let harnesses = harness::harnesses(&cx, unions, &mut wiring, &nets, &mut findings);
     patches::progress(&cx, &mut wiring, &mut connections);
     let patches = patches::patches(&cx, &mut findings);
     let seats = seat::Seats::new(&cx, &[]);

@@ -2,7 +2,7 @@
 
 use super::out::{BomItem, BomLine, BomUse, EndOut, HarnessOut, SystemBomLine, WireOut};
 use super::{Shared, Work};
-use crate::harness::{EndKind, Finish, Fitting, NodeKind, designator};
+use crate::harness::{EndKind, Extra, Finish, Fitting, NodeKind, designator};
 
 struct Bom<'a> {
     work: &'a Work<'a>,
@@ -13,6 +13,7 @@ struct Bom<'a> {
 #[derive(Clone, Copy)]
 enum Amount {
     Each,
+    Many(usize),
     Cut(Option<f64>),
 }
 
@@ -49,9 +50,9 @@ impl Bom<'_> {
             }
         };
         let line = &mut self.lines[at];
-        line.quantity += 1;
+        line.quantity += if let Amount::Many(n) = amount { n } else { 1 };
         match amount {
-            Amount::Each => {}
+            Amount::Each | Amount::Many(_) => {}
             Amount::Cut(None) => line.unknown_lengths += 1,
             Amount::Cut(Some(mm)) => {
                 line.length_mm = Some(line.length_mm.unwrap_or(0.0) + mm);
@@ -66,6 +67,13 @@ impl Bom<'_> {
     fn fitting(&mut self, fitting: &Fitting, item: &str, amount: Amount) {
         let amount = fitting.length_mm.map_or(amount, |mm| Amount::Cut(Some(mm)));
         self.add(&fitting.kind, fitting.part.as_deref(), None, item, amount);
+    }
+
+    fn others(&mut self, parts: &[Extra], item: &str) {
+        for other in parts {
+            let many = Amount::Many(other.quantity.unwrap_or(1) as usize);
+            self.add("other", other.part.as_deref(), None, item, many);
+        }
     }
 
     fn ends(&mut self, ends: &[EndOut], shared: &Shared<'_>) {
@@ -89,6 +97,7 @@ impl Bom<'_> {
             for fitting in own.filter(|f| shared.brings(h, item, f)) {
                 self.fitting(fitting, id, Amount::Each);
             }
+            self.others(&item.parts, id);
             for pin in &end.pins {
                 let grip = match item.finish_at(&pin.number) {
                     None => Some("contact"),
@@ -122,6 +131,16 @@ impl Bom<'_> {
                 NodeKind::Splice => Some("splice"),
                 NodeKind::Resistor => Some("resistor"),
                 NodeKind::Diode => Some("diode"),
+                NodeKind::Fuse => {
+                    // One with leads of its own has no holder.
+                    if node.part.is_some() {
+                        let holder = node.part.as_deref();
+                        self.add("fuse holder", holder, None, &node.id, Amount::Each);
+                    }
+                    let fuse = node.fuse.as_deref();
+                    self.add("fuse", fuse, node.value.clone(), &node.id, Amount::Each);
+                    None
+                }
             };
             if let Some(what) = what {
                 self.add(
@@ -140,6 +159,7 @@ impl Bom<'_> {
             for covering in &bundle.coverings {
                 self.fitting(covering, &bundle.id, Amount::Cut(bundle.length_mm));
             }
+            self.others(&bundle.parts, &bundle.id);
         }
     }
 

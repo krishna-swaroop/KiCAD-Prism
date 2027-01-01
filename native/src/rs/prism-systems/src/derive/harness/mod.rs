@@ -29,7 +29,9 @@ use super::mates::{intent, name_pairs};
 use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
-use crate::harness::{EndKind, Fitting, Harness, HarnessEnd, Land, Wire, WireEnd, designator};
+use crate::harness::{
+    EndKind, Fitting, Harness, HarnessEnd, Land, NodeKind, Wire, WireEnd, designator,
+};
 use crate::out::Net;
 use crate::patch::Patch;
 use crate::sources::HarnessFacts;
@@ -88,6 +90,12 @@ pub(super) fn wiring(cx: &Context<'_>) -> Union {
     for harness in &cx.document.harnesses {
         for wire in &harness.wires {
             let [a, b] = points(harness, wire);
+            union.union(&a, &b);
+        }
+        // A link's pins are joined through a fuse, though its sides are two nets.
+        for fuse in harness.nodes.iter().filter(|n| n.kind == NodeKind::Fuse) {
+            let sides = NodeKind::Fuse.sides();
+            let [a, b] = [0, 1].map(|i| format!("{}/{}/{}", harness.id, fuse.id, sides[i]));
             union.union(&a, &b);
         }
     }
@@ -200,6 +208,19 @@ pub(super) fn join(cx: &Context<'_>, union: &mut Union) {
             union.union(&a, &b);
         }
     }
+}
+
+/// What is at one potential while every fuse holds: `union` with the sides of each joined.
+pub(super) fn through_fuses(cx: &Context<'_>, union: &Union) -> Union {
+    let mut fused = union.clone();
+    for harness in &cx.document.harnesses {
+        for fuse in harness.nodes.iter().filter(|n| n.kind == NodeKind::Fuse) {
+            let sides = NodeKind::Fuse.sides();
+            let side = |i: usize| format!("{VIRTUAL}{}/{}/{}", harness.id, fuse.id, sides[i]);
+            fused.union(&side(0), &side(1));
+        }
+    }
+    fused
 }
 
 /// Which harness ends share a connector or a patch half, and which of them brings its housing.
@@ -315,10 +336,11 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
     found
 }
 
-/// Every harness, once the system's nets are known.
+/// Every harness, once the system's nets are known. The unions are of the nets, and of
+/// [`through_fuses`].
 pub(super) fn harnesses(
     cx: &Context<'_>,
-    union: &mut Union,
+    (union, fused): (&mut Union, &mut Union),
     wiring: &mut Union,
     nets: &[Net],
     findings: &mut Findings<'_>,
@@ -330,6 +352,7 @@ pub(super) fn harnesses(
         .iter()
         .filter_map(|n| Some((union.find(net_nodes(n).first()?), n)))
         .collect();
+    let volts = ratings::volts(cx, nets, fused);
     let shared = shared(cx);
     checks::overlaps(cx, &shared, findings);
     cx.document
@@ -338,9 +361,9 @@ pub(super) fn harnesses(
         .map(|harness| {
             one(
                 &Work { cx, harness },
-                union,
+                (union, fused),
                 wiring,
-                &ids,
+                (&ids, &volts),
                 &shared,
                 findings,
             )
@@ -350,9 +373,9 @@ pub(super) fn harnesses(
 
 fn one(
     work: &Work<'_>,
-    union: &mut Union,
+    (union, fused): (&mut Union, &mut Union),
     wiring: &mut Union,
-    nets: &HashMap<String, &Net>,
+    (nets, volts): (&HashMap<String, &Net>, &HashMap<String, f64>),
     shared: &Shared<'_>,
     findings: &mut Findings<'_>,
 ) -> HarnessOut {
@@ -412,7 +435,8 @@ fn one(
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
     fit::check(work, &bundles, findings);
-    ratings::voltages(work, &wires, nets, findings);
+    let carried = |w: &Wire| volts.get(&fused.find(&work.system_nodes(w)[0])).copied();
+    ratings::voltages(work, &wires, carried, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
     HarnessOut {
