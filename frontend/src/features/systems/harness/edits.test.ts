@@ -50,6 +50,9 @@ it("keeps a part number through a removal, and clears it", () => {
   const cleared = preview(numbered, [{ op: "set-harness", id: "h1", partRevision: null }]);
   expect([harness(cleared).partNumber, harness(cleared).partRevision]).toEqual(["CBL-100", undefined]);
   expect(harness(undone(numbered, [{ op: "set-harness", id: "h1", partRevision: null }]))).toEqual(harness(numbered));
+  const gone: Op[] = [{ op: "set-harness", id: "h1", partNumber: null }];
+  expect(harness(preview(numbered, gone)).partRevision).toBeUndefined();
+  expect(harness(undone(numbered, gone))).toEqual(harness(numbered));
 });
 
 it("undoes a new harness, and brings an end back with its link", () => {

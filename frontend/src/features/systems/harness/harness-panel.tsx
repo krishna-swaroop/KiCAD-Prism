@@ -148,11 +148,11 @@ export function HarnessPanel(props: Wired & {
         ]} />
       </Figure>
       <Issues findings={view.findings} skip={SAID} about={(item) => item === id} nets={new Set(harness?.wires.map((w) => w.net))} />
-      {canEdit || own.partNumber || own.partRevision ? (
+      {canEdit || own.partNumber ? (
         <Section>
           <div data-fields>
             <TextField label="Part number" value={own.partNumber} disabled={!canEdit} onSave={(partNumber) => onApply([{ op: "set-harness", id, partNumber }])} />
-            {own.partNumber || own.partRevision ? <TextField label="Part revision" value={own.partRevision} disabled={!canEdit} parse={(text) => (text.length <= 40 ? text : null)} refusal="Up to 40 characters" onSave={(partRevision) => onApply([{ op: "set-harness", id, partRevision }])} /> : null}
+            {own.partNumber ? <TextField label="Part revision" value={own.partRevision} disabled={!canEdit} parse={(text) => (text.length <= 40 ? text : null)} refusal="Up to 40 characters" onSave={(partRevision) => onApply([{ op: "set-harness", id, partRevision }])} /> : null}
           </div>
         </Section>
       ) : null}

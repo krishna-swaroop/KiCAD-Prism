@@ -57,9 +57,30 @@ class HarnessLabelTests(unittest.TestCase):
     def test_a_long_name_goes_on_a_second_line_when_there_is_room(self) -> None:
         label = labels.Label("Connector", "H1-C1", "Ground station receiver J12", "", "https://prism.example/system/s?harness=h1&select=h1/c1")
         for stock in labels.STOCKS:
-            (sheet,) = labels.sheets([label], stock, "Rev 3 · Main")
-            words = [e.value for e in sheet.elements if isinstance(e, Text)]
-            self.assertTrue(any(w.endswith("J12") for w in words), words)
+            for number in (("", ""), ("CBL-100", "B")):
+                (sheet,) = labels.sheets([label], stock, "Rev 3 · Main", number)
+                words = [e.value for e in sheet.elements if isinstance(e, Text)]
+                self.assertTrue(any(w.endswith("J12") for w in words), words)
+
+    def test_the_part_revision_is_never_cut_off(self) -> None:
+        wire = labels.Label("Wire", "H1-W110", "BUS_A", "C12 36 → C15 36", "https://prism.example/system/s?item=h1/w110")
+        for stock, s in labels.STOCKS.items():
+            for number in ("A-1", "CBL-10023-004", "N" * 120):
+                (sheet,) = labels.sheets([wire], stock, "Rev 12 · Main", (number, "B"))
+                words = [e for e in sheet.elements if isinstance(e, Text)]
+                own = next(e for e in words if e.value.endswith(" rev B"))
+                self.assertEqual(own.value.startswith(number), len(number) < 20, own.value)
+                self.assertIn("→ C15 36", [e.value for e in words])
+                self.assertLessEqual(max(e.y for e in words), s.top + s.height - 2.5)
+
+    def test_a_character_the_font_lacks_does_not_stop_the_sheet(self) -> None:
+        label = labels.Label("Connector", "H1-C1", "RADIO J4 (主)", "⌀ 3", "https://prism.example/system/s?harness=h1&select=h1/c1")
+        self.assertTrue(labels.pdf([label], "small", "Draft · 線束", ("線束-100", "主")).startswith(b"%PDF"))
+
+    def test_the_table_for_a_label_printer_has_the_part_number(self) -> None:
+        (row, *_) = labels.rows(made("connectors"), {**harness(), "partNumber": "CBL-100", "partRevision": "B"}, "Draft")
+        self.assertEqual([row["part_number"], row["part_revision"]], ["CBL-100", "B"])
+        self.assertEqual(set(row), set(labels.COLUMNS))
 
     def test_the_drawn_code_is_the_links_own(self) -> None:
         label = made("wires")[0]

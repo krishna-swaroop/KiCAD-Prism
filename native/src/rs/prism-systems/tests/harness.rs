@@ -1780,6 +1780,10 @@ fn a_harness_has_a_part_number_of_its_own() {
     );
     let cleared = done(&numbered, &set(json!({ "partRevision": null })));
     assert_eq!(seen(&cleared), (Some("CBL-100".to_owned()), None));
+    // The revision is of the number, and goes with it.
+    let gone = done(&numbered, &set(json!({ "partNumber": null })));
+    assert_eq!(seen(&gone), (None, None));
+    assert!(apply(&gone, &set(json!({ "partRevision": "B" }))).is_err());
     for bad in [
         json!({ "partNumber": "" }),
         json!({ "partNumber": 7 }),

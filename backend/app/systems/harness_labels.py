@@ -22,11 +22,12 @@ from app.core import errors
 from app.release_studio.documents.layout import Rect, Rectangle, SheetBuilder, fit_text, text_width
 from app.release_studio.documents.pdf import render_pdf_pages
 from app.release_studio.documents.style import INK, MUTED
+from app.systems.harness_drawing import _text
 from app.systems.harness_formboard import PAPERS, _Page
 from app.systems.harness_outputs import designators, in_order, place_names, wire_rows
 
 KINDS = ("connectors", "bundles", "wires")
-COLUMNS = ("kind", "label", "name", "detail", "harness", "revision", "url")
+COLUMNS = ("kind", "label", "name", "detail", "harness", "part_number", "part_revision", "revision", "url")
 _MOST = 5000
 #: A line's height to its text's.
 _LINE = 1.45
@@ -96,8 +97,9 @@ def labels(h: Mapping[str, Any], system_id: str, base_url: str, kinds: Iterable[
     return out
 
 
-def rows(found: Iterable[Label], harness: str, revision: str) -> list[dict[str, Any]]:
-    return [{"kind": x.kind, "label": x.code, "name": x.name, "detail": x.detail, "harness": harness, "revision": revision, "url": x.url}
+def rows(found: Iterable[Label], h: Mapping[str, Any], revision: str) -> list[dict[str, Any]]:
+    return [{"kind": x.kind, "label": x.code, "name": x.name, "detail": x.detail, "harness": h["name"],
+             "part_number": h.get("partNumber"), "part_revision": h.get("partRevision"), "revision": revision, "url": x.url}
             for x in found]
 
 
@@ -128,7 +130,15 @@ def _wrap(text: str, room: float, size: float, most: int) -> list[str]:
     return lines
 
 
-def _draw(builder: SheetBuilder, label: Label, box: Rect, stock: _Stock, foot: str) -> None:
+def _numbered(number: str, revision: str, room: float, size: float) -> tuple[str, float]:
+    """The harness's part number over its whole width, smaller if need be. Only the number is ever cut: the
+    revision is what tells two labels apart."""
+    after = f" rev {revision}" if revision else ""
+    size = max(size * 0.7, min(size, size * room / text_width(number + after, size)))
+    return fit_text(number, max(room - text_width(after, size), 0.0), size) + after, size
+
+
+def _draw(builder: SheetBuilder, label: Label, box: Rect, stock: _Stock, foot: str, number: tuple[str, str]) -> None:
     # The quiet zone a reader needs round the code is the margin and the gap beside it.
     inner = box.inset(2.5)
     side = min(inner.height, inner.width * 0.45)
@@ -136,34 +146,39 @@ def _draw(builder: SheetBuilder, label: Label, box: Rect, stock: _Stock, foot: s
     left = inner.x + side + 2.0
     room, size = inner.right - left, stock.text
     # Where a wire goes has its own line: cut short, it would lose the pin.
-    near, arrow, far = label.detail.partition("→ ")
+    near, arrow, far = _text(label.detail, "sans").partition("→ ")
     below = [text for text in (near, arrow + far) if text]
     spare = int((inner.height - (size * 1.5 + size * 0.8) * _LINE) / (size * _LINE)) - len(below)
-    lines = [(label.code, size * 1.5, True, INK), *((text, size, False, INK) for text in (*_wrap(label.name, room, size, spare), *below)),
-             (foot, size * 0.8, False, MUTED)]
+    own = [(*_numbered(_text(number[0], "sans"), _text(number[1], "sans"), room, size * 0.8), False, INK)] if number[0] else []
+    lines = [(label.code, size * 1.5, True, INK), *((text, size, False, INK) for text in (*_wrap(_text(label.name, "sans"), room, size, spare), *below)),
+             *own, (_text(foot, "sans"), size * 0.8, False, MUTED)]
+    # A label can be full without the part number, so everything on it gives a little.
+    scale = min(1.0, inner.height / (sum(tall for _, tall, _, _ in lines) * _LINE))
     y = inner.y
-    for value, tall, bold, colour in lines:
+    for value, full, bold, colour in lines:
+        tall = full * scale
         y += tall * 1.05
         builder.text(left, y, fit_text(value, room, tall, bold=bold), size=tall, bold=bold, colour=colour)
         y += tall * 0.4
 
 
-def sheets(found: list[Label], stock: str, foot: str) -> list[_Page]:
+def sheets(found: list[Label], stock: str, foot: str, number: tuple[str, str] = ("", "")) -> list[_Page]:
+    """``number`` is the harness's part number and its revision."""
     s = STOCKS[stock]
     out = []
     for first in range(0, len(found), s.columns * s.rows):
         builder = SheetBuilder(f"labels-{len(out) + 1}", "Labels", "A4")
         for i, label in enumerate(found[first:first + s.columns * s.rows]):
             box = Rect(s.left + i % s.columns * s.pitch, s.top + i // s.columns * s.height, s.width, s.height)
-            _draw(builder, label, box, s, foot)
+            _draw(builder, label, box, s, foot, number)
         out.append(_Page(key=builder.key, title=builder.title, size="A4", elements=builder.build().elements, paper=PAPERS["a4"]))
     return out
 
 
-def pdf(found: list[Label], stock: str, foot: str) -> bytes:
+def pdf(found: list[Label], stock: str, foot: str, number: tuple[str, str] = ("", "")) -> bytes:
     # A code is hundreds of bars, which shrink to a tenth.
     out = io.BytesIO()
-    with pikepdf.open(io.BytesIO(render_pdf_pages(sheets(found, stock, foot)))) as made:
+    with pikepdf.open(io.BytesIO(render_pdf_pages(sheets(found, stock, foot, number)))) as made:
         made.save(out, compress_streams=True, deterministic_id=True)
     return out.getvalue()
 

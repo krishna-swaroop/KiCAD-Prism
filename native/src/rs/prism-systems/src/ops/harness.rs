@@ -214,6 +214,13 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
             given => *own = Some(text(given, field, limit)?),
         }
     }
+    if harness.part_number.is_none() {
+        if op.get("partRevision").is_some_and(|r| !r.is_null()) {
+            let detail = "partRevision needs a partNumber";
+            return Err(reject("invalid", detail));
+        }
+        harness.part_revision = None;
+    }
     if op.get("defaults").is_some() {
         harness.defaults = patched(&harness.defaults, object(op, "defaults")?, "defaults")?;
     }

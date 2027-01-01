@@ -192,6 +192,8 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
     case "set-harness": {
       const { name, defaults, ends, ...rest } = given as Partial<DocumentHarness>;
       const numbered = Object.fromEntries((["partNumber", "partRevision"] as const).filter((k) => k in rest).map((k) => [k, rest[k] ?? undefined]));
+      // The revision is of the number, and goes with it.
+      if ("partNumber" in numbered && numbered.partNumber === undefined) numbered.partRevision = undefined;
       const links = rest.links?.map(asStretch);
       const next = numberer(document, harness.id);
       const now = links ? followLinks(document, links, [...(harness.ends ?? []), ...(ends ?? [])], () => next("ends", "connector")) : harness.ends;

@@ -902,9 +902,9 @@ def get_harness_output(
         found = harness_labels.labels(harness, system_id, base_url(request), label)
         state = "Draft" if revision is None else f"Rev {revision}"
         if kind == "pdf":
-            body = harness_labels.pdf(found, label_size, " · ".join(filter(None, (state, harness_outputs.part_name(harness), harness["name"]))))
+            body = harness_labels.pdf(found, label_size, f"{state} · {harness['name']}", (harness.get("partNumber") or "", harness.get("partRevision") or ""))
         else:
-            return _csv(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness["name"], state)), name)
+            return _csv(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, harness, state)), name)
     elif output == "continuity.csv":
         from app.systems import harness_continuity
 

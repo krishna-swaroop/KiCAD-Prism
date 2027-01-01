@@ -235,7 +235,7 @@
    "fields": [
     {"name": "id", "required": true, "description": "The harness."},
     {"name": "name", "required": false, "description": "Up to 120 characters."},
-    {"name": "partNumber", "required": false, "description": "What it is ordered under. `null` clears it."},
+    {"name": "partNumber", "required": false, "description": "What it is ordered under. `null` clears it and its revision."},
     {"name": "partRevision", "required": false, "description": "That number's revision, up to 40 characters. `null` clears it."},
     {"name": "defaults", "required": false, "description": "Any of `defaults`; `null` clears one.", "shapes": ["defaults"]},
     {"name": "links", "required": false, "description": "Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go.", "shapes": ["stretch"]},

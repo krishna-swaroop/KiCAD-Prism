@@ -612,7 +612,7 @@ Rename or number a harness, or change its defaults or links.
 | --- | --- | --- |
 | `id` | Yes | The harness. |
 | `name` |  | Up to 120 characters. |
-| `partNumber` |  | What it is ordered under. `null` clears it. |
+| `partNumber` |  | What it is ordered under. `null` clears it and its revision. |
 | `partRevision` |  | That number's revision, up to 40 characters. `null` clears it. |
 | `defaults` |  | Any of [`defaults`](#defaults); `null` clears one. |
 | `links` |  | Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go. See [`stretch`](#stretch). |
