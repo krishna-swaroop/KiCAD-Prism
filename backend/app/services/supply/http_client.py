@@ -36,6 +36,7 @@ from app.services.supply.providers.base import (
     NotFound,
     ProviderError,
     RateLimited,
+    RequestRefused,
     ResponseTooLarge,
     Unavailable,
 )
@@ -386,6 +387,8 @@ class SafeHttpClient:
             raise Unavailable(f"{_label(url)} is unavailable (HTTP {status})")
         if status == 404:
             raise NotFound(f"{_label(url)} has nothing there (HTTP 404)")
+        if status in (400, 422):
+            raise RequestRefused(f"{_label(url)} refused the request (HTTP {status})")
         if status >= 400:
             raise ProviderError(f"{_label(url)} rejected the request (HTTP {status})")
         return response

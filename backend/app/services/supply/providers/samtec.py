@@ -65,8 +65,8 @@ from app.services.supply.providers.base import (
     CredentialField,
     NotFound,
     ProviderConfig,
-    ProviderError,
     ProviderSpec,
+    RequestRefused,
 )
 from app.services.supply.providers.http import HttpProvider
 from app.services.supply.providers.text_values import parse_count
@@ -116,10 +116,6 @@ def _requested_currency(raw: str) -> str:
     return code if code in SUPPORTED_CURRENCIES else "USD"
 
 
-class _Rejected(ProviderError):
-    """Samtec refused the request itself (HTTP 400): the part number is not one of its own, or not a valid one."""
-
-
 class SamtecProvider(HttpProvider):
     def __init__(self, config: ProviderConfig, **transport: Any) -> None:
         super().__init__(config, hosts=ALLOWED_HOSTS, pace_seconds=PACE_SECONDS, **transport)
@@ -157,12 +153,7 @@ class SamtecProvider(HttpProvider):
         if paced:
             self._pacer.wait()
         self.calls += 1
-        try:
-            response = self._client.request("GET", url, params=params, headers=headers)
-        except ProviderError as exc:
-            if type(exc) is ProviderError:
-                raise _Rejected(str(exc)) from None
-            raise
+        response = self._client.request("GET", url, params=params, headers=headers)
         if response.status == 204 or not response.body.strip():
             return None
         return response.json()
@@ -174,7 +165,7 @@ class SamtecProvider(HttpProvider):
                 f"{CATALOG_URL}/{encoded}",
                 params={"isoCurrencyCode": self._currency},
             )
-        except (NotFound, _Rejected):
+        except (NotFound, RequestRefused):
             return None
         return payload if isinstance(payload, Mapping) else None
 
@@ -195,7 +186,7 @@ class SamtecProvider(HttpProvider):
         except AuthError:
             self._pricing_allowed = False
             return "", ()
-        except (NotFound, _Rejected):
+        except (NotFound, RequestRefused):
             # 400 happens for CM accounts without oemPart/customerName or non-quoteable parts.
             return "", ()
         if not isinstance(payload, Mapping):
@@ -216,7 +207,7 @@ class SamtecProvider(HttpProvider):
         except AuthError:
             self._leadtime_allowed = False
             return None
-        except (NotFound, _Rejected):
+        except (NotFound, RequestRefused):
             return None
         if not isinstance(payload, Mapping):
             return None
@@ -299,7 +290,7 @@ class SamtecProvider(HttpProvider):
                     "isoCurrencyCode": self._currency,
                 },
             )
-        except (NotFound, _Rejected):
+        except (NotFound, RequestRefused):
             return []
         if not isinstance(payload, list):
             return []

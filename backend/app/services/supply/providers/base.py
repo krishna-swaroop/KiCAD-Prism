@@ -77,6 +77,11 @@ class NotFound(ProviderError):
     code = "not_found"
 
 
+class RequestRefused(ProviderError):
+    """The service refused what it was asked (HTTP 400 or 422): often one part number it does not accept. The code stays
+    ``provider_error``, since nothing says which it was; a search finds out (``discoverer``)."""
+
+
 class EgressBlocked(ProviderError):
     code = "egress_denied"
 
