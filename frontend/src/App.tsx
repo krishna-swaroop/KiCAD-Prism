@@ -65,7 +65,7 @@ function InsideKiCad({ user }: { user: User }) {
     const params = new URLSearchParams(window.location.search);
     return (
         <BrowserRouter useTransitions={false}>
-            <Toaster richColors position="top-right" />
+            <Toaster theme="dark" richColors position="top-right" />
             <div className="min-h-app-viewport bg-background text-foreground">
                 {suspended(<KiCadPartPage partId={params.get('part')} componentId={params.get('component')} user={user} />)}
             </div>
@@ -322,7 +322,7 @@ function App() {
                     onFullSignIn={() => { stashCurrentLocation(); setUser(null); }}
                 />
             ) : null}
-            <Toaster richColors position="top-right" />
+            <Toaster theme="dark" richColors position="top-right" />
             <HelpDialogHost authConfig={authConfig} />
             {paletteMounted ? (
                 <Suspense fallback={null}>

@@ -34,7 +34,7 @@ class PictureNotFound(errors.NotFound):
 
 class NotAPicture(errors.Invalid):
     code = "picture_unsupported"
-    default_detail = "Choose a PNG, JPEG or WebP picture"
+    default_detail = "This is not a picture Prism can read. Use PNG, JPEG or WebP"
 
 
 def _made(data: bytes) -> tuple[bytes, str]:

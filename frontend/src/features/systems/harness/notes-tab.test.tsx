@@ -62,10 +62,11 @@ it("says in the dialog why a picture cannot be used", async () => {
 });
 
 it("only shows them to someone who cannot edit", () => {
-  open({ notes: [{ text: "First" }], pictures: [{ file: "a.png", caption: "Latch" }] }, false);
-  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["First"]);
-  fireEvent.click(screen.getByRole("button", { name: "First", expanded: false }));
-  expect(screen.getByRole("button", { name: "First", expanded: true })).toBeTruthy();
+  open({ notes: [{ text: "First" }, { text: "Bake it.\nLet it cool." }], pictures: [{ file: "a.png", caption: "Latch" }] }, false);
+  // Only one has more than its line.
+  expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Bake it.\nLet it cool."]);
+  fireEvent.click(screen.getByRole("button", { name: /Bake/, expanded: false }));
+  expect(screen.getByRole("button", { name: /Bake/, expanded: true })).toBeTruthy();
   expect(screen.getByRole("img", { name: "Latch" }).getAttribute("src")).toBe("/api/systems/sys_1/pictures/a.png");
 });
 

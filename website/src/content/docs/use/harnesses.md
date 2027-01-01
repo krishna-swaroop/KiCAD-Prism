@@ -160,7 +160,7 @@ Open **Notes** for what the layout cannot show, such as "Crimp C2 after the boot
   caption. Prism scales large pictures down and removes what the camera stored, such as the place.
 
 The **Drawing** (PDF) lists the notes and shows the pictures after the layout. To change the order, use
-**Move up** and **Move down** in the menu of a note or picture. Notes and pictures are part of the
+the **Move** items in the menu of each one. Notes and pictures are part of the
 revision, like wires.
 
 ## Build it

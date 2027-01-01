@@ -56,7 +56,7 @@ export function OutputsMenu({ harness, source, toScale = false }: { harness: str
             {row({ file: "all.zip", name: "All files", kind: "ZIP" })}
             <DropdownMenuSeparator />
             {FILES.map(row)}
-            <DropdownMenuItem disabled={disabled} onSelect={() => setLabelling(from)}><QrCode /> Labels</DropdownMenuItem>
+            <DropdownMenuItem disabled={disabled} onSelect={() => setLabelling(from)}><QrCode /> Labels <span className="ml-auto pl-6 text-xs text-muted-foreground">PDF, CSV</span></DropdownMenuItem>
             <DropdownMenuSeparator />
             {MACHINE_FILES.map(row)}
           </>

@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
-import { ChevronDown, Image, ImageOff, Loader2, MoreHorizontal, NotebookPen, Plus, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, Image, ImageOff, Loader2, MoreHorizontal, NotebookPen, Plus, X } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,8 @@ function put<T>(list: readonly T[], was: T | undefined, item: T): T[] | null {
   const at = list.findIndex((x) => JSON.stringify(x) === JSON.stringify(was));
   return at < 0 ? null : [...list.slice(0, at), item, ...list.slice(at + 1)];
 }
+/** What scrolls in a dialog taller than the window, with room for its focus rings. */
+const MIDDLE = "-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-0.5";
 const GONE = "Someone else changed this while it was open";
 
 /** What the workshop has to know, as it is printed with the drawing. */
@@ -39,15 +41,15 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
   const [editing, setEditing] = useState<Editing>(null);
   const save = (patch: { notes?: HarnessNote[]; pictures?: HarnessPicture[] }) => onApply([{ op: "set-harness", id: harness.id, ...patch }]);
   const here = itemsOf(harness);
-  const menu = <T,>(list: T[], at: number, name: string, edit: () => void, onSave: (list: T[]) => void) => {
+  const menu = <T,>([back, on]: [string, string], list: T[], at: number, name: string, edit: () => void, onSave: (list: T[]) => void) => {
     const swap = (to: number) => { const next = [...list]; [next[at], next[to]] = [next[to], next[at]]; onSave(next); };
     return !canEdit ? null : (
       <DropdownMenu>
         <DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" className="shrink-0 text-muted-foreground" title={`${name} actions`} aria-label={`${name} actions`}><MoreHorizontal /></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={edit}>Edit</DropdownMenuItem>
-          <DropdownMenuItem disabled={at === 0} onSelect={() => swap(at - 1)}>Move up</DropdownMenuItem>
-          <DropdownMenuItem disabled={at === list.length - 1} onSelect={() => swap(at + 1)}>Move down</DropdownMenuItem>
+          <DropdownMenuItem disabled={at === 0} onSelect={() => swap(at - 1)}>{back}</DropdownMenuItem>
+          <DropdownMenuItem disabled={at === list.length - 1} onSelect={() => swap(at + 1)}>{on}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onSelect={() => onSave(list.filter((_, i) => i !== at))}>Delete</DropdownMenuItem>
         </DropdownMenuContent>
@@ -66,8 +68,8 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
             <li key={`${at} ${note.text}`} className="flex items-start gap-3 [&>button:last-child]:mt-0.5 border-b px-4 py-1.5 text-sm">
               <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border border-foreground/60 text-xs font-semibold tabular-nums">{at + 1}</span>
               <NoteText text={note.text} />
-              <span className="flex max-w-[40%] flex-wrap justify-end gap-1 py-1.5">{about(note.at)}</span>
-              {menu(notes, at, `Note ${at + 1}`, () => setEditing({ list: "notes", was: note }), (next) => save({ notes: next }))}
+              <span className="flex max-w-[40%] flex-wrap justify-end gap-1 py-1">{about(note.at)}</span>
+              {menu(["Move up", "Move down"], notes, at, `Note ${at + 1}`, () => setEditing({ list: "notes", was: note }), (next) => save({ notes: next }))}
             </li>
           ))}
         </ol>
@@ -83,7 +85,7 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
               <div className="flex items-center gap-2 border-t py-1.5 pl-3 pr-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate" title={picture.caption}>{picture.caption}</span>
                 {about(picture.at)}
-                {menu(pictures, at, `Picture ${at + 1}`, () => setEditing({ list: "pictures", was: picture }), (next) => save({ pictures: next }))}
+                {menu(["Move earlier", "Move later"], pictures, at, `Picture ${at + 1}`, () => setEditing({ list: "pictures", was: picture }), (next) => save({ pictures: next }))}
               </div>
             </li>
           ))}
@@ -97,17 +99,33 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onSelect }: {
 
 /** A picture, or that it cannot be had. */
 function Shown({ src, alt, className }: { src: string; alt: string; className: string }) {
-  const [lost, setLost] = useState(false);
-  return lost ? <span className={cn(className, "flex items-center justify-center gap-2 text-sm text-muted-foreground")}><ImageOff className="size-5" aria-hidden />Picture missing</span>
-    : <img src={src} alt={alt} loading="lazy" className={className} onError={() => setLost(true)} />;
+  const [state, setState] = useState<"loading" | "shown" | "lost">("loading");
+  return state === "lost" ? <span className={cn(className, "flex items-center justify-center gap-2 text-sm text-muted-foreground")}><ImageOff className="size-5" aria-hidden />Picture missing</span>
+    : <img src={src} alt={alt} loading="lazy" className={cn(className, state === "loading" && "animate-pulse")} onLoad={() => setState("shown")} onError={() => setState("lost")} />;
 }
 
-/** One line of a note, and all of it once clicked. */
+/** One line of a note, and all of it once clicked where there is more. */
 function NoteText({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  return (
+  const [cut, setCut] = useState(false);
+  const line = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const at = line.current;
+    if (!at || open) return;
+    const look = () => setCut(at.scrollWidth > at.clientWidth);
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(at);
+    return () => watch.disconnect();
+    // With `cut` the line is another element.
+  }, [text, open, cut]);
+  const Chevron = open ? ChevronDown : ChevronRight;
+  const shown = <span ref={line} className={cn("min-w-0", open ? "whitespace-pre-line break-words" : "truncate")}>{text}</span>;
+  return !open && !cut && !text.includes("\n") ? <p className="flex min-w-0 flex-1 py-1.5">{shown}</p> : (
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-      className={cn("min-w-0 flex-1 rounded-md py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring", open ? "whitespace-pre-line break-words" : "truncate")}>{text}</button>
+      className="flex min-w-0 flex-1 items-start gap-2 rounded-md py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {shown}<Chevron className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
   );
 }
 
@@ -160,15 +178,17 @@ function NoteDialog({ harness, note, onClose, onSave }: { harness: ViewHarness; 
   const words = text.trim();
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[100dvh] overflow-y-auto outline-none" aria-describedby={undefined}>
+      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined}>
         <DialogHeader className="text-left"><DialogTitle>{note ? "Edit note" : "New note"}</DialogTitle></DialogHeader>
-        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ text: words, ...(at.length ? { at } : {}) })) onClose(); else setStale(true); }}>
+        <form className="flex min-h-0 flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ text: words, ...(at.length ? { at } : {}) })) onClose(); else setStale(true); }}>
+          <div className={MIDDLE}>
           <div className="space-y-1.5">
             <Label htmlFor={id}>Note</Label>
-            <Textarea id={id} autoFocus rows={3} maxLength={MOST_NOTE} value={text} onChange={(event) => setText(event.target.value)} />
+            <Textarea id={id} autoFocus rows={5} maxLength={MOST_NOTE} value={text} onChange={(event) => setText(event.target.value)} />
           </div>
           <AboutField harness={harness} value={at} onChange={setAt} />
           {stale ? <Alert variant="destructive"><AlertDescription>{GONE}</AlertDescription></Alert> : null}
+          </div>
           <DialogFooter className="flex-row justify-end space-x-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!words || stale}>{note ? "Save" : "Add note"}</Button></DialogFooter>
         </form>
       </DialogContent>
@@ -193,11 +213,12 @@ function PictureDialog({ systemId, harness, picture, onClose, onSave }: { system
   };
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-h-[100dvh] overflow-y-auto outline-none" aria-describedby={undefined}>
+      <DialogContent className="flex max-h-[100dvh] flex-col outline-none" aria-describedby={undefined}>
         <DialogHeader className="text-left"><DialogTitle>{picture ? "Edit picture" : "New picture"}</DialogTitle></DialogHeader>
-        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ file: file!, ...(caption.trim() ? { caption: caption.trim() } : {}), ...(at.length ? { at } : {}) })) onClose(); else setError(GONE); }}>
+        <form className="flex min-h-0 flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (onSave({ file: file!, ...(caption.trim() ? { caption: caption.trim() } : {}), ...(at.length ? { at } : {}) })) onClose(); else setError(GONE); }}>
+          <div className={MIDDLE}>
           {busy ? <div className="flex h-32 items-center justify-center rounded-md border bg-muted text-muted-foreground"><Loader2 className="size-6 animate-spin" role="status" aria-label="Uploading" /></div>
-            : file ? <img src={pictureUrl(systemId, file)} alt="" className="max-h-64 w-full rounded-md border bg-muted object-contain" /> : null}
+            : file ? <img src={pictureUrl(systemId, file)} alt="" className="max-h-[min(16rem,35dvh)] w-full rounded-md border bg-muted object-contain" /> : null}
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-file`}>{picture ? "Replace with" : "Picture"}</Label>
             <FileInput id={`${id}-file`} className="overflow-hidden rounded-md" accept="image/png,image/jpeg,image/webp" placeholder="PNG, JPEG or WebP" value={chosen} disabled={busy} onValueChange={(next) => void choose(next)} />
@@ -208,6 +229,7 @@ function PictureDialog({ systemId, harness, picture, onClose, onSave }: { system
             <Input id={`${id}-caption`} maxLength={MOST_CAPTION} value={caption} onChange={(event) => setCaption(event.target.value)} />
           </div>
           <AboutField harness={harness} value={at} onChange={setAt} />
+          </div>
           <DialogFooter className="flex-row justify-end space-x-2"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!file || busy}>{picture ? "Save" : "Add picture"}</Button></DialogFooter>
         </form>
       </DialogContent>

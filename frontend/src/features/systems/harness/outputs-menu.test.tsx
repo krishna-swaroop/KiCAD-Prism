@@ -65,7 +65,7 @@ it("prints a revision whatever the draft still lacks", async () => {
 it("prints labels for what is ticked", async () => {
   vi.mocked(fetchChecked).mockReset().mockResolvedValue(new Response("x"));
   open({ edited: true });
-  fireEvent.click(within(screen.getByRole("group", { name: "Draft" })).getByRole("menuitem", { name: "Labels" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Draft" })).getByRole("menuitem", { name: /^Labels/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Connectors" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Wires, both ends" }));
   fireEvent.click(screen.getByRole("button", { name: "Download PDF" }));
