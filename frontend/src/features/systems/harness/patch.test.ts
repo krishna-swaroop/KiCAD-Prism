@@ -167,3 +167,12 @@ it("adds up the other parts of a connector both harnesses are on", () => {
   const joined = made(tagged, joinOps(tagged, "pc1"));
   expect(all(joined)[0].ends.find((e) => e.occ === "a")!.parts).toEqual([{ part: "NEAR" }, { part: "FAR" }]);
 });
+
+it("keeps the parts of a bundle that has nothing to go on to", () => {
+  const document = preview(BASE, [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { parts: [{ part: "CLIP", quantity: 3 }] } }]);
+  const cut = made(document, patchOps(document, shown(document), shown(document).bundles[0], 0.5));
+  const far = all(cut)[1];
+  const bare = preview(cut, [{ op: "remove-harness-items", harness: far.id, list: "bundles", ids: far.bundles.filter((b) => [b.a, b.b].includes(far.ends.find((e) => e.patch)!.id)).map((b) => b.id) }]);
+  const joined = all(made(bare, joinOps(bare, "pc1")))[0];
+  expect(joined.ends.find((e) => e.occ === "a")!.parts).toEqual([{ part: "CLIP", quantity: 3 }]);
+});
