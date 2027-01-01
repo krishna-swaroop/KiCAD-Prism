@@ -1190,7 +1190,7 @@ class ShortPauseTests(unittest.TestCase):
             root, copy = self._copy(tmp)
             (root / "folder").mkdir()
             (root / "folder/a").write_text("four", encoding="utf-8")
-            self.assertEqual(copy.size(), 4)
+            self.assertEqual(copy.size(), (1, 4))
 
     @unittest.skipIf(os.name == "nt", "sends a POSIX signal")
     def test_ctrl_c_does_not_end_a_shielded_command(self) -> None:
@@ -1345,8 +1345,8 @@ class ShortPauseTests(unittest.TestCase):
             root, passes = make_deployment(tmp), []
             real_update = prism_backup.ProjectCopy.update
 
-            def update(copy, *, final=False):
-                count = real_update(copy, final=final)
+            def update(copy, *, final=False, total=0):
+                count = real_update(copy, final=final, total=total)
                 passes.append((count, final))
                 if len(passes) == 1:
                     self._write(root, "Board/during-the-first", "x")
@@ -1436,6 +1436,26 @@ class ShortPauseTests(unittest.TestCase):
             subprocess.run(["cmd", "/c", "mklink", "/J", str(root / "joined"), str(outside)], check=True, capture_output=True)
             copy.update(final=True)
             self.assertEqual(self._pack(tmp, copy).extractfile("./joined/a").read(), b"x")
+
+    def test_long_steps_say_how_far_they_are(self) -> None:
+        for quick, steps in ((False, 2), (True, 1)):  # a full one also packs
+            with self.subTest(quick=quick), tempfile.TemporaryDirectory() as tmp:
+                root = make_deployment(tmp)
+                shutil.rmtree(root / "data/projects")
+                for number in range(3):
+                    self._write(root, f".kicad-prism/components/{number}", "x")
+                with patch.object(prism_backup, "PROGRESS_SECONDS", 0):
+                    _, _, _, out = self._create(root, Path(tmp) / "out.tar.gz", quick=quick)
+                for line in ("1 of 3 files", "3 of 3 files"):
+                    self.assertGreaterEqual(out.count(line), steps, out)
+
+    def test_progress_that_cannot_be_printed_loses_no_file(self) -> None:
+        with self._folder() as tmp, patch.object(prism_backup, "PROGRESS_SECONDS", 0), \
+                patch.object(prism_backup.tui, "hint", side_effect=BrokenPipeError):
+            root, copy = self._copy(tmp)
+            (root / "a").write_text("x", encoding="utf-8")
+            copy.update(final=True)
+            self.assertEqual(self._pack(tmp, copy).extractfile("./a").read(), b"x")
 
     def test_a_file_error_is_one_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

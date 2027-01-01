@@ -220,6 +220,7 @@ STORE_SETTINGS = {
 # A file changed this recently is read again by the next pass: a rewrite within
 # the clock's resolution would otherwise look unchanged.
 SETTLED_SECONDS = 5
+PROGRESS_SECONDS = 30
 SPOOL_BYTES = 64 * 1024 * 1024
 # What a full backup leaves free at the least on the disk it is written to.
 SPARE_BYTES = 10**9
@@ -726,6 +727,25 @@ def archive_directory(source: Path, target: Path) -> None:
         archive.add(source, arcname=".")
 
 
+class Progress:
+    """Says every half minute how far a long step is, one line each, so that it reads well in a log too."""
+
+    def __init__(self, total: int = 0) -> None:
+        self.total, self.files, self.bytes = total, 0, 0
+        self.due = time.monotonic() + PROGRESS_SECONDS
+
+    def add(self, files: int, size: int) -> None:
+        self.files += files
+        self.bytes += size
+        if time.monotonic() < self.due:
+            return
+        self.due = time.monotonic() + PROGRESS_SECONDS
+        of_total = f" of {self.total:,}" if self.total >= self.files else ""
+        # Callers take an OSError for a file that cannot be read, not for a closed pipe.
+        with contextlib.suppress(OSError):
+            tui.hint(f"{time.strftime('%H:%M:%S')}  {self.files:,}{of_total} files, {self.bytes / 1e9:.1f} GB")
+
+
 def refuse_moved_stores(config: dict) -> None:
     """``QUICK_STORES`` are the default places. A store that a setting moves elsewhere
     would be left out without a word, so refuse instead."""
@@ -772,14 +792,15 @@ def quick_files(projects: Path) -> Iterator[str]:
                     yield relative
 
 
-def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path) -> int:
+def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, tuple[int, int]], spool: Path,
+                      total: int = 0) -> int:
     """Add every file that is not in ``seen`` as it is now; return how many.
 
     Each file is read before its header is written, so one that grows or shrinks
     meanwhile cannot break the archive. It differs from ``seen`` afterwards, and
     the next pass adds it again: on extraction the last copy wins.
     """
-    added = 0
+    added, progress = 0, Progress(total)
     for relative in quick_files(projects):
         path = projects / relative
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_BYTES, dir=spool) as content:
@@ -798,6 +819,7 @@ def add_changed_files(archive: tarfile.TarFile, projects: Path, seen: dict[str, 
             info.size, info.mtime = content.tell(), found.st_mtime
             content.seek(0)
             archive.addfile(info, content)
+        progress.add(1, info.size)
         added += 1
         if time.time() - found.st_mtime > SETTLED_SECONDS:
             seen[relative] = version
@@ -828,7 +850,7 @@ def capture_quick(projects: Path, staging: Path, dump: Callable[[], None]) -> No
     """
     seen: dict[str, tuple[int, int]] = {}
     with tarfile.open(staging / QUICK_NAME, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive:
-        first = add_changed_files(archive, projects, seen, staging)
+        first = add_changed_files(archive, projects, seen, staging, sum(1 for _ in quick_files(projects)))
         dump()
         second = add_changed_files(archive, projects, seen, staging)
     tui.ok(QUICK_NAME, f"{first} files, then {second} new or changed since")
@@ -954,8 +976,10 @@ class ProjectCopy:
             children = (f"{name}/{entry}" for entry in inside)
             pending += [(child, parents) for child in children if not is_regenerable(child)]
 
-    def size(self) -> int:
-        return sum(found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode))
+    def size(self) -> tuple[int, int]:
+        """How many files there are, and their bytes."""
+        sizes = [found.st_size for _, found in self._walk(False) if stat.S_ISREG(found.st_mode)]
+        return len(sizes), sum(sizes)
 
     @staticmethod
     def _version(found: os.stat_result) -> tuple[int, ...]:
@@ -999,9 +1023,10 @@ class ProjectCopy:
         self.copied[name] = (version if settled else (), header, place, digest.hexdigest())
         return self._version(os.lstat(path)) == version
 
-    def update(self, *, final: bool = False) -> int:
+    def update(self, *, final: bool = False, total: int = 0) -> int:
         """Copy every new or changed file; return how many."""
         self.members, self.unsettled, self.kept, count = [], [], 0, 0
+        progress = Progress(total)
         for name, found in self._walk(final):
             try:
                 if not stat.S_ISREG(found.st_mode):
@@ -1015,6 +1040,7 @@ class ProjectCopy:
                     if not self._read(name) and final and not self._read(name) and not self._read(name):
                         self.unsettled.append(name)
                 self.kept += self.copied[name][1].size
+                progress.add(1, self.copied[name][1].size)
                 if final:
                     self.members.append(self.copied[name][1:])
             except OSError as error:
@@ -1031,6 +1057,7 @@ class ProjectCopy:
         with tarfile.open(target, "w:gz", compresslevel=PAYLOAD_COMPRESSLEVEL) as archive, checksums.open(
             "w", encoding="utf-8", errors="surrogateescape", newline="\n"
         ) as listing:
+            progress = Progress(sum(1 for _, _, digest in self.members if digest))
             for header, place, digest in self.members:
                 if not digest:
                     archive.addfile(header)
@@ -1038,6 +1065,7 @@ class ProjectCopy:
                 self.spool.seek(place)
                 content = _Hashed(self.spool)
                 archive.addfile(header, content)
+                progress.add(1, header.size)
                 if content.digest.hexdigest() != digest:
                     raise BackupError(
                         f"{header.name} came back from the staging folder different from what was written. "
@@ -1252,7 +1280,8 @@ def create(args: argparse.Namespace) -> int:
             # The spool and the packed files; then, without the spool, the packed files
             # and the archive. The dump is there beside the archive's copy of it.
             dumps = 2 * database_size(compose, root, env)
-            require_free_space(output.parent, 2 * copy.size() + dumps)
+            files, size = copy.size()
+            require_free_space(output.parent, 2 * size + dumps)
         paused_at, all_stopped = 0.0, False
         try:
             tui.write()
@@ -1263,7 +1292,7 @@ def create(args: argparse.Namespace) -> int:
                     tui.note("Copying project storage while Prism runs")
                 # The first pass takes long enough for much to change; the second
                 # leaves the pause only the last moments.
-                tui.ok("first pass", f"{copy.update()} files")
+                tui.ok("first pass", f"{copy.update(total=files)} files")
                 tui.ok("second pass", f"{copy.update()} new or changed")
                 # Again: files read twice take their place twice, and Prism writes too.
                 require_free_space(output.parent, copy.kept + dumps)
