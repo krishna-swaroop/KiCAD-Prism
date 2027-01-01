@@ -434,6 +434,22 @@ class RestoreStageTests(unittest.TestCase):
             code = prism_backup.restore(args)
         return code, compose_calls, pg_calls, output.getvalue()
 
+    def test_a_project_name_of_another_installation_is_refused_before_anything_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, archive = self._deployment(tmp)
+            live = Path(tmp) / "live"
+            live.mkdir()
+
+            def started_from(folder: Path) -> list[dict]:
+                return [{"Config": {"Labels": {"com.docker.compose.project.working_dir": str(folder)}}}]
+
+            with patch.object(prism_backup, "inspect_containers", return_value=started_from(live)), \
+                    self.assertRaisesRegex(prism_backup.BackupError, "replace its database"):
+                self._restore(root, archive, failing=set())
+            for folder in (root, Path(tmp) / "no-longer-there"):
+                self.assertEqual(prism_backup.other_installation(started_from(folder), root), "")
+            self.assertEqual(prism_backup.other_installation([{}, {"Config": None}], root), "")
+
     def test_a_failed_stop_does_nothing_destructive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root, archive = self._deployment(tmp)

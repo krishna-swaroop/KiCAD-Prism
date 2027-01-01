@@ -116,7 +116,7 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/dump"
 pg_restore --clean --if-exists -f "$work/restore.sql" "$work/dump"
 psql -U "$1" -d "$2" -tA -c "$3" > "$work/drop.sql"
-cat "$work/drop.sql" "$work/restore.sql" | psql -U "$1" -d "$2" -q -v ON_ERROR_STOP=1 --single-transaction
+cat "$work/drop.sql" "$work/restore.sql" | psql -U "$1" -d "$2" -q -v ON_ERROR_STOP=1 --single-transaction > /dev/null
 """
 
 # Everything here is authoritative: losing it means losing work. Each payload
@@ -617,17 +617,31 @@ def inspect_containers(compose: list[str], root: Path) -> list[dict]:
     listed = run(compose + ["ps", "--all", "--quiet"], root, capture=True)
     if listed.returncode != 0:
         return []
-    ids = listed.stdout.decode("utf-8", "replace").split()
+    ids = (listed.stdout or b"").decode("utf-8", "replace").split()
     if not ids:
         return []
     inspected = run(["docker", "inspect", *ids], root, capture=True)
     if inspected.returncode != 0:
         return []
     try:
-        data = json.loads(inspected.stdout.decode("utf-8", "replace"))
+        data = json.loads((inspected.stdout or b"").decode("utf-8", "replace"))
     except json.JSONDecodeError:
         return []
     return data if isinstance(data, list) else []
+
+
+def other_installation(inspected: list[dict], root: Path) -> str:
+    """The folder this Compose project was started from, if that is another one that still exists.
+
+    The project name decides which containers and database volume a command means. A
+    copied ``.env`` can carry the live installation's name into a trial copy.
+    """
+    for item in inspected:
+        labels = ((item.get("Config") or {}).get("Labels") or {}) if isinstance(item, dict) else {}
+        folder = str(labels.get("com.docker.compose.project.working_dir") or "")
+        if folder and Path(folder).is_dir() and not Path(folder).samefile(root):
+            return folder
+    return ""
 
 
 def present_application_services(compose: list[str], root: Path) -> list[str]:
@@ -1545,6 +1559,13 @@ def restore(args: argparse.Namespace) -> int:
     # an unsupported layout stops the restore while nothing has changed.
     config = compose_config(compose, root)
     payloads = resolve_payloads(compose, root, config)
+    other = other_installation(inspect_containers(compose, root), root)
+    if other and not getattr(args, "moved", False):
+        raise BackupError(
+            f"The Compose project `{config.get('name', '')}` is the installation in {other}. Restoring here would "
+            "replace its database. Nothing was changed. For a separate copy, give this one a project name of its own "
+            "and remove COMPOSE_PROJECT_NAME from its environment file. If that installation was moved here, add --moved."
+        )
     quick = bool(manifest.get("quick"))
     projects = root / dict(payloads)["projects"]
     absent: list[str] = []
@@ -1825,6 +1846,11 @@ def main(argv: list[str] | None = None) -> int:
         "--with-config",
         action="store_true",
         help="also write the archived generated/ files and sites/ over this deployment's",
+    )
+    restorer.add_argument(
+        "--moved",
+        action="store_true",
+        help="this installation ran from another folder before, which is still there",
     )
     restorer.set_defaults(handler=restore)
 
