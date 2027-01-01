@@ -1850,6 +1850,35 @@ fn a_fuse_joins_a_link_s_pins_and_parts_two_nets() {
 }
 
 #[test]
+fn a_fuse_hides_no_voltage_and_no_ground() {
+    // +12V on C1-1, through two fuses to a ground pin of C2.
+    let doc = done(
+        &base(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "part": "RATED" } },
+            add("nodes", &json!([{ "kind": "fuse" }, { "kind": "fuse" }])),
+            add(
+                "wires",
+                &json!([{ "a": cav("c1", "1"), "b": cav("f1", "1") }, { "a": cav("f1", "2"), "b": cav("f2", "1") },
+                        { "a": cav("f2", "2"), "b": cav("c2", "2") }])
+            )
+        ]),
+    );
+    assert_eq!(
+        said(&doc, "harness.wire-voltage"),
+        ["W1, W2, W3: RATED is rated for 10 V, the net is at 12 V"]
+    );
+    assert_eq!(said(&doc, "electrical.ground").len(), 1);
+}
+
+#[test]
+fn only_a_fuse_has_a_fuse() {
+    let nodes = |kind: &str| json!([add("nodes", &json!([{ "kind": kind, "fuse": "FUSE" }]))]);
+    assert_eq!(refused(&base(), &nodes("resistor")).0, "invalid");
+    assert!(refused(&base(), &nodes("relay")).1.ends_with("diode, fuse"));
+}
+
+#[test]
 fn fuses_and_other_parts_are_bought_and_change_nothing_else() {
     let bare = done(
         &wired(),

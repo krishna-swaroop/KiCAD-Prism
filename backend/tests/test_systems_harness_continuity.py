@@ -49,6 +49,20 @@ class ContinuityTests(unittest.TestCase):
         reads = [continuity.rows(parted(("r1", "fuse", value)))[0]["expect"] for value in ("3 A", None)]
         self.assertEqual(reads, ["R1: closed, 3 A", "R1: closed"])
 
+    def test_parts_in_series_are_read_from_end_to_end(self) -> None:
+        h = parted(("r1", "fuse", "3 A"), ("f2", "fuse", None))
+        h["wires"].append(_wire("w3", {"at": "r1", "cavity": "2"}, {"at": "f2", "cavity": "1"}))
+        nets = [*h["continuity"]["nets"], {"points": [], "wires": ["w3"]}]
+        h["continuity"] = {"nets": nets, "parts": [{"id": "r1", "nets": [0, 2]}, {"id": "f2", "nets": [1, 2]}]}
+        first, *opens, _ = continuity.rows(h)
+        self.assertEqual((first["from_pin"], first["to_pin"], first["expect"], first["wires"]),
+                         ("1", "2", "R1: closed, 3 A, F2: closed, in series", ["W1", "W3", "W2"]))
+        self.assertEqual([r["expect"] for r in opens], ["Open, but for R1 3 A and F2"] * 2)
+        # A diode in the chain is read the way it conducts.
+        h["nodes"][1]["kind"] = "diode"
+        h["continuity"]["parts"][1]["nets"] = [1, 2]
+        self.assertEqual((continuity.rows(h)[0]["from_pin"], continuity.rows(h)[0]["expect"]), ("2", "F2: conducts this way only, R1: closed, 3 A, in series"))
+
     def test_parts_side_by_side_name_each_other(self) -> None:
         first, second, *_ = continuity.rows(parted(("r1", "resistor", None), ("d1", "diode", None)))
         self.assertEqual(first["expect"], "R1: value not set, with D1 across it")

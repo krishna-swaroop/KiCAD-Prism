@@ -135,3 +135,35 @@ it("gives a link nobody mapped the pins its wires join, when one is cut", () => 
   expect(cut.connections![0].mapping).toEqual({ kind: "pin-map", pinMap: { 1: "3" } });
   expect(cut.patches![0].pins).toEqual({ 1: [{ link: "l1", pin: "1" }] });
 });
+
+it("finds a link's pins through a fuse", () => {
+  const wires = [{ a: cav("c1", "1"), b: cav("f1", "1") }, { a: cav("f1", "2"), b: cav("f2", "1") }, { a: cav("f2", "2"), b: cav("c2", "3") }, { a: cav("c1", "2"), b: cav("c2", "2") }];
+  const document = preview({}, [link("l1", "b"), { op: "add-harness", id: "h1", name: "Main", links: ["l1"] }, add("nodes", [{ kind: "fuse" }, { kind: "fuse" }]), add("wires", wires)]);
+  const h = shown(document);
+  const pins = ["1", "2", "3"].map((number) => ({ number, net: null }));
+  const read = { ...h, ends: h.ends.map((e) => ({ ...e, pins })) } as unknown as ViewHarness;
+  const cut = made(document, patchWires(document, read, read.wires.filter((w) => w.id === "w2" || w.id === "w4")));
+  expect(cut.connections![0].mapping).toEqual({ kind: "pin-map", pinMap: { 1: "3", 2: "2" } });
+  expect(cut.patches![0]).toMatchObject({ pinCount: 2, pins: { 1: [{ link: "l1", pin: "1" }], 2: [{ link: "l1", pin: "2" }] } });
+});
+
+it("keeps other parts once, through a cut and a join", () => {
+  const parts = (at: string, list: "bundles" | "ends", part: string): Op => ({ op: "set-harness-items", harness: "h1", list, ids: [at], set: { parts: [{ part, quantity: 3 }] } });
+  const document = preview(BASE, [parts("b1", "bundles", "CLIP"), parts("c1", "ends", "TAG")]);
+  const bought = (doc: SystemDocument) => all(doc).flatMap((h) => [...h.bundles, ...h.ends].flatMap((x) => x.parts ?? [])).map((p) => `${p.quantity} ${p.part}`).sort();
+  const cut = made(document, patchOps(document, shown(document), shown(document).bundles[0], 0.5));
+  expect(bought(cut)).toEqual(["3 CLIP", "3 TAG"]);
+  expect(bought(made(cut, joinOps(cut, "pc1")))).toEqual(["3 CLIP", "3 TAG"]);
+});
+
+it("adds up the other parts of a connector both harnesses are on", () => {
+  // Both halves' harnesses have a wire to A: one straight, one through the patch connector.
+  const document = preview({}, [
+    link("l1", "b"), link("l2", "c"), { op: "add-patch", id: "pc1", name: "PC1", pinCount: 2 }, { op: "set-through", id: "l1", through: [{ patch: "pc1", half: "a" }] },
+    { op: "add-harness", id: "h1", name: "Near", links: [{ link: "l1", to: "pc1" }] }, { op: "add-harness", id: "h2", name: "Far", links: [{ link: "l1", from: "pc1" }, { link: "l2" }] },
+  ]);
+  const ends = all(document).map((h) => [h.id, h.ends.find((e) => e.occ === "a")!.id]);
+  const tagged = preview(document, ends.map(([harness, id], i): Op => ({ op: "set-harness-items", harness, list: "ends", ids: [id], set: { parts: [{ part: ["NEAR", "FAR"][i] }] } })));
+  const joined = made(tagged, joinOps(tagged, "pc1"));
+  expect(all(joined)[0].ends.find((e) => e.occ === "a")!.parts).toEqual([{ part: "NEAR" }, { part: "FAR" }]);
+});

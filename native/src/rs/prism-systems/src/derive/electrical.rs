@@ -6,6 +6,7 @@
 
 use super::HarnessOut;
 use super::findings::Findings;
+use super::nets::{Union, net_nodes};
 use super::{Context, node, pin_key};
 use crate::board::{Component, ComponentPin};
 use crate::names::{Rail, about, active_low, control, leg, rail};
@@ -67,10 +68,10 @@ fn kind(pin: &ComponentPin) -> &str {
 }
 
 impl<'a> Parts<'a> {
-    fn read(cx: &Context<'a>, sources: &'a Sources, nets: &'a [Net]) -> Self {
+    fn read(cx: &Context<'a>, sources: &'a Sources, nets: &'a [Live]) -> Self {
         let wanted: HashSet<(&str, &str)> = nets
             .iter()
-            .flat_map(|n| &n.nets)
+            .flat_map(|n| &n.net.nets)
             .map(|l| (l.occ.as_str(), l.net.as_str()))
             .collect();
         let connected_conns: HashSet<(&str, &str)> = cx
@@ -187,17 +188,45 @@ fn spoken(cx: &Context<'_>, names: &[&Named<'_>]) -> String {
     super::listed(&each)
 }
 
+/// Nets that fuses join, as one under the first one's id: while the fuses hold they are. With it
+/// the ids of them all.
+pub(super) struct Live {
+    net: Net,
+    joined: Vec<String>,
+}
+
+pub(super) fn across_fuses(nets: &[Net], fused: &mut Union) -> Vec<Live> {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let mut live: Vec<Live> = Vec::with_capacity(nets.len());
+    for net in nets {
+        let root = net_nodes(net).first().map(|node| fused.find(node));
+        if let Some(&first) = root.as_ref().and_then(|root| at.get(root)) {
+            let Live { net: whole, joined } = &mut live[first];
+            whole.nets.extend(net.nets.iter().cloned());
+            whole.pins.extend(net.pins.iter().cloned());
+            joined.push(net.id.clone());
+        } else {
+            at.extend(root.map(|root| (root, live.len())));
+            live.push(Live {
+                net: net.clone(),
+                joined: vec![net.id.clone()],
+            });
+        }
+    }
+    live
+}
+
 /// Raise what the names and symbols on each net that joins two occurrences say is wrong.
 pub(super) fn check<'a>(
     cx: &Context<'a>,
     sources: &'a Sources,
-    nets: &'a [Net],
+    nets: &'a [Live],
     harnesses: &[HarnessOut],
     findings: &mut Findings<'_>,
 ) {
     let at_a_part = at_a_part(cx, harnesses);
     let parts = Parts::read(cx, sources, nets);
-    for net in nets {
+    for Live { net, joined } in nets {
         let occs: BTreeSet<&str> = net
             .nets
             .iter()
@@ -212,7 +241,7 @@ pub(super) fn check<'a>(
             parts: &parts,
             net,
             occs: &occs,
-            at_a_part: at_a_part.contains(net.id.as_str()),
+            at_a_part: joined.iter().any(|id| at_a_part.contains(id.as_str())),
         };
         let names = names(cx, net);
         check.levels(&names, findings);
@@ -233,7 +262,7 @@ struct Check<'c, 'a> {
     at_a_part: bool,
 }
 
-/// The nets that meet a resistor, diode or fuse inside a harness.
+/// The ids of the nets that meet a resistor, diode or fuse inside a harness.
 fn at_a_part<'h>(cx: &Context<'_>, harnesses: &'h [HarnessOut]) -> HashSet<&'h str> {
     let mut found = HashSet::new();
     for (harness, out) in cx.document.harnesses.iter().zip(harnesses) {

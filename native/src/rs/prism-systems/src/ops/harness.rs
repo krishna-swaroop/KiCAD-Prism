@@ -317,7 +317,7 @@ fn letters(list: &str, item: &Map<String, Value>) -> Step<&'static str> {
         },
         "nodes" => serde_json::from_value::<NodeKind>(kind)
             .map(NodeKind::letters)
-            .map_err(|_| bad("branch, splice, resistor, diode")),
+            .map_err(|_| bad("branch, splice, resistor, diode, fuse")),
         "cables" => serde_json::from_value::<CableKind>(kind)
             .map(CableKind::letters)
             .map_err(|_| bad("cable, twist")),

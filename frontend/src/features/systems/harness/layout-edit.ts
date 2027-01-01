@@ -210,7 +210,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       const node = open.sort((p, q) => at(p).length - at(q).length)[0];
       if (!leg || !node || at(node).length < 3) return { error: "Nothing branches off this bundle" };
       const keep = far(leg, node);
-      for (const b of at(node)) if (b.id !== leg.id) turned(b.id, { [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm), ...guessed(b.estimated || leg.estimated) });
+      at(node).filter((b) => b.id !== leg.id).forEach((b, i) => turned(b.id, { ...(i ? {} : { parts: allParts(b, leg) }), [b.a === node ? "a" : "b"]: keep, lengthMm: sum(b.lengthMm, leg.lengthMm), ...guessed(b.estimated || leg.estimated) }));
       legs = legs.filter((b) => b.id !== leg.id);
       gone.add(node);
       return { id: keep };

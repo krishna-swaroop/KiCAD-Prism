@@ -287,4 +287,13 @@ it("keeps what is bought with a bundle when two become one", () => {
   const parts = allParts({ parts: [{ part: "CLIP", quantity: 2 }, {}] }, { parts: [{ part: "CLIP" }, { part: "FERRITE" }] }, {});
   expect(parts).toEqual([{ part: "CLIP", quantity: 3 }, {}, { part: "FERRITE" }]);
   expect(allParts({}, {})).toBeUndefined();
+  // A line takes 1000 at most.
+  expect(allParts({ parts: [{ part: "CLIP", quantity: 600 }] }, { parts: [{ part: "CLIP", quantity: 600 }] })).toHaveLength(2);
+});
+
+it("keeps the other parts of a stretch that is shared no more", () => {
+  const document = preview(FOUR, [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b3"], set: { parts: [{ part: "FERRITE" }] } }]);
+  const bought = (doc: SystemDocument) => shown(doc).bundles.flatMap((b) => b.parts ?? []);
+  expect(bought(shaped((d) => d.split("b3"), document))).toEqual([{ part: "FERRITE" }]);
+  expect(bought(after2(deleteOps(shown(document), ["bp2"]), document))).toEqual([{ part: "FERRITE" }]);
 });

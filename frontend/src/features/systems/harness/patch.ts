@@ -109,12 +109,15 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     return { near: { ...wire, [outer]: at(view, "near") } as Wire, far: { ...wire, [inner]: at(view, "far") } as Wire };
   });
 
+  // A fuse joins its sides, as a splice does.
+  const fuses = h.nodes.filter((n) => n.kind === "fuse").map((n): [string, string] => [placeOf({ at: n.id, cavity: "1" }), placeOf({ at: n.id, cavity: "2" })]);
   // Each link's pins take the patch pin their wire has; those with no wire yet take the next.
-  const joined = groups(h.wires.filter((w) => !cut.includes(w) && w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
+  const meets = (wires: ViewWire[]) => groups([...wires.filter((w) => w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]), ...fuses]);
+  const joined = meets(h.wires.filter((w) => !cut.includes(w)));
   const pins: NonNullable<DocumentPatch["pins"]> = {};
   // A link nobody mapped joins what its wires do. They are about to be cut, so it takes that as its mapping.
   const mappings: Op[] = [];
-  const met = groups(h.wires.filter((w) => w.a.land !== "open" && w.b.land !== "open").map((w): [string, string] => [placeOf(w.a), placeOf(w.b)]));
+  const met = meets(h.wires);
   for (const s of crossing) {
     const [a, b] = endsOf(document, h, s) as [ViewHarness["ends"][number], ViewHarness["ends"][number]];
     const link = linkOf(document, s.link)!;
@@ -150,7 +153,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ends: [...(own.ends ?? []).filter((e) => isFar(e.id)).map(bare), { id: ends.far, kind: "patch", patch, half: "b" }],
     nodes: (own.nodes ?? []).filter((n) => isFar(n.id)).map(bare),
     cables: (own.cables ?? []).filter((c) => uses(farWires).has(c.id)).map(bare),
-    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
+    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, parts: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
     wires: farWires.sort((p, q) => Number(p.id.slice(1)) - Number(q.id.slice(1))),
   };
   const moved = (["ends", "nodes", "bundles"] as const).flatMap((list) => (content[list] ?? []).map((x) => x.id));
@@ -258,7 +261,8 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
     const same = after.ends?.find((x) => (occ ? x.occ === occ && x.conn === conn : other && x.patch === other && x.half === half));
     names.set(id, same?.id ?? next("ends", kind));
     if (!same) add.ends.push({ ...bare(rest), id: names.get(id), kind });
-    else if (!kept.has(same.id) && Object.keys(rest).length) sets.push(setItems(ref, "ends", [same.id], bare(rest)));
+    else if (kept.has(same.id)) { if (rest.parts) sets.push(setItems(ref, "ends", [same.id], { parts: allParts(same, rest) })); }
+    else if (Object.keys(rest).length) sets.push(setItems(ref, "ends", [same.id], bare(rest)));
   }
   for (const n of far?.h.nodes ?? []) { names.set(n.id, next("nodes", n.kind)); add.nodes.push({ ...bare(n), id: names.get(n.id) }); }
 

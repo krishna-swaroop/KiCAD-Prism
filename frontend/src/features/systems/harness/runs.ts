@@ -39,12 +39,16 @@ export function together(p: Run, q: Run): Fitting[] | undefined {
   return all.length ? all : undefined;
 }
 
+/** The most of a part one line takes. */
+const MOST = 1000;
+
 /** The other parts of several runs made one: nothing that is bought gets lost. */
-export function allParts(...runs: Pick<Bundle, "parts">[]): OtherPart[] | undefined {
+export function allParts(...runs: { parts?: OtherPart[] }[]): OtherPart[] | undefined {
   const out: OtherPart[] = [];
   for (const p of runs.flatMap((r) => r.parts ?? [])) {
-    const i = out.findIndex((x) => x.part === p.part);
-    if (i < 0) out.push(p); else out[i] = { ...p, quantity: (out[i].quantity ?? 1) + (p.quantity ?? 1) };
+    const both = (x: OtherPart) => (x.quantity ?? 1) + (p.quantity ?? 1);
+    const i = out.findIndex((x) => x.part === p.part && both(x) <= MOST);
+    if (i < 0) out.push(p); else out[i] = { ...p, quantity: both(out[i]) };
   }
   return out.length ? out : undefined;
 }

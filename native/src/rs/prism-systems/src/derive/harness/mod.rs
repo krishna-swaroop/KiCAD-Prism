@@ -210,6 +210,19 @@ pub(super) fn join(cx: &Context<'_>, union: &mut Union) {
     }
 }
 
+/// What is at one potential while every fuse holds: `union` with the sides of each joined.
+pub(super) fn through_fuses(cx: &Context<'_>, union: &Union) -> Union {
+    let mut fused = union.clone();
+    for harness in &cx.document.harnesses {
+        for fuse in harness.nodes.iter().filter(|n| n.kind == NodeKind::Fuse) {
+            let sides = NodeKind::Fuse.sides();
+            let side = |i: usize| format!("{VIRTUAL}{}/{}/{}", harness.id, fuse.id, sides[i]);
+            fused.union(&side(0), &side(1));
+        }
+    }
+    fused
+}
+
 /// Which harness ends share a connector or a patch half, and which of them brings its housing.
 /// Both are named as [`HarnessEnd::place`] does.
 pub(super) struct Shared<'a> {
@@ -323,10 +336,11 @@ fn shared<'a>(cx: &Context<'a>) -> Shared<'a> {
     found
 }
 
-/// Every harness, once the system's nets are known.
+/// Every harness, once the system's nets are known. The unions are of the nets, and of
+/// [`through_fuses`].
 pub(super) fn harnesses(
     cx: &Context<'_>,
-    union: &mut Union,
+    (union, fused): (&mut Union, &mut Union),
     wiring: &mut Union,
     nets: &[Net],
     findings: &mut Findings<'_>,
@@ -338,6 +352,7 @@ pub(super) fn harnesses(
         .iter()
         .filter_map(|n| Some((union.find(net_nodes(n).first()?), n)))
         .collect();
+    let volts = ratings::volts(cx, nets, fused);
     let shared = shared(cx);
     checks::overlaps(cx, &shared, findings);
     cx.document
@@ -346,9 +361,9 @@ pub(super) fn harnesses(
         .map(|harness| {
             one(
                 &Work { cx, harness },
-                union,
+                (union, fused),
                 wiring,
-                &ids,
+                (&ids, &volts),
                 &shared,
                 findings,
             )
@@ -358,9 +373,9 @@ pub(super) fn harnesses(
 
 fn one(
     work: &Work<'_>,
-    union: &mut Union,
+    (union, fused): (&mut Union, &mut Union),
     wiring: &mut Union,
-    nets: &HashMap<String, &Net>,
+    (nets, volts): (&HashMap<String, &Net>, &HashMap<String, f64>),
     shared: &Shared<'_>,
     findings: &mut Findings<'_>,
 ) -> HarnessOut {
@@ -420,7 +435,8 @@ fn one(
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
     fit::check(work, &bundles, findings);
-    ratings::voltages(work, &wires, nets, findings);
+    let carried = |w: &Wire| volts.get(&fused.find(&work.system_nodes(w)[0])).copied();
+    ratings::voltages(work, &wires, carried, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
     HarnessOut {

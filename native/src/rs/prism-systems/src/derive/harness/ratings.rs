@@ -4,7 +4,9 @@
 use super::out::{BundleOut, HarnessOut, Run, RunSource, WireOut};
 use super::runs::{Vec3, minus, plus, size};
 use super::{Findings, Work};
-use crate::derive::{electrical, listed};
+use crate::derive::nets::{Union, net_nodes};
+use crate::derive::{Context, electrical, listed};
+use crate::harness::Wire;
 use crate::names::{Rail, rail};
 use crate::out::{Net, Severity};
 use crate::pose::cross;
@@ -14,34 +16,37 @@ use std::collections::{BTreeMap, HashMap};
 /// How far a path from CAD may be from its curve, mm: what thinning it leaves, and rounding its points.
 const OFF_MM: f64 = 0.06;
 
-/// The highest voltage a net's names state, on boards and on devices' pins, either side of ground.
-fn volts(work: &Work<'_>, net: &Net) -> Option<f64> {
-    let names = electrical::names(work.cx, net);
-    let stated = names.iter().filter_map(|n| match rail(n.name)? {
-        Rail::Volts(v) => Some(v.abs()),
-        Rail::Ground => None,
-    });
-    stated.reduce(f64::max)
+/// The highest voltage the names on a net state, on boards and on devices' pins, either side of ground,
+/// by its root among what the fuses join.
+pub(super) fn volts(cx: &Context<'_>, nets: &[Net], fused: &mut Union) -> HashMap<String, f64> {
+    let mut found: HashMap<String, f64> = HashMap::new();
+    for net in nets {
+        let names = electrical::names(cx, net);
+        let stated = names.iter().filter_map(|n| match rail(n.name)? {
+            Rail::Volts(v) => Some(v.abs()),
+            Rail::Ground => None,
+        });
+        if let Some((most, node)) = stated.reduce(f64::max).zip(net_nodes(net).first()) {
+            let volts = found.entry(fused.find(node)).or_insert(most);
+            *volts = volts.max(most);
+        }
+    }
+    found
 }
 
 /// Wires on a net above what their part is rated for, once per part.
 pub(super) fn voltages(
     work: &Work<'_>,
     wires: &[WireOut],
-    nets: &HashMap<String, &Net>,
+    mut carried: impl FnMut(&Wire) -> Option<f64>,
     findings: &mut Findings<'_>,
 ) {
-    let stated: HashMap<&str, f64> = nets
-        .values()
-        .filter_map(|n| Some((n.id.as_str(), volts(work, n)?)))
-        .collect();
     let mut over: BTreeMap<&str, (f64, f64, Vec<&WireOut>)> = BTreeMap::new();
     for wire in wires {
         let Some((mpn, facts)) = work.rated(&wire.item) else {
             continue;
         };
-        let carried = wire.net.as_deref().and_then(|n| stated.get(n).copied());
-        if let Some((carried, most)) = carried.zip(facts.voltage_v)
+        if let Some((carried, most)) = carried(&wire.item).zip(facts.voltage_v)
             && carried > most
         {
             let entry = over.entry(mpn).or_insert((most, carried, Vec::new()));

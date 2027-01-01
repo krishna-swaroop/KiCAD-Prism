@@ -229,8 +229,10 @@ export function deleteOps(h: ViewHarness, ids: string[]): { ops: Op[] } | { erro
     if (here.length === 0) continue;
     const fold = here.map((b) => ({ b, to: b.a === id ? b.b : b.a })).find(({ to }) => nodeOf(h, to)?.kind === "branch" && !picked.has(to));
     if (here.length > 2 && fold && nodeOf(h, id)?.kind === "branch") {
+      const first = here.find((b) => b !== fold.b);
       bundles = bundles.filter((b) => b !== fold.b).map((b) => (here.includes(b) ? {
         ...b, [b.a === id ? "a" : "b"]: fold.to, lengthMm: b.lengthMm !== undefined && fold.b.lengthMm !== undefined ? b.lengthMm + fold.b.lengthMm : undefined,
+        parts: b === first ? allParts(b, fold.b) : b.parts,
       } : b));
       dropped.add(fold.b.id);
       continue;

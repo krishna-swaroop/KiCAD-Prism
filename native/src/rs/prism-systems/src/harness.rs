@@ -586,6 +586,10 @@ impl Harness {
     }
 
     fn check_sizes(&self) -> Result<(), Problem> {
+        let fused = |n: &&Node| n.fuse.is_some() && n.kind != NodeKind::Fuse;
+        if let Some(node) = self.nodes.iter().find(fused) {
+            return Err(("invalid", format!("{}: only a fuse has a fuse", node.id)));
+        }
         let twice = |awg: Option<i32>, mm2: Option<f64>| awg.is_some() && mm2.is_some();
         let wire = self.wires.iter().find(|w| twice(w.awg, w.mm2));
         let what = match wire {
