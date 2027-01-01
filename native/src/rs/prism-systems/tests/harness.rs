@@ -69,6 +69,14 @@ fn sources() -> Sources {
         contact("THIN", "30", "26"),
         contact("THICK", "24", "20"),
         part("WIRE", json!({ "role": "wire", "odMm": 1.0 })),
+        part(
+            "SLEEVE",
+            json!({ "role": "sleeve", "diameterMinMm": 3.0, "diameterMaxMm": 6.0 }),
+        ),
+        part(
+            "SHRINK",
+            json!({ "role": "heat-shrink", "diameterMaxMm": 9.0, "shrinkRatio": 2.0 }),
+        ),
     ]
     .into_iter()
     .collect();
@@ -1172,4 +1180,87 @@ fn a_finding_that_now_stands_for_more_is_listed_as_changed() {
     };
     assert!(codes(&one, &two).contains(&"harness.link-unwired"));
     assert!(!codes(&two, &two).contains(&"harness.link-unwired"));
+}
+
+/// The findings of one code, as their messages.
+fn said(doc: &Value, code: &str) -> Vec<String> {
+    let found = view(doc).findings;
+    let own = found.iter().filter(|f| f.code == code);
+    own.map(|f| f.message.clone()).collect()
+}
+
+#[test]
+fn a_covering_must_go_over_the_bundle() {
+    let run = done(
+        &wired(),
+        &json!([add(
+            "bundles",
+            &json!([{ "a": "c1", "b": "c2", "lengthMm": 100 }])
+        )]),
+    );
+    let covered = |od: f64, parts: &[&str]| {
+        let coverings: Vec<Value> = parts
+            .iter()
+            .map(|p| json!({ "kind": "sleeve", "part": p }))
+            .collect();
+        let doc = done(
+            &run,
+            &json!([{ "op": "set-harness", "id": "h1", "defaults": { "odMm": od } },
+                    set("bundles", &json!(["b1"]), &json!({ "coverings": coverings }))]),
+        );
+        said(&doc, "harness.covering-size")
+    };
+    // Four wires of 2 mm come to 4.8 mm.
+    assert!(covered(2.0, &["SLEEVE", "SHRINK"]).is_empty());
+    assert_eq!(
+        covered(3.0, &["SLEEVE"]),
+        ["B1: SLEEVE fits up to 6.0 mm, the bundle is 7.2 mm"]
+    );
+    // 2:1 from 9 mm grips nothing under 4.5 mm.
+    assert_eq!(
+        covered(1.0, &["SHRINK"]),
+        ["B1: SHRINK fits 4.5 mm and up, the bundle is 2.4 mm"]
+    );
+    // Over another covering it may still grip: how thick that is is not known.
+    assert!(covered(1.5, &["SLEEVE", "SHRINK"]).is_empty());
+    // A part with no sizes is not guessed at.
+    assert!(covered(3.0, &["WIRE"]).is_empty());
+}
+
+#[test]
+fn terminals_and_splices_must_take_their_wires() {
+    let doc = done(
+        &base(),
+        &json!([
+            add("ends", &json!([{ "kind": "terminal", "part": "THICK" }])),
+            add("nodes", &json!([{ "kind": "splice", "part": "THICK" }])),
+            add(
+                "wires",
+                &json!([
+                { "a": cav("c1", "1"), "b": { "at": "t1" } },
+                { "a": cav("c1", "2"), "b": { "at": "s1" } },
+                { "a": { "at": "s1" }, "b": cav("c2", "2") }])
+            )
+        ]),
+    );
+    let sized = |one: i32, left: i32, right: i32| {
+        let doc = done(
+            &doc,
+            &json!([
+                set("wires", &json!(["w1"]), &json!({ "awg": one })),
+                set("wires", &json!(["w2"]), &json!({ "awg": left })),
+                set("wires", &json!(["w3"]), &json!({ "awg": right }))
+            ]),
+        );
+        said(&doc, "harness.terminal-gauge")
+    };
+    assert!(sized(22, 20, 20).is_empty());
+    assert_eq!(
+        sized(28, 16, 20),
+        [
+            "S1: THICK does not take W2, 16 AWG",
+            "T1: THICK does not take 28 AWG"
+        ]
+    );
+    assert_eq!(sized(22, 30, 30), ["S1: THICK is too large for its wires"]);
 }

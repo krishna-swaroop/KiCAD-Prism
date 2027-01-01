@@ -327,6 +327,9 @@ pub struct HarnessFacts {
     pub diameter_min_mm: Option<f64>,
     #[serde(default)]
     pub diameter_max_mm: Option<f64>,
+    /// How many times smaller heat-shrink gets.
+    #[serde(default)]
+    pub shrink_ratio: Option<f64>,
 }
 
 /// A part's datum for one footprint: the datum, or why it cannot be read.

@@ -5,6 +5,7 @@ mod bom;
 mod checks;
 mod clear;
 mod continuity;
+mod fit;
 mod out;
 mod parts;
 mod runs;
@@ -325,7 +326,7 @@ fn one(
         .iter()
         .map(|end| parts::end_out(work, end, assembly[end.id.as_str()], shared))
         .collect();
-    let bundles = h
+    let bundles: Vec<BundleOut> = h
         .bundles
         .iter()
         .map(|b| {
@@ -335,6 +336,7 @@ fn one(
         .collect();
     let proposed = checks::links(work, wiring, findings);
     checks::harness(work, &ends, &wires, findings);
+    fit::check(work, &bundles, findings);
     let bom = bom::bom(work, &ends, &wires, shared);
     let continuity = continuity::continuity(h, &ends);
     HarnessOut {
