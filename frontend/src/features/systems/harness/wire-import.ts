@@ -198,8 +198,9 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
   const reads = rows.map((cells, key) => readCells(h, cells, mapping, shown[key]));
   const wires = match(h, reads.map((r) => ("why" in r ? null : r)));
   const seen = new Set<string>();
+  const column = mapping.indexOf("wire");
   return settle(h, reads.map((r, key): Row => {
-    const named = mapping.indexOf("wire") < 0 ? "" : rows[key][mapping.indexOf("wire")]?.trim().toLowerCase();
+    const named = column < 0 ? "" : rows[key][column]?.trim().toLowerCase();
     const row: Row = { key, status: "same", wire: wires[key] ?? h.wires.find((w) => w.id === named) ?? null, cells: shown[key], set: {} };
     const refuse = (why: string): Row => ({ ...row, status: "refused", why });
     if ("why" in r) return refuse(r.why);
@@ -315,6 +316,7 @@ export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly
   // The engine puts no wire without a note on a reserved pin, not even back.
   const stays = (r: Row) => !r.wire!.note && [r.wire!.a, r.wire!.b].some((e) => pinOf(h, e)?.reserved);
   const lifted = many ? changed.filter((r) => !stays(r)) : moved;
+  const up = new Set(lifted);
   const ops: Op[] = [];
   const full = (r: Row) => Object.fromEntries(Object.entries({ ...stored.find((w) => w.id === r.wire!.id), ...r.set }).filter(([, v]) => v !== null && v !== undefined));
   if (lift) {
@@ -322,12 +324,12 @@ export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly
     ops.push({ op: "add-harness-items", harness: h.id, list: "wires", items: lifted.map(full), restore: true });
   }
   const alike = new Map<string, { set: Record<string, unknown>; ids: string[] }>();
-  for (const r of lift ? changed.filter((x) => !lifted.includes(x)) : changed) {
+  for (const r of lift ? changed.filter((x) => !up.has(x)) : changed) {
     const key = JSON.stringify(r.set);
     alike.set(key, { set: r.set, ids: [...(alike.get(key)?.ids ?? []), r.wire!.id] });
   }
   for (const { set, ids } of alike.values()) ops.push(setItems(h, "wires", ids, set));
-  const fresh = rows.filter((r) => r.status === "new").map((r) => Object.fromEntries(Object.entries(r.set).filter(([, v]) => v !== null)));
+  const fresh = rows.flatMap((r) => (r.status !== "new" ? [] : Object.fromEntries(Object.entries(r.set).filter(([, v]) => v !== null))));
   if (fresh.length) ops.push(items(h, "wires", fresh));
   return ops;
 }
