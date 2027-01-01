@@ -46,7 +46,7 @@ export function PartsTable({ lines, reading = false, names, short, selected = []
                 {lacking ? <Button size="xs" variant={only ? "secondary" : "ghost"} className="text-warning-text" aria-pressed={only} onClick={() => setOpen(!only)}>{`${lacking} not chosen`}</Button> : null}
               </span>
             </th>
-            <th>Description</th><th className="w-52 text-right">Quantity</th><th className="w-2/5">Used by</th>
+            <th>Description</th><th className="w-40 text-right">Quantity</th><th className="w-1/4">Used by</th>
           </tr>
         </thead>
         {kinds(only ? lines.filter(lacks) : lines).map(({ kind, lines: own }) => (

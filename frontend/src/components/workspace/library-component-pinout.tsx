@@ -1,13 +1,15 @@
-import { useMemo, useState, type ClipboardEvent } from "react";
+import { useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import type { Pinout, PinoutWire } from "@/features/systems/api";
 import { ChoiceField, ColourField, NumberField, TextField } from "@/features/systems/harness/fields";
 import { readNumber, readSize, sizeText } from "@/features/systems/harness/model";
 import { pinoutText } from "@/features/systems/harness/pinout";
 import { WireSwatch } from "@/features/systems/harness/wire-table";
+import { cn } from "@/lib/utils";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { readPinout, savePinout, type PinoutPage } from "./catalog-client";
 import { PanelCard } from "./library-component-chrome";
@@ -32,12 +34,18 @@ export function pastedWires(text: string, cable: boolean): PinoutWire[] | { erro
   return out;
 }
 
-/** What keeps a pinout from being saved. */
-function problem(wires: readonly PinoutWire[], cable: boolean): string | null {
-  if (wires.some((w) => !w.pin || (cable && !w.to))) return "Every wire needs its pin";
-  const runs = wires.map((w) => (cable ? `${w.pin} to ${w.to}` : w.pin));
-  const twice = runs.find((run, i) => runs.indexOf(run) !== i);
-  return twice ? `Pin ${twice} is there twice` : null;
+/** What keeps a pinout from being saved, and the wires it is about. */
+function problem(wires: readonly PinoutWire[], cable: boolean): { text: string; at: ReadonlySet<PinoutWire> } | null {
+  const bare = wires.filter((w) => !w.pin || (cable && !w.to));
+  if (bare.length) return { text: "Every wire needs its pin", at: new Set() };
+  const byRun = new Map<string, PinoutWire[]>();
+  for (const w of wires) {
+    const run = cable ? `${w.pin} to ${w.to}` : w.pin;
+    const same = byRun.get(run);
+    if (same) same.push(w); else byRun.set(run, [w]);
+  }
+  const twice = [...byRun].find(([, all]) => all.length > 1);
+  return twice ? { text: `Pin ${twice[0]} is there twice`, at: new Set(twice[1]) } : null;
 }
 
 /** The pin after the last one, where pins are numbers. */
@@ -53,50 +61,67 @@ function Editor({ page, onSave, onCancel }: { page: PinoutPage; onSave: (pinout:
   const [lengthMm, setLength] = useState(page.lengthMm ?? null);
   const [wires, setWires] = useState<readonly Draft[]>(() => (page.wires.length ? page.wires : [{ pin: "1" }]).map(keyed));
   const [saving, setSaving] = useState(false);
-  const put = (i: number, patch: Partial<PinoutWire>) => setWires((all) => all.map((w, j) => (j === i ? { ...w, ...patch } : w)));
+  const touched = useRef(false);
+  const edit = (change: (all: readonly Draft[]) => readonly Draft[]) => { touched.current = true; setWires(change); };
+  const put = (i: number, patch: Partial<PinoutWire>) => edit((all) => all.map((w, j) => (j === i ? { ...w, ...patch } : w)));
   const wrong = problem(wires, cable);
   const paste = (event: ClipboardEvent, i: number) => {
     const text = event.clipboardData.getData("text");
     if (!/[\t\n]/.test(text.trim())) return;
     event.preventDefault();
     const found = pastedWires(text, cable);
-    if ("error" in found) toast.error(found.error); else setWires((all) => [...all.slice(0, i), ...found.map(keyed), ...all.slice(i + found.length)]);
+    if ("error" in found) toast.error(found.error); else edit((all) => [...all.slice(0, i), ...found.map(keyed), ...all.slice(i + found.length)]);
   };
-  const add = () => setWires((all) => {
+  const add = () => edit((all) => {
     const last = all.at(-1);
     return [...all, keyed({ ...(last ? { awg: last.awg, mm2: last.mm2 } : {}), pin: after(last?.pin), ...(cable ? { to: after(last?.to) } : {}) })];
   });
+  const form = useRef<HTMLDivElement>(null);
+  const [leaving, setLeaving] = useState(false);
+  const plain = (): PinoutWire[] => wires.map(({ to, key: _, ...w }) => (cable ? { ...w, to } : w));
   const save = async () => {
+    // A field that refused what was typed still holds it, and the value from before is not what is meant.
+    const refused = form.current?.querySelector<HTMLElement>("[aria-invalid=true]");
+    if (refused) { refused.focus(); return; }
     setSaving(true);
-    try { await onSave({ lengthMm, wires: wires.map(({ to, key: _, ...w }) => (cable ? { ...w, to } : w)) }); } finally { setSaving(false); }
+    try { await onSave({ lengthMm, wires: plain() }); } finally { setSaving(false); }
   };
+  const cancel = () => { if (touched.current || form.current?.querySelector("[aria-invalid=true]")) setLeaving(true); else onCancel(); };
   return (
-    <div data-fields className="space-y-1">
-      <ChoiceField label="Kind" value={cable ? "cable" : "connector"} choices={{ connector: "Pre-wired connector", cable: "Ready-made cable" }} disabled={false} onSave={(kind) => setCable(kind === "cable")} />
-      <NumberField label="Length" unit="mm" min={0.1} value={lengthMm ?? undefined} missing="Unknown" disabled={false} onSave={setLength} />
-      <ul className="divide-y border-y">
-        {wires.map((w, i) => (
-          <li key={w.key} className="flex items-start gap-1 py-1" onPaste={(event) => paste(event, i)}>
-            <div className="grid min-w-0 flex-1 grid-cols-2 gap-x-3 sm:grid-cols-3 lg:grid-cols-5">
-              <TextField label="Pin" value={w.pin || undefined} missing="No pin" disabled={false} onSave={(pin) => put(i, { pin: pin ?? "" })} />
-              {cable ? <TextField label="To pin" value={w.to || undefined} missing="No pin" disabled={false} onSave={(to) => put(i, { to: to ?? "" })} /> : null}
-              <ColourField label="Color" value={w.color ?? undefined} disabled={false} onSave={(color) => put(i, { color, ...(color ? {} : { stripe: null }) })} />
-              {w.color ? <ColourField label="Stripe" value={w.stripe ?? undefined} disabled={false} onSave={(stripe) => put(i, { stripe })} /> : null}
-              <TextField label="Size" value={sizeText(w.awg, w.mm2)} disabled={false} refusal="Not a wire size"
-                parse={(text) => { const size = readSize(text); return size ? sizeText(size.awg, size.mm2)! : null; }} onSave={(text) => put(i, (text && readSize(text)) || { awg: null, mm2: null })} />
-            </div>
-            <Button size="icon-xs" variant="ghost" className="mt-1" title="Delete" aria-label={`Delete wire ${i + 1}`} onClick={() => setWires((all) => all.filter((_, j) => j !== i))}><Trash2 /></Button>
-          </li>
-        ))}
-      </ul>
+    <div ref={form} data-fields className="space-y-1">
+      <ChoiceField label="Kind" value={cable ? "cable" : "connector"} choices={{ connector: "Pre-wired connector", cable: "Ready-made cable" }} disabled={false} onSave={(kind) => { touched.current = true; setCable(kind === "cable"); }} />
+      <NumberField label="Length" unit="mm" min={0.1} value={lengthMm ?? undefined} missing="Unknown" disabled={false} onSave={(mm) => { touched.current = true; setLength(mm); }} />
+      <div className="overflow-x-auto">
+        <table className={cn("w-full table-fixed border-separate border-spacing-x-1 border-spacing-y-1 text-xs", cable ? "min-w-[33rem]" : "min-w-[28rem]")} aria-label="Wires">
+          <thead className="text-left text-muted-foreground">
+            <tr className="[&>th]:px-2.5 [&>th]:font-medium">
+              <th className="w-16">Pin</th>{cable ? <th className="w-16">To pin</th> : null}<th>Color</th><th>Stripe</th><th className="w-24">Size</th><th className="w-8 !px-0"><span className="sr-only">Delete</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {wires.map((w, i) => (
+              <tr key={w.key} onPaste={(event) => paste(event, i)}>
+                <td><TextField bare label={`Pin of wire ${i + 1}`} invalid={wrong?.at.has(w)} value={w.pin || undefined} missing="No pin" disabled={false} onSave={(pin) => put(i, { pin: pin ?? "" })} /></td>
+                {cable ? <td><TextField bare label={`To pin of wire ${i + 1}`} invalid={wrong?.at.has(w)} value={w.to || undefined} missing="No pin" disabled={false} onSave={(to) => put(i, { to: to ?? "" })} /></td> : null}
+                <td><ColourField bare label={`Color of wire ${i + 1}`} value={w.color ?? undefined} disabled={false} onSave={(color) => put(i, { color, ...(color ? {} : { stripe: null }) })} /></td>
+                <td><ColourField bare label={`Stripe of wire ${i + 1}`} value={w.stripe ?? undefined} disabled={!w.color} onSave={(stripe) => put(i, { stripe })} /></td>
+                <td><TextField bare label={`Size of wire ${i + 1}`} value={sizeText(w.awg, w.mm2)} disabled={false} refusal="Not a wire size"
+                  parse={(text) => { const size = readSize(text); return size ? sizeText(size.awg, size.mm2)! : null; }} onSave={(text) => put(i, (text && readSize(text)) || { awg: null, mm2: null })} /></td>
+                <td><Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete wire ${i + 1}`} onClick={() => edit((all) => all.filter((_, j) => j !== i))}><Trash2 /></Button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <div className="flex flex-wrap items-center gap-2 pt-2">
         <Button size="xs" variant="outline" onClick={add}><Plus /> Add a wire</Button>
-        {wrong ? <span role="status" className="text-xs text-muted-foreground">{wrong}</span> : null}
+        {wrong ? <span role="status" className="text-xs text-destructive-text">{wrong.text}</span> : null}
         <span className="ml-auto flex gap-2">
-          <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+          <Button size="xs" variant="ghost" disabled={saving} onClick={cancel}>Cancel</Button>
           <Button size="xs" disabled={saving || wrong !== null} onClick={() => void save()}>Save</Button>
         </span>
       </div>
+      <ConfirmDialog open={leaving} onOpenChange={setLeaving} title="Discard the changes?" description="The pinout stays as it was saved." confirmLabel="Discard" onConfirm={onCancel} />
     </div>
   );
 }

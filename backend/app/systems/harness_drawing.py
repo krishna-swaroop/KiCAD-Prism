@@ -519,7 +519,7 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
         return " ".join(filter(None, (row[side], row[f"{side}_connector"])))
 
     return _table("WIRE LIST", (("WIRE", 13), ("SIGNAL", 42), ("FROM", 42), ("PIN", 17), ("TO", 42), ("PIN", 17), ("AWG", 10), ("MM²", 10), ("COLOR", 24),
-                                ("GROUP", 18), ("MARKER", 26), ("PART", 36), ("CUT MM", 18), ("SOURCE", 18), ("NOTE", 40)), [
+                                ("GROUP", 18), ("LABEL", 26), ("PART", 36), ("CUT MM", 18), ("SOURCE", 18), ("NOTE", 40)), [
         (r["wire"], r["signal"], end(r, "from"), r["from_pin"], end(r, "to"), r["to_pin"], r["awg"], r["mm2"], _color(r),
          " ".join(filter(None, (r["cable"], r["core"], r["twist"]))), " / ".join(r["markers"]) or r["label"], r["part"] or r["comes_with"] and f"With {r['comes_with']}",
          (number(r["cut_length_mm"]) or "Unknown") + ("*" if r["not_in_catalog"] else ""), r["length_source"] if r["cut_length_mm"] is not None else "", r["note"])

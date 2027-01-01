@@ -11,7 +11,7 @@ const show = (pinout: object, canMutate = true) => {
   vi.mocked(client.readPinout).mockResolvedValue({ lengthMm: null, wires: [], updatedBy: null, updatedAt: null, ...pinout } as client.PinoutPage);
   render(<PinoutPanel componentId={`p${part += 1}`} canMutate={canMutate} />);
 };
-const type = (label: string, value: string, at = 0) => { const field = screen.getAllByRole("textbox", { name: label })[at]; fireEvent.change(field, { target: { value } }); fireEvent.blur(field); };
+const type = (label: string, value: string, at = 0) => { const field = screen.getByRole("textbox", { name: label === "Length" ? label : `${label} of wire ${at + 1}` }); fireEvent.change(field, { target: { value } }); fireEvent.blur(field); };
 beforeEach(() => { vi.mocked(client.savePinout).mockReset(); vi.mocked(client.savePinout).mockImplementation(async (_, pinout) => ({ ...pinout, updatedBy: "me", updatedAt: "t2" })); });
 
 it("saves the wires typed, numbered on, all at once", async () => {
@@ -31,13 +31,25 @@ it("keeps what was typed when it is refused, and says what is wrong before", asy
   fireEvent.click(await screen.findByRole("button", { name: "Edit the pinout" }));
   type("Pin", "1", 1);
   expect(screen.getByRole("status").textContent).toBe("Pin 1 is there twice");
+  expect(["Pin of wire 1", "Pin of wire 2"].map((name) => screen.getByRole("textbox", { name }).getAttribute("aria-invalid"))).toEqual(["true", "true"]);
   expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
   type("Pin", "7", 1);
   vi.mocked(client.savePinout).mockRejectedValue(new Error("Offline"));
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(client.savePinout).toHaveBeenCalled());
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false));
-  expect((screen.getAllByRole("textbox", { name: "Pin" })[1] as HTMLInputElement).value).toBe("7");
+  expect((screen.getByRole("textbox", { name: "Pin of wire 2" }) as HTMLInputElement).value).toBe("7");
+});
+
+it("does not save over a field that refused what was typed, and asks before it discards", async () => {
+  show({ lengthMm: 300, wires: [{ pin: "1" }] });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit the pinout" }));
+  type("Length", "long");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(client.savePinout).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+  expect(await screen.findByRole("button", { name: "Edit the pinout" })).toBeTruthy();
 });
 
 it("lets a changed pinout be saved after someone else's, and shows what was saved when a read fails", async () => {

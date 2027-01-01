@@ -94,6 +94,9 @@ function ManyPanel({ harness, selected, canEdit, onSelect, onApply, onDelete }: 
   );
 }
 
+/** Its designator, and its own name when it has one. */
+const called = (x: { designator: string; label?: string }) => [x.designator, x.label].filter(Boolean).join(" ");
+
 function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace, onDelete }: RailProps & { wires: ViewWire[] }) {
   const [added, add] = useAdded();
   const ids = wires.map((w) => w.id);
@@ -129,7 +132,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
   };
   return (
     <>
-      <Head type={one ? "wire" : "several"} name={one ? one.designator : plural(wires.length, "wire")} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!net.mixed && net.value ? net.value : undefined}
+      <Head type={one ? "wire" : "several"} name={one ? called(one) : plural(wires.length, "wire")} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!net.mixed && net.value ? net.value : undefined}
         action={start && one?.signal ? <Button size="xs" variant="outline" onClick={() => onTrace(start)}><Waypoints /> Trace</Button> : null} onDelete={canEdit ? () => onDelete(ids) : undefined} />
       {one ? (
         <Figure>
@@ -147,7 +150,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
       <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} nets={new Set(wires.map((w) => w.net))} />
       <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && ((key !== "note" && key !== "label") || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
         <SizeField missing="No size" awg={field("awg").value} mm2={field("mm2").value} mixed={ownSize.mixed || (size.mixed && ownSize.value === undefined)} inherited={size.value} disabled={!canEdit} onSave={set} />
-        <ColourField label="Colour" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
+        <ColourField label="Color" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
         {has("stripe") ? <ColourField label="Stripe" {...field("stripe")} disabled={!canEdit} onSave={(stripe) => set({ stripe })} /> : null}
         {wires.every((w) => w.comesWith) ? null : <PartField label="Part" {...field("part")} inherited={harness.defaults.part} disabled={!canEdit} onSave={(part) => set({ part })} />}
         {one || wires.some((w) => w.lengthBasis === "bought") ? null : <NumberField label="Length" unit="mm" value={field("lengthMm").value} mixed={field("lengthMm").mixed || (cut.mixed && field("lengthMm").value === undefined)} missing="No length" inherited={cut.value === undefined ? undefined : mm(cut.value)} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} />}
@@ -328,7 +331,7 @@ function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }
   const near = (w: ViewWire) => (w.a.at === node.id ? w.a : w.b).cavity;
   return (
     <>
-      <Head type={node.kind} name={node.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!sides && !net.mixed && net.value ? net.value : undefined} onDelete={canEdit ? () => onDelete([node.id]) : undefined}
+      <Head type={node.kind} name={called(node)} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} note={!sides && !net.mixed && net.value ? net.value : undefined} onDelete={canEdit ? () => onDelete([node.id]) : undefined}
         action={canEdit && !labelled ? <AddMenu label="Add a label" choices={[{ key: "label", name: "Label" }]} onAdd={add} /> : null} />
       {node.kind === "branch" && !labelled ? null : (
         <Section>
@@ -372,7 +375,7 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
   const at = (id: string) => <button type="button" className="font-mono hover:underline" onClick={() => onSelect([id])}>{designator(id)}</button>;
   return (
     <>
-      <Head type="bundle" name={bundle.label ? `${bundle.designator} ${bundle.label}` : bundle.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }}
+      <Head type="bundle" name={called(bundle)} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }}
         note={<>{at(bundle.a)} – {at(bundle.b)}</>} onDelete={canEdit ? () => onDelete([bundle.id]) : undefined} />
       <CutThrough harness={harness} wires={bundle.wires} laid={bundle.run?.section} covers={(bundle.coverings ?? []).map((c) => c.kind)} onSelect={onSelect}>
         <Reading label="Wires">{wires.length}</Reading>
@@ -381,7 +384,7 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
       </CutThrough>
       <Issues findings={view.findings} about={(item) => item === `${harness.id}/${bundle.id}`} />
       <Section title="Bundle">
-        {canEdit || bundle.label ? <TextField label="Name" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
+        {canEdit || bundle.label ? <TextField label="Label" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} after={bundle.estimated ? <Estimate harness={harness} bundle={bundle} canEdit={canEdit} onApply={onApply} /> : undefined} />
         {bundle.measured ? <Fact label="Measured in">{bundle.measured.design}</Fact> : null}
         <Fact label="Path in 3D">{bundle.run ? (bundle.run.source === "cad" ? "From CAD" : "Estimated") : "Not placed"}</Fact>
@@ -417,7 +420,7 @@ function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete
   const lands = first && endOf(harness, first.a.at) && endOf(harness, first.b.at);
   return (
     <>
-      <Head type={cable.kind} name={cable.designator} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} onDelete={canEdit ? () => onDelete([cable.id]) : undefined} />
+      <Head type={cable.kind} name={called(cable)} of={{ word: "in", name: harness.name, onSelect: () => onSelect([]) }} onDelete={canEdit ? () => onDelete([cable.id]) : undefined} />
       <CutThrough harness={harness} wires={cable.wires} covers={cable.shielded ? ["braid"] : undefined} onSelect={onSelect}>
         <Reading label={isCable ? "Cores" : "Wires"}>{cores.filter((w) => w.core !== "S").length}</Reading>
         {cable.cutMm === null ? null : <Reading label="Length">{mm(cable.cutMm)} mm</Reading>}

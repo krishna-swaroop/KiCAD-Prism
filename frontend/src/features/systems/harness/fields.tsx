@@ -49,7 +49,7 @@ function leave(input: HTMLInputElement) {
   if (next) { next.focus(); next.select(); } else input.blur();
 }
 
-export function TextField({ label, name, bare, missing, value, mixed, inherited, unit, disabled, onSave, parse, refusal, mono, tool, after }: FieldProps<string> & {
+export function TextField({ label, name, bare, missing, value, mixed, inherited, unit, disabled, onSave, parse, refusal, invalid = false, mono, tool, after }: FieldProps<string> & { /** What it holds clashes with another field. */ invalid?: boolean;
   /** Null refuses what was typed; `refusal` says why. */
   parse?: (text: string) => string | null; refusal?: string; mono?: boolean; /** A button inside the input, given what is typed in it. */ tool?: (text: string) => ReactNode; /** Beside the input. */ after?: ReactNode;
 }) {
@@ -90,7 +90,7 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
   const field = (
       <div className="w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
         <div className="relative">
-        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans", wrong && "border-destructive hover:border-destructive focus-visible:border-destructive")} aria-label={label} aria-invalid={wrong || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
+        <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans", (wrong || invalid) && "border-destructive hover:border-destructive focus-visible:border-destructive")} aria-label={label} aria-invalid={wrong || invalid || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
           value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
@@ -127,9 +127,8 @@ export function SizeField({ awg, mm2, inherited, onSave, ...rest }: Omit<FieldPr
 
 const NONE = "none";
 
-export function ColourField({ label, value, mixed, disabled, onSave }: FieldProps<string>) {
-  return (
-    <Row label={label}>
+export function ColourField({ label, bare, value, mixed, disabled, onSave }: FieldProps<string>) {
+  const field = (
       <Select value={mixed ? "" : value ?? NONE} disabled={disabled} onValueChange={(v) => onSave(v === NONE ? null : v)}>
         <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7")} aria-label={label}><SelectValue placeholder="Mixed" /></SelectTrigger>
         <SelectContent>
@@ -137,8 +136,8 @@ export function ColourField({ label, value, mixed, disabled, onSave }: FieldProp
           {[...new Set([...Object.keys(WIRE_COLOURS), ...(value ? [value] : [])])].map((c) => <SelectItem key={c} value={c}><WireSwatch wire={{ color: c }} /> <span className="capitalize">{c}</span></SelectItem>)}
         </SelectContent>
       </Select>
-    </Row>
   );
+  return bare ? field : <Row label={label}>{field}</Row>;
 }
 
 export function ChoiceField<T extends string>({ label, value, choices, disabled, onSave }: { label: string; value: T; choices: Record<T, string>; disabled: boolean; onSave: (value: T) => void }) {
@@ -269,9 +268,9 @@ export function OtherParts({ values, disabled, onSave }: { values: OtherPart[]; 
       <div data-fields>
         {values.map((p, i) => (
           <Removable key={`${i}/${p.part ?? ""}`} what={p.part ?? "part"} disabled={disabled} onRemove={() => save(values.filter((_, j) => j !== i))}>
-            <div className="grid min-h-8 grid-cols-[minmax(0,1fr)_4rem] items-center gap-x-1">
+            <div className="grid min-h-8 grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-1">
               <PartField bare label={`Other part ${i + 1}`} missing="Not chosen" value={p.part} disabled={disabled} onSave={(part) => put(i, { ...(part ? { part } : {}), ...(p.quantity ? { quantity: p.quantity } : {}) })} />
-              <NumberField bare whole min={1} max={1000} label={`Quantity of ${p.part ?? `part ${i + 1}`}`} unit="×" value={p.quantity ?? 1} disabled={disabled}
+              <NumberField bare whole min={1} max={1000} label={`Quantity of ${p.part ?? `part ${i + 1}`}`} unit="pcs" value={p.quantity ?? 1} disabled={disabled}
                 onSave={(quantity) => put(i, { ...(p.part ? { part: p.part } : {}), ...(quantity && quantity > 1 ? { quantity } : {}) })} />
             </div>
           </Removable>

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Toaster } from "sonner";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import * as client from "./catalog-client";
@@ -159,4 +160,13 @@ it("shows a viewer the sets and nothing to change", async () => {
   show([PLAIN], false);
   expect(await screen.findByText("HSG · PIN")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Add|Delete/ })).toBeNull();
+});
+
+it("puts a deleted set back where it was", async () => {
+  const store = stored([{ ...PLAIN, default: false }, { name: "Shielded", housing: "HSG", default: true }, { name: "Long", housing: "HSG" }]);
+  render(<Toaster />);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Shielded" }));
+  await waitFor(() => expect(store.now()).toHaveLength(2));
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(store.now().map((s) => [s.name, !!s.default])).toEqual([["Plain", false], ["Shielded", true], ["Long", false]]));
 });

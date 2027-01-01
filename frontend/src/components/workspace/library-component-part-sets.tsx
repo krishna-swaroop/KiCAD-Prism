@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import type { PartSet } from "@/features/systems/api";
 import { PartField, PartList, TextField } from "@/features/systems/harness/fields";
 import { setParts } from "@/features/systems/harness/part-sets";
 import { Row } from "@/features/systems/rail-parts";
+import { cn } from "@/lib/utils";
 import { invalidateServerState, useServerState } from "@/lib/server-state";
 import { listPartSets, savePartSets, type PartSetPage } from "./catalog-client";
 import { PanelCard } from "./library-component-chrome";
@@ -40,9 +41,10 @@ type Change = (sets: PartSet[]) => PartSet[];
 type Renames = readonly (readonly [from: string, to: string])[];
 /** The set called `name`, or what it was called before or after a rename that `sets` may not have. */
 function named(sets: readonly PartSet[], name: string, renames: Renames): PartSet | undefined {
+  const byName = new Map(sets.map((s) => [s.name, s]));
   const names = new Set([name]);
   for (const at of names) {
-    const found = sets.find((s) => s.name === at);
+    const found = byName.get(at);
     if (found) return found;
     for (const [from, to] of renames) { if (from === at) names.add(to); if (to === at) names.add(from); }
   }
@@ -120,6 +122,15 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
       if (kept && !named(there, name, renames.current)) setDrafts((all) => [...all, kept]);
     });
   };
+  const remove = (set: PartSet) => {
+    const draft = isDraft.has(set);
+    const at = sets.indexOf(set);
+    if (draft) setDrafts(drafts.filter((d) => d !== set));
+    else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {});
+    const back = () => (draft ? setDrafts((all) => [...all, set])
+      : save((all) => (named(all, set.name, []) ? all : [...all.slice(0, at), all.some((s) => s.default) ? { ...set, default: false } : set, ...all.slice(at)]), () => {}));
+    toast(`Deleted ${set.name}`, { action: { label: "Undo", onClick: back } });
+  };
   return (
     <PanelCard title="Part sets" action={canMutate ? (
       <Button size="icon-xs" variant="ghost" title="Add a part set" aria-label="Add a part set" disabled={drafts.length > 0}
@@ -130,13 +141,16 @@ export function PartSetsPanel({ componentId, canMutate }: { componentId: string;
           {rows.map((set) => (
             <li key={set.name}>
               <div className="flex items-center gap-2 px-3 py-2 text-xs">
-                <button type="button" className="min-w-0 flex-1 text-left disabled:cursor-default" disabled={!canMutate} aria-expanded={canMutate ? open === set.name : undefined} onClick={() => setOpen(open === set.name ? null : set.name)}>
-                  <span className="flex items-center gap-2"><span className="truncate font-medium">{set.name}</span>{set.default ? <Badge variant="outline">Default</Badge> : null}</span>
-                  <span className="block truncate font-mono text-muted-foreground" title={setParts(set).join(" · ")}>{setParts(set).join(" · ") || "No parts"}</span>
+                <button type="button" className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left enabled:hover:bg-accent disabled:cursor-default" disabled={!canMutate} aria-expanded={canMutate ? open === set.name : undefined} onClick={() => setOpen(open === set.name ? null : set.name)}>
+                  {canMutate ? <ChevronRight aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open === set.name && "rotate-90")} /> : null}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-2"><span className="truncate font-medium">{set.name}</span>{set.default ? <Badge variant="outline">Default</Badge> : null}{isDraft.has(set) ? <Badge variant="warning">Not saved</Badge> : null}</span>
+                    <span className="block truncate font-mono text-muted-foreground" title={setParts(set).join(" · ")}>{setParts(set).join(" · ") || "No parts"}</span>
+                  </span>
                 </button>
                 {canMutate ? (
                   <Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete ${set.name}`}
-                    onClick={() => { if (isDraft.has(set)) setDrafts(drafts.filter((d) => d !== set)); else save((all) => { const own = named(all, set.name, renames.current); return all.filter((s) => s !== own); }, () => {}); }}><Trash2 /></Button>
+                    onClick={() => remove(set)}><Trash2 /></Button>
                 ) : null}
               </div>
               {canMutate && open === set.name ? <SetFields set={set} taken={new Set(rows.flatMap((s) => (s === set ? [] : [s.name.toLowerCase()])))} onChange={(patch) => change(set, patch)} /> : null}
