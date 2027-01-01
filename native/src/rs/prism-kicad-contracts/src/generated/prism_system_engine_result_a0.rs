@@ -3314,6 +3314,14 @@ pub struct SystemFindingsDelta {
 ///        "$ref": "#/$defs/SystemHarnessNode"
 ///      }
 ///    },
+///    "partNumber": {
+///      "description": "What the finished harness is ordered and filed under; absent when unset.",
+///      "type": "string"
+///    },
+///    "partRevision": {
+///      "description": "Its revision under that number, which is not the system's; absent when unset.",
+///      "type": "string"
+///    },
 ///    "proposed": {
 ///      "description": "Wires that could be added, in link order; never stored until added.",
 ///      "type": "array",
@@ -3340,6 +3348,20 @@ pub struct SystemHarness {
     pub id: ::std::string::String,
     ///Its name.
     pub name: ::std::string::String,
+    ///What the finished harness is ordered and filed under; absent when unset.
+    #[serde(
+        rename = "partNumber",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub part_number: ::std::option::Option<::std::string::String>,
+    ///Its revision under that number, which is not the system's; absent when unset.
+    #[serde(
+        rename = "partRevision",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub part_revision: ::std::option::Option<::std::string::String>,
     ///What it carries, in the author's order.
     pub links: ::std::vec::Vec<SystemHarnessLink>,
     ///What its wires and bundles take unless they say otherwise.

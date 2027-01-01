@@ -28,7 +28,7 @@ MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_ha
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
 
 #: Which version of what a file is of, on every row: a table that is renamed or pasted still says so.
-ABOUT_COLUMNS = ("system", "harness", "revision", "date", "hidden_boards")
+ABOUT_COLUMNS = ("system", "harness", "part_number", "part_revision", "revision", "date", "hidden_boards")
 
 #: How wires finish at a connector without a housing.
 FINISHES = {"ring": "Ring terminals", "spade": "Spade terminals", "ferrule": "Ferrules", "solder": "Soldered"}
@@ -68,9 +68,20 @@ def number(value: float | None) -> str:
     return "" if value is None else f"{value:.1f}".removesuffix(".0")
 
 
+def place_name(place: Mapping[str, Any]) -> str:
+    """What it mates, and its own name when it has one."""
+    name, label = place.get("name"), place.get("label")
+    return f"{name} ({label})" if name and label else name or label or ""
+
+
 def place_names(h: Mapping[str, Any]) -> dict[str, str]:
     """What each place is called next to its designator."""
-    return {p["id"]: p.get("name") or p.get("label") or "" for p in [*h["ends"], *h["nodes"]]}
+    return {p["id"]: place_name(p) for p in [*h["ends"], *h["nodes"]]}
+
+
+def part_name(h: Mapping[str, Any]) -> str:
+    """The harness's own part number and revision, as printed."""
+    return " rev ".join(filter(None, (h.get("partNumber"), h.get("partRevision")))) if h.get("partNumber") else ""
 
 
 def designators(h: Mapping[str, Any]) -> dict[str, str]:
@@ -135,7 +146,7 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
     wires = {w["id"]: w for w in h["wires"]}
 
     def row(pin: Mapping[str, Any], wire: Mapping[str, Any] | None, land: str = "", far: Mapping[str, Any] | None = None) -> Row:
-        out: Row = {"connector": end["designator"], "name": end.get("name") or end.get("label"), "part": end.get("part"),
+        out: Row = {"connector": end["designator"], "name": place_name(end), "part": end.get("part"),
                     "pin": land or pin["number"], "pin_name": pin.get("name"), "net": unescape_net_name(pin.get("net") or "") or None,
                     "status": "Wired" if land else _status(pin, wire is not None),
                     "contact": pin.get("contact"), "seal": pin.get("seal"), "plug": pin.get("plug"),
@@ -237,5 +248,5 @@ TABLES = {
 }
 
 __all__ = ["ABOUT_COLUMNS", "BOM_COLUMNS", "CONNECTOR_COLUMNS", "HarnessNotFound", "LANDS", "MATING_COLUMNS", "SOURCES", "TABLES", "WIRE_COLUMNS", "bom_rows",
-           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "place_names",
+           "connector_rows", "csv_text", "designators", "end_rows", "harness", "mating_rows", "number", "part_name", "place_name", "place_names",
            "system_bom_rows", "wire_rows"]

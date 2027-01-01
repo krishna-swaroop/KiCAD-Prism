@@ -595,7 +595,7 @@ def _table_sheets(tables: Sequence[Table], title: str) -> list[SheetBuilder]:
 
 
 def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any], title: Title) -> Sheet:
-    comments = {"1": f"System: {_text(title.system, 'sans')}", "2": f"Harness: {h['designator']}", "3": f"Status: {_text(title.status, 'sans')}",
+    comments = {"1": f"System: {_text(title.system, 'sans')}", "2": _text(", ".join(filter(None, (f"Harness: {h['designator']}", outputs.part_name(h)))), "sans"), "3": f"Status: {_text(title.status, 'sans')}",
                 "4": "Some boards are hidden from whoever made this copy" if title.partial else ""}
     shell = default_worksheet_elements(
         width_mm=builder.width, height_mm=builder.height, paper_name=builder.size, title=_text(f"{h['id'].upper()} {h['name']}", "display"), key="harness", style=PRISM_STYLE,

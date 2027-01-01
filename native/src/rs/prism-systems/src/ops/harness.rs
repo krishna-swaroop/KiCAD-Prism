@@ -1,7 +1,7 @@
 //! Editing harnesses. Items are added, changed and removed by one op each, many at a time;
 //! after every op the harness must hold together ([`Harness::check`]).
 
-use super::{Batch, MAX_NAME, MAX_NOTE, Op, Reject, Step, flag, name, position, reject};
+use super::{Batch, MAX_NAME, MAX_NOTE, Op, Reject, Step, flag, name, position, reject, text};
 use crate::derive::is_reserved;
 use crate::harness::{CableKind, EndKind, Harness, HarnessEnd, NodeKind, Wire, WireEnd, numbered};
 use crate::patch::Stretch;
@@ -11,6 +11,8 @@ use serde_json::{Map, Value, json};
 
 /// The most items one op may name.
 const MAX_ITEMS: usize = 5000;
+/// The longest revision of a harness's part number.
+const MAX_REVISION: usize = 40;
 /// The longest length or diameter, mm.
 const MAX_MM: f64 = 1_000_000.0;
 
@@ -26,7 +28,11 @@ fn refused((reason, detail): (&'static str, String)) -> Reject {
 fn sane(field: &str, value: &Value) -> Step {
     match value {
         Value::String(text) => {
-            let limit = if field == "note" { MAX_NOTE } else { MAX_NAME };
+            let limit = match field {
+                "note" => MAX_NOTE,
+                "partRevision" => MAX_REVISION,
+                _ => MAX_NAME,
+            };
             if text.trim().is_empty() || text.trim() != text || text.chars().count() > limit {
                 return Err(reject(
                     "invalid",
@@ -190,13 +196,30 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     Ok(())
 }
 
-/// Rename a harness, change its defaults, or change the links it carries. With `links`,
+/// Rename or number a harness, change its defaults, or change the links it carries. With `links`,
 /// `ends` puts back ends a removed link took away.
 pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     let at = at(b, op, "id")?;
     let mut harness = b.edited(at);
     if op.get("name").is_some() {
         harness.name = name(op, "name")?;
+    }
+    for (field, own, limit) in [
+        ("partNumber", &mut harness.part_number, MAX_NAME),
+        ("partRevision", &mut harness.part_revision, MAX_REVISION),
+    ] {
+        match op.get(field) {
+            None => {}
+            Some(Value::Null) => *own = None,
+            given => *own = Some(text(given, field, limit)?),
+        }
+    }
+    if harness.part_number.is_none() {
+        if op.get("partRevision").is_some_and(|r| !r.is_null()) {
+            let detail = "partRevision needs a partNumber";
+            return Err(reject("invalid", detail));
+        }
+        harness.part_revision = None;
     }
     if op.get("defaults").is_some() {
         harness.defaults = patched(&harness.defaults, object(op, "defaults")?, "defaults")?;

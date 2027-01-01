@@ -606,12 +606,14 @@ Start a harness for one or more links. It gets a connector for each end they rea
 
 ### set-harness
 
-Rename a harness, or change its defaults or the links it carries.
+Rename or number a harness, or change its defaults or links.
 
 | Field | Required | What it is |
 | --- | --- | --- |
 | `id` | Yes | The harness. |
 | `name` |  | Up to 120 characters. |
+| `partNumber` |  | What it is ordered under. `null` clears it and its revision. |
+| `partRevision` |  | That number's revision, up to 40 characters. `null` clears it. |
 | `defaults` |  | Any of [`defaults`](#defaults); `null` clears one. |
 | `links` |  | Every link it carries, as in `add-harness`. Refused while a wire is on an end that would go. See [`stretch`](#stretch). |
 | `ends` |  | With `links`: a list of [`harnessEnd`](#harnessend) to put back as they were. |

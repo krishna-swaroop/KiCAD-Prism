@@ -13,6 +13,10 @@ use serde::Serialize;
 pub struct HarnessOut {
     pub id: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part_revision: Option<String>,
     pub links: Vec<Stretch>,
     pub defaults: Defaults,
     pub ends: Vec<EndOut>,

@@ -158,7 +158,7 @@ export function fitHarness(derived: ViewHarness | undefined, own: DocumentHarnes
       ?? { number: String(i + 1), name: null, net: null, reserved: false, wires: [], contact: null, seal: null, plug: null });
   };
   return {
-    proposed: [], bom: [], ...derived, id: own.id, name: own.name, links: own.links, defaults: own.defaults ?? {},
+    proposed: [], bom: [], ...derived, id: own.id, name: own.name, partNumber: own.partNumber, partRevision: own.partRevision, links: own.links, defaults: own.defaults ?? {},
     ends: ends.map((e) => ({ ...e, name: patches.get(e.patch ?? "")?.name ?? e.name, pins: pinsOf(e).map((p) => ({ ...p, wires: on.get(`${e.id}/${p.number}`) ?? [] })) })),
     nodes: fit<HarnessNode, ViewNode>(own.nodes, derived?.nodes, { designator: "", assembly: 0 }),
     bundles: fit<Bundle, ViewBundle>(own.bundles, derived?.bundles, { designator: "", wires: [], diameterMm: null, minBendMm: null, run: null })

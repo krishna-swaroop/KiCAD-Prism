@@ -36,7 +36,8 @@ export function pointName(e: WireEnd): string {
 }
 
 /** What an end is called next to its designator. */
-export const endTitle = (e: ViewEnd) => e.label ?? e.name ?? END_NAMES[e.kind];
+/** What it mates, and its own name when it has one. */
+export const endTitle = (e: ViewEnd) => (e.label && e.name ? `${e.name} (${e.label})` : e.label ?? e.name ?? END_NAMES[e.kind]);
 
 /** What a pin goes by: its net, or what its unit calls it. */
 export const pinTitle = (pin: { number: string; name: string | null; net: string | null }) =>

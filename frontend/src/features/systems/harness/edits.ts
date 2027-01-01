@@ -1,6 +1,6 @@
 /** How harness edits show before they are stored, and the ops that take them back. The working copy calls these. */
 import { unplaced } from "../placing";
-import type { DocumentHarness, DocumentPatch, HarnessEnd, HarnessList, Op, Stretch, SystemDocument, Wire, WireEnd } from "../api";
+import type { DocumentHarness, DocumentPatch, HarnessEnd, HarnessList, HarnessNumber, Op, Stretch, SystemDocument, Wire, WireEnd } from "../api";
 import { asStretch, linkOf, stopKey, stopsOf, stretchKey } from "./stretches";
 
 type Item = { id: string } & Record<string, unknown>;
@@ -8,7 +8,7 @@ type Fields = Record<string, unknown>;
 
 export const HARNESS_LISTS: HarnessList[] = ["ends", "nodes", "cables", "bundles", "wires"];
 
-/** What changed in a harness: its name, links and defaults under `harnesses`, else one item of one of its lists. */
+/** What changed in a harness: its name, number, links and defaults under `harnesses`, else one item of one of its lists. */
 export interface HarnessChange { list: "harnesses" | `harness:${string}/${HarnessList}`; id: string; before: unknown; after: unknown }
 
 const text = (value: unknown) => JSON.stringify(value);
@@ -31,9 +31,12 @@ export function numberer(document: SystemDocument, harness: string): (list: Harn
   };
 }
 
+/** Its part number and revision, where it has them. */
+const numberOf = (h: HarnessNumber) => ({ ...(h.partNumber === undefined ? {} : { partNumber: h.partNumber }), ...(h.partRevision === undefined ? {} : { partRevision: h.partRevision }) });
+
 export function harnessParts(document: SystemDocument): { list: HarnessChange["list"]; id: string; value: unknown }[] {
   return (document.harnesses ?? []).flatMap((h) => [
-    { list: "harnesses" as const, id: h.id, value: { name: h.name, links: h.links, defaults: h.defaults ?? {} } },
+    { list: "harnesses" as const, id: h.id, value: { name: h.name, ...numberOf(h), links: h.links, defaults: h.defaults ?? {} } },
     ...HARNESS_LISTS.flatMap((list) => (h[list] ?? []).map((item) => ({ list: `harness:${h.id}/${list}` as const, id: item.id, value: item }))),
   ]);
 }
@@ -71,7 +74,7 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
     }
     if (meta && meta.after === undefined) {
       const { name, links, defaults } = meta.before as DocumentHarness;
-      const content = { defaults, ...Object.fromEntries(HARNESS_LISTS.map((list) => [list, of(list).map((c) => c.before)])) };
+      const content = { ...numberOf(meta.before as DocumentHarness), defaults, ...Object.fromEntries(HARNESS_LISTS.map((list) => [list, of(list).map((c) => c.before)])) };
       // Once the others have let go of what it carried.
       last.push({ op: "add-harness", id: harness, name, links, content, restore: true });
       continue;
@@ -99,7 +102,7 @@ export function undoHarnessOps(changes: HarnessChange[]): { before: Op[]; after:
       const defaults = patch((meta.after as DocumentHarness).defaults as Fields, (meta.before as DocumentHarness).defaults as Fields);
       const ends = of("ends").filter((c) => c.after === undefined && linked(c)).map((c) => c.before);
       after.push({
-        op: "set-harness", id: harness, ...("name" in set ? { name: set.name } : {}), ...(Object.keys(defaults).length ? { defaults } : {}),
+        op: "set-harness", id: harness, ...Object.fromEntries(["name", "partNumber", "partRevision"].filter((k) => k in set).map((k) => [k, set[k]])), ...(Object.keys(defaults).length ? { defaults } : {}),
         ...("links" in set ? { links: set.links, ...(ends.length ? { ends } : {}) } : {}),
       });
     }
@@ -188,13 +191,16 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
   switch (op) {
     case "set-harness": {
       const { name, defaults, ends, ...rest } = given as Partial<DocumentHarness>;
+      const numbered = Object.fromEntries((["partNumber", "partRevision"] as const).filter((k) => k in rest).map((k) => [k, rest[k] ?? undefined]));
+      // The revision is of the number, and goes with it.
+      if ("partNumber" in numbered && numbered.partNumber === undefined) numbered.partRevision = undefined;
       const links = rest.links?.map(asStretch);
       const next = numberer(document, harness.id);
       const now = links ? followLinks(document, links, [...(harness.ends ?? []), ...(ends ?? [])], () => next("ends", "connector")) : harness.ends;
       const left = new Set(harness.ends?.filter((e) => !now?.some((x) => x.id === e.id)).map((e) => `${harness.id}/${e.id}`));
       const layout = left.size ? { layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => !left.has(key))) } : {};
       return stored({ ...document, ...layout }, {
-        ...harness, name: name ?? harness.name, links: links ?? harness.links,
+        ...harness, ...numbered, name: name ?? harness.name, links: links ?? harness.links,
         defaults: laid((harness.defaults ?? {}) as Fields, (defaults ?? {}) as Fields), ends: now,
       });
     }

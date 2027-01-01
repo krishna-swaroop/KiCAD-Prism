@@ -15,6 +15,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 pub struct Harness {
     pub id: String,
     pub name: String,
+    /// What the finished harness is ordered and filed under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_number: Option<String>,
+    /// Its revision under that number, which is not the system's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_revision: Option<String>,
     /// What it carries: links, whole or between patch connectors. Each stretch is in one
     /// harness at most.
     #[serde(default)]

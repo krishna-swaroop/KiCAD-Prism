@@ -8,7 +8,7 @@ refused. Edits save the working copy; only ``export_system`` makes a revision.
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import quote
 
 from app.core import preconditions
@@ -304,8 +304,9 @@ def _document(out: Output, document: dict[str, Any]) -> None:
     if document.get("patches"):
         out.table("patches", ["id", "name", "pins", "used"], [
             [p.get("id"), p.get("name"), p.get("pinCount"), len(p.get("pins") or {})] for p in document["patches"]])
-    out.table("harnesses", ["id", "name", "links", "ends", "wires"], [
-        [h.get("id"), h.get("name"), items(_carried(k) for k in h.get("links") or []), len(h.get("ends") or []), len(h.get("wires") or [])]
+    numbered, number = _numbers_of(document.get("harnesses"))
+    out.table("harnesses", ["id", "name", *numbered, "links", "ends", "wires"], [
+        [h.get("id"), h.get("name"), *number(h), items(_carried(k) for k in h.get("links") or []), len(h.get("ends") or []), len(h.get("wires") or [])]
         for h in document.get("harnesses") or []])
     out.table("accepted_findings", ["key", "note"], [
         [f.get("key"), f.get("note")] for f in document.get("acceptedFindings") or []])
@@ -325,6 +326,13 @@ def _findings(out: Output, name: str, found: list[dict[str, Any]]) -> None:
 
 def _at(end: dict[str, Any]) -> str:
     return ".".join(filter(None, [end.get("at"), end.get("cavity") or end.get("land")]))
+
+
+def _numbers_of(harnesses: list[dict[str, Any]] | None) -> tuple[list[str], Callable[[dict[str, Any]], list[Any]]]:
+    """The columns for the harnesses' own part numbers, when one has any, and how to read them."""
+    keys = {"part_number": "partNumber", "part_revision": "partRevision"}
+    shown = [name for name, key in keys.items() if any(h.get(key) for h in harnesses or [])]
+    return shown, lambda h: [h.get(keys[name]) for name in shown]
 
 
 def _carried(link: dict[str, Any]) -> str:
@@ -381,8 +389,9 @@ def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
     out.table("exports", ["id", "name", "end", "pins"], [
         [e.get("id"), e.get("name"), _end(e.get("end")), len(e.get("pins") or [])] for e in view.get("exports") or []])
     if view.get("harnesses"):
-        out.table("harnesses", ["id", "name", "links", "wires", "proposed"], [
-            [h.get("id"), h.get("name"), items(_carried(k) for k in h.get("links") or []), len(h.get("wires") or []), len(h.get("proposed") or [])]
+        numbered, number = _numbers_of(view["harnesses"])
+        out.table("harnesses", ["id", "name", *numbered, "links", "wires", "proposed"], [
+            [h.get("id"), h.get("name"), *number(h), items(_carried(k) for k in h.get("links") or []), len(h.get("wires") or []), len(h.get("proposed") or [])]
             for h in view["harnesses"]])
         if arguments.get("harness"):
             for harness in view["harnesses"]:

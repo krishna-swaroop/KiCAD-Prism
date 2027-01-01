@@ -166,7 +166,10 @@ export interface Wire {
 }
 export interface Cable { id: string; kind: "cable" | "twist"; label?: string; part?: string; shielded?: boolean; odMm?: number }
 
-export interface DocumentHarness {
+/** What the finished harness is ordered and filed under. Its revision is not the system's. */
+export interface HarnessNumber { partNumber?: string; partRevision?: string }
+
+export interface DocumentHarness extends HarnessNumber {
   id: string;
   name: string;
   links: Stretch[];
@@ -341,7 +344,7 @@ export interface ViewPatch extends Omit<DocumentPatch, "pins" | "part"> {
 }
 
 /** A harness with what follows from it. */
-export interface ViewHarness {
+export interface ViewHarness extends HarnessNumber {
   id: string;
   name: string;
   links: Stretch[];
