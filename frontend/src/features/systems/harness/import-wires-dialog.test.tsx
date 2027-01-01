@@ -22,11 +22,11 @@ const paste = (text: string) => fireEvent.paste(screen.getByText("Drop a file or
 it("shows what pasted rows change before anything does", async () => {
   const onApply = open();
   paste("From\tTo\tAWG\tBatch\nC1-1\tC2-1\t26\tA7\nC1-2\tC2-2\t28\tA7\nC1-9\tC2-3\t28\tA7");
-  expect((await screen.findByRole("combobox", { name: "AWG is" })).textContent).toBe("Size, AWG");
-  expect(screen.getByRole("combobox", { name: "Batch is" }).textContent).toBe("Not used");
+  expect((await screen.findByRole("combobox", { name: "Size, AWG" })).textContent).toBe("AWG");
+  expect(screen.getByRole("combobox", { name: "Part" }).textContent).toBe("None");
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   const rows = within(screen.getByRole("table", { name: "Changes" })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
-  expect(rows).toEqual([["", "C1 has no pin 9", "C1-9", "C2-3", ""], ["W1", "Changed", "C1-1", "C2-1", "28 AWG 26 AWG"], ["", "New", "C1-2", "C2-2", "28 AWG"]]);
+  expect(rows).toEqual([["", "Not possibleC1 has no pin 9", "C1-9", "C2-3", ""], ["W1", "Changed", "C1-1", "C2-1", "28 AWG 26 AWG"], ["", "New", "C1-2", "C2-2", "28 AWG"]]);
   expect(onApply).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Import 2 wires" }));
   expect(onApply.mock.calls[0][0].map((op) => op.op)).toEqual(["set-harness-items", "add-harness-items"]);

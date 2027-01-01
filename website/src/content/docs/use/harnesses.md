@@ -74,6 +74,22 @@ Prism checks that every contact, terminal and splice takes its wires, from the s
 the catalog. It compares conductor areas, so a wire in mm² is checked against a contact
 rated in AWG too. Parts without sizes are not checked.
 
+### Import wires from a list
+
+To bring in wires from a spreadsheet, open **Add** and choose **Import wires**. Choose an Excel or
+CSV file, or paste rows with their headings.
+
+1. Prism finds the column for each thing it can read. Change any it got wrong, then select **Next**.
+   A new wire needs both ends, as `C1-3`, or as `C1` and `3` in two columns.
+2. Each row shows as **New**, **Changed**, **Unchanged** or **Not possible**, with the old value
+   beside the new one. Select **Import** to apply the first two.
+
+A row changes the wire it names, or the one between the same two pins. An empty cell leaves the
+wire as it is, and importing never deletes a wire. One **Undo** takes the whole import back.
+
+You can edit the exported wire list (CSV) in a spreadsheet and import it again. Rows you did not
+touch stay unchanged. Which cable or twist a wire is in is not imported.
+
 To select several wires, hold <kbd>Shift</kbd> or drag a box round them.
 
 ## Lay it out

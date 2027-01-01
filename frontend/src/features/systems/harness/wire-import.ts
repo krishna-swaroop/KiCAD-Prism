@@ -1,6 +1,6 @@
 /** A wire list from a spreadsheet: which column is what, what each row would do to the harness, and the ops that do it. */
 import type { Op, ViewHarness, ViewWire, Wire, WireEnd } from "../api";
-import { WIRE_COLOURS, designator, endOf, items, mm, parsePoint, pinOf, pointKey, pointName, readNumber, readSize, samePoint, setItems, sizeText } from "./model";
+import { WIRE_COLOURS, endOf, items, mm, parsePoint, pinOf, pointKey, pointName, readNumber, readSize, samePoint, setItems, sizeText } from "./model";
 
 export const FIELDS = {
   wire: "Wire", from: "From", fromPin: "From pin", to: "To", toPin: "To pin", awg: "Size, AWG", mm2: "Size, mm²", color: "Colour", stripe: "Stripe",
@@ -56,7 +56,7 @@ export function findHeader(rows: readonly string[][]): number {
 export const usable = (mapping: Mapping) => (mapping.includes("from") && mapping.includes("to")) || mapping.includes("wire");
 
 export type Status = "refused" | "new" | "changed" | "same";
-export interface Cell { text: string; /** What is there now, when this is another. */ was?: string }
+export interface Cell { text: string; /** What is there now, when this is another. */ was?: string; /** Not what the wire has now. */ changed?: boolean }
 export type Shown = "from" | "to" | "size" | "color" | "part" | "length" | "label" | "markers" | "note";
 export interface Row {
   key: number;
@@ -114,6 +114,9 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
     const row: Row = { key, status: "same", wire: null, cells: {}, set: {} };
     const refuse = (why: string): Row => ({ ...row, status: "refused", why });
     const name = given("wire");
+    const needle = name.toLowerCase();
+    const known = name ? h.wires.find((w) => w.id === needle) ?? h.wires.find((w) => w.label?.toLowerCase() === needle) : undefined;
+    row.wire = known ?? null;
     const ends = (["from", "to"] as const).map((side) => {
       const [at, pin] = [given(side), given(`${side}Pin`)];
       if (at || pin) row.cells[side] = { text: [at, pin].filter(Boolean).join("-") };
@@ -123,8 +126,6 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
     if (wrong && "error" in wrong) return refuse(wrong.error);
     const [a, b] = ends as (WireEnd | null)[];
     const joins = (w: ViewWire) => !!a && !!b && ((samePoint(w.a, a) && samePoint(w.b, b)) || (samePoint(w.a, b) && samePoint(w.b, a)));
-    const needle = name.toLowerCase();
-    const known = name ? h.wires.find((w) => w.id === needle) ?? h.wires.find((w) => w.label?.toLowerCase() === needle) : undefined;
     const wire = known ?? h.wires.find((w) => joins(w) && !claimed.has(w.id)) ?? null;
     if (!wire && (!a || !b)) return refuse(name && !a && !b ? `No ${name} here` : "From and To are needed");
     row.wire = wire;
@@ -133,7 +134,7 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
       claimed.set(wire.id, key);
     }
     const say = (cell: Shown, text: string, was: string | null, set: Record<string, unknown>, same: boolean) => {
-      row.cells[cell] = same ? { text: was ?? text } : { text, ...(wire && was ? { was } : {}) };
+      row.cells[cell] = same ? { text: was ?? text } : { text, ...(wire && was ? { was } : {}), ...(wire ? { changed: true } : {}) };
       if (!same) Object.assign(row.set, set);
     };
     const turned = !!wire && joins(wire);
@@ -233,5 +234,3 @@ export function importOps(h: ViewHarness, rows: readonly Row[], stored: readonly
   if (fresh.length) ops.push(items(h, "wires", fresh));
   return ops;
 }
-
-export const rowName = (row: Row) => (row.wire ? designator(row.wire.id) : "");

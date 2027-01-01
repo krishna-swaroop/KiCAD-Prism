@@ -7308,6 +7308,11 @@ class SettledPart(TypedDict, total=True):
     part_id: str
 
 
+class Sheet(TypedDict, total=True):
+    name: str
+    rows: list[list[str]]
+
+
 class SheetPdf(TypedDict, total=True):
     media_type: str
     path: str
@@ -7320,6 +7325,10 @@ class SheetRequest(TypedDict, total=True):
 
 class SheetRows(TypedDict, total=True):
     rows: list[list[str]]
+
+
+class Sheets(TypedDict, total=True):
+    sheets: list[Sheet]
 
 
 class SigninStarted(TypedDict, total=True):
@@ -13247,6 +13256,14 @@ class GeneratedClient:
         return self._request(
             "POST",
             "/api/v1/supply/bom/sheet",
+            body=body,
+        )
+
+    def read_spreadsheet(self, *, body: bytes | None = None) -> Sheets:
+        """Read a spreadsheet"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/spreadsheet",
             body=body,
         )
 

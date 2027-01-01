@@ -166,7 +166,7 @@ export function HarnessView({ document, harness, harnesses, reading, tab, onTab,
                       <DropdownMenuItem onSelect={() => addEnd("terminal")}>Terminal</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => addEnd("lead")}>Flying lead</DropdownMenuItem>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => setImporting(true)}>Wires from a list</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setImporting(true)}>Import wires</DropdownMenuItem>
                     </>
                   )}
                 </DropdownMenuContent>
