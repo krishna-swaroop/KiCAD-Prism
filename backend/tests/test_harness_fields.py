@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+from app.systems import engine
 from app.services.catalog.harness_fields import HARNESS_FIELDS, ROLES, harness_facts
 
 
@@ -25,3 +29,11 @@ def test_a_part_without_a_known_role_is_no_harness_part() -> None:
 def test_keys_and_facts_are_used_once() -> None:
     assert len({f.key for f in HARNESS_FIELDS}) == len({f.fact for f in HARNESS_FIELDS}) == len(HARNESS_FIELDS)
     assert len(set(ROLES)) == len(ROLES)
+
+
+def test_every_fact_the_engine_reads_is_passed_to_it() -> None:
+    schema = json.loads((Path(__file__).parents[2] / "native/contracts/generated/schema/SystemEngineRequestA0.json").read_text(encoding="utf-8"))
+    read = set(schema["$defs"]["SystemHarnessFacts"]["properties"])
+    part = engine._part({"mpn": "X", "harness": {name: 1 for name in read | {f.fact for f in HARNESS_FIELDS}}})
+    assert set(part["harness"]) == read
+    assert read <= {f.fact for f in HARNESS_FIELDS}

@@ -284,6 +284,7 @@
               "proposedParts": [],
               "proposedContacts": [],
               "proposedBackshell": null,
+              "wireLengths": { "extra": { "mm": 20.0, "basis": "harness" } },
               "saver": null
             },
             {
@@ -297,6 +298,7 @@
               "proposedParts": [],
               "proposedContacts": [],
               "proposedBackshell": null,
+              "wireLengths": { "extra": { "mm": 20.0, "basis": "harness" } },
               "saver": {
                 "part": "SAVER-9"
               }
@@ -319,6 +321,7 @@
               "lengthMm": 150,
               "signal": null,
               "net": null,
+              "lengths": { "bundlesMm": null, "a": { "extra": { "mm": 20.0, "basis": "harness" } }, "b": {} },
               "gauge": 26,
               "sizeMm2": null,
               "cutFrom": null,

@@ -833,8 +833,8 @@ What a harness's wires and bundles take when they do not say.
 
 | Field | Required | What it is |
 | --- | --- | --- |
-| `awg` |  | Wire gauge. Instead of `mm2`, never with it: to change one for the other, set the other to `null`. |
-| `mm2` |  | Conductor area, mm². Instead of `awg`. |
+| `awg` |  | Wire gauge. Not with `mm2`: `null` clears either. |
+| `mm2` |  | Conductor area, in place of `awg`. |
 | `part` |  | The wire's part number. |
 | `odMm` |  | The wire's outer diameter. |
 | `endAllowanceMm` |  | Length added to a wire at each end. |
@@ -850,8 +850,8 @@ One conductor.
 | `a` | Yes | A [`wireEnd`](#wireend). |
 | `b` | Yes | A [`wireEnd`](#wireend). |
 | `label` |  | Its own name. |
-| `awg` |  | Wire gauge. Instead of `mm2`, never with it: to change one for the other, set the other to `null`. |
-| `mm2` |  | Conductor area, mm². Instead of `awg`. |
+| `awg` |  | Wire gauge. Not with `mm2`: `null` clears either. |
+| `mm2` |  | Conductor area, in place of `awg`. |
 | `part` |  | Part number. |
 | `odMm` |  | Outer diameter. |
 | `color` |  | `black`, `brown`, `red`, `orange`, `yellow`, `green`, `blue`, `violet`, `grey`, `white`, `pink`, `tan`, or other text. |
@@ -873,6 +873,7 @@ Where a wire finishes.
 | `at` | Yes | An end or node of the harness, such as `c1` or `s1`. A branch takes none. |
 | `cavity` |  | At a connector, the pin number. At a resistor, `1` or `2`; at a diode, `a` or `k`. A splice, terminal or lead takes none. |
 | `land` |  | At a connector, instead of a cavity: `backshell` or `open`. |
+| `lengths` |  | [`ownLengths`](#ownlengths) of this wire here. |
 
 ### bundle
 
@@ -935,6 +936,18 @@ Where a harness finishes. You add only terminals and leads: connectors come with
 | `plug` |  | What closes an empty cavity. |
 | `accessories` |  | A list of [`fitting`](#fitting): `backshell`, `boot`, `strain relief` or `label`. |
 | `cavities` |  | Cavity to `{contact, seal}`, instead of the choice by size. |
+| `lengths` |  | [`ownLengths`](#ownlengths) for all its wires. |
+
+### ownLengths
+
+Lengths at a wire's end, in place of the catalog's. All but the strip add to the cut.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `stripMm` |  | Insulation taken off. |
+| `insertionMm` |  | How far it goes into its contact. |
+| `entryMm` |  | Its way through the backshell. |
+| `extraMm` |  | In place of `endAllowanceMm`. |
 
 ### fitting
 

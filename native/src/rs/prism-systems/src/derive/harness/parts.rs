@@ -1,6 +1,6 @@
 //! What each cavity takes: a contact and a seal that fit its wires, or a plug.
 
-use super::out::{EndOut, EndPin};
+use super::out::{EndOut, EndPin, Lengths};
 use super::size::{self, Size};
 use super::{Shared, Work, is_reserved};
 use crate::connector::{Connector, takes_cavity};
@@ -193,6 +193,7 @@ pub(super) fn end_out(
         proposed_parts: offer.parts,
         proposed_contacts: offer.contacts,
         proposed_backshell: offer.backshell,
+        wire_lengths: Lengths::default(),
         item: end.clone(),
     }
 }

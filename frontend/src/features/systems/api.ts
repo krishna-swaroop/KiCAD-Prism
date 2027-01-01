@@ -127,6 +127,8 @@ export interface HarnessEnd {
   accessories?: Fitting[];
   /** What a cavity takes instead of the choice by size. */
   cavities?: Record<string, { contact?: string; seal?: string }>;
+  /** What its wires take unless they say otherwise. */
+  lengths?: OwnLengths;
 }
 export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; value?: string; coverings?: Fitting[] }
 /** The CAD design a length came from. */
@@ -134,7 +136,9 @@ export interface Measured { tool: string; design: string }
 export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
-export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open" }
+/** Typed in place of the catalog's or the harness's, mm. */
+export interface OwnLengths { stripMm?: number; insertionMm?: number; entryMm?: number; extraMm?: number }
+export interface WireEnd { at: string; cavity?: string; land?: "backshell" | "open"; /** They stay behind when the wire moves. */ lengths?: OwnLengths }
 export interface Wire {
   id: string;
   a: WireEnd;
@@ -273,9 +277,13 @@ export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
 interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
-export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null }
+export interface ViewEnd extends HarnessEnd { /** Null while nothing says where it is. */ at: Seat | null; designator: string; name: string | null; assembly: number; /** The harness that brings the housing both share, when it is not this one. */ housingIn?: string; pins: EndPin[]; proposedParts: ViewPart[]; /** What a device's maker lists for its mating part, while none is chosen. */ proposedContacts: ViewPart[]; proposedBackshell: ViewPart | null; /** What its wires take unless they say otherwise. */ wireLengths: EndLengths }
 export interface ViewNode extends HarnessNode { designator: string; assembly: number }
 export interface ViewBundle extends Bundle { designator: string; wires: string[]; diameterMm: number | null; minBendMm: number | null; /** Null while an end has no place. */ run: BundleRun | null }
+/** One length at the end of a wire. `mm` is null while nobody has said, and then counts as nothing. */
+export interface LengthTerm { mm: number | null; /** `part` without `from` stands for several contacts. */ basis: "wire" | "end" | "part" | "harness" | null; /** The MPN it is from. */ from?: string; /** The MPN the catalog has no such length for. */ missing?: string }
+/** Each is absent where there is nothing to have one. */
+export interface EndLengths { strip?: LengthTerm; insertion?: LengthTerm; entry?: LengthTerm; extra?: LengthTerm }
 export interface ViewWire extends Wire {
   designator: string;
   signal: string | null;
@@ -287,6 +295,8 @@ export interface ViewWire extends Wire {
   cutFrom: string | null;
   diameterMm: number | null;
   cutMm: number | null;
+  /** What a cut that follows the bundles is made of. */
+  lengths: { bundlesMm: number | null; a: EndLengths; b: EndLengths };
   lengthBasis: "typed" | "bundles" | null;
   route: string[];
   assembly: number;

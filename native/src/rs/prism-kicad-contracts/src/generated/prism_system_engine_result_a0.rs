@@ -2832,6 +2832,62 @@ pub struct SystemEnd {
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub subport: ::std::option::Option<::std::string::String>,
 }
+///The lengths at one end of a wire. Each is absent where there is nothing to have one.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The lengths at one end of a wire. Each is absent where there is nothing to have one.",
+///  "type": "object",
+///  "properties": {
+///    "entry": {
+///      "description": "Its way through the backshell.",
+///      "$ref": "#/$defs/SystemLengthTerm"
+///    },
+///    "extra": {
+///      "description": "To spare.",
+///      "$ref": "#/$defs/SystemLengthTerm"
+///    },
+///    "insertion": {
+///      "description": "How far the wire goes into its contact, terminal or splice.",
+///      "$ref": "#/$defs/SystemLengthTerm"
+///    },
+///    "strip": {
+///      "description": "Insulation to take off; no part of the cut.",
+///      "$ref": "#/$defs/SystemLengthTerm"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemEndLengths {
+    ///Insulation to take off; no part of the cut.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub strip: ::std::option::Option<SystemLengthTerm>,
+    ///How far the wire goes into its contact, terminal or splice.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub insertion: ::std::option::Option<SystemLengthTerm>,
+    ///Its way through the backshell.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub entry: ::std::option::Option<SystemLengthTerm>,
+    ///To spare.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub extra: ::std::option::Option<SystemLengthTerm>,
+}
+impl ::std::default::Default for SystemEndLengths {
+    fn default() -> Self {
+        Self {
+            entry: Default::default(),
+            extra: Default::default(),
+            insertion: Default::default(),
+            strip: Default::default(),
+        }
+    }
+}
 ///What `prism-kicad system` prints on stdout.
 ///
 /// <details><summary>JSON schema</summary>
@@ -3743,7 +3799,8 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    "proposedBackshell",
 ///    "proposedContacts",
 ///    "proposedParts",
-///    "saver"
+///    "saver",
+///    "wireLengths"
 ///  ],
 ///  "properties": {
 ///    "accessories": {
@@ -3808,6 +3865,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///    "label": {
 ///      "description": "The author's own name for it; absent when unset.",
 ///      "type": "string"
+///    },
+///    "lengths": {
+///      "description": "The lengths typed for all its wires; absent when none is.",
+///      "$ref": "#/$defs/SystemOwnLengths"
 ///    },
 ///    "name": {
 ///      "description": "What it mates, in words; null for a terminal or lead.",
@@ -3885,6 +3946,10 @@ impl ::std::default::Default for SystemHarnessDefaults {
 ///      "items": {
 ///        "type": "string"
 ///      }
+///    },
+///    "wireLengths": {
+///      "description": "The lengths its wires take unless they say otherwise.",
+///      "$ref": "#/$defs/SystemEndLengths"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -3933,6 +3998,9 @@ pub struct SystemHarnessEnd {
     ///The cavities that do not follow the choice; the keys are cavity numbers. Absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub cavities: ::std::option::Option<RecordSystemHarnessCavity>,
+    ///The lengths typed for all its wires; absent when none is.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub lengths: ::std::option::Option<SystemOwnLengths>,
     ///What it mates, in words; null for a terminal or lead.
     pub name: ::std::option::Option<::std::string::String>,
     ///The connector saver on what it mates; null without one.
@@ -3960,6 +4028,9 @@ pub struct SystemHarnessEnd {
     ///The backshell the device's maker lists for its mating part; null without one, or once one is fitted.
     #[serde(rename = "proposedBackshell")]
     pub proposed_backshell: ::std::option::Option<SystemPartRef>,
+    ///The lengths its wires take unless they say otherwise.
+    #[serde(rename = "wireLengths")]
+    pub wire_lengths: SystemEndLengths,
 }
 ///What an end is.
 ///
@@ -4766,6 +4837,151 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemKeyRelation {
         value.parse()
     }
 }
+///What a length was taken from.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a length was taken from.",
+///  "type": "string",
+///  "enum": [
+///    "wire",
+///    "end",
+///    "part",
+///    "harness"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemLengthBasis {
+    #[serde(rename = "wire")]
+    Wire,
+    #[serde(rename = "end")]
+    End,
+    #[serde(rename = "part")]
+    Part,
+    #[serde(rename = "harness")]
+    Harness,
+}
+impl ::std::fmt::Display for SystemLengthBasis {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Wire => f.write_str("wire"),
+            Self::End => f.write_str("end"),
+            Self::Part => f.write_str("part"),
+            Self::Harness => f.write_str("harness"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemLengthBasis {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "wire" => Ok(Self::Wire),
+            "end" => Ok(Self::End),
+            "part" => Ok(Self::Part),
+            "harness" => Ok(Self::Harness),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemLengthBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemLengthBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemLengthBasis {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+///One length at the end of a wire.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "One length at the end of a wire.",
+///  "type": "object",
+///  "required": [
+///    "basis",
+///    "mm"
+///  ],
+///  "properties": {
+///    "basis": {
+///      "description": "What it was taken from; null when nothing gives it. `part` without `from` stands for several contacts.",
+///      "oneOf": [
+///        {
+///          "$ref": "#/$defs/SystemLengthBasis"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    },
+///    "from": {
+///      "description": "The MPN it is from, or several with commas between; absent unless the catalog's.",
+///      "type": "string"
+///    },
+///    "missing": {
+///      "description": "The MPN the catalog has no such length for; absent when none.",
+///      "type": "string"
+///    },
+///    "mm": {
+///      "description": "The length, mm; null while nobody has said, and it then counts as nothing.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemLengthTerm {
+    ///The length, mm; null while nobody has said, and it then counts as nothing.
+    pub mm: ::std::option::Option<f64>,
+    ///What it was taken from; null when nothing gives it. `part` without `from` stands for several contacts.
+    pub basis: ::std::option::Option<SystemLengthBasis>,
+    ///The MPN it is from, or several with commas between; absent unless the catalog's.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub from: ::std::option::Option<::std::string::String>,
+    ///The MPN the catalog has no such length for; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub missing: ::std::option::Option<::std::string::String>,
+}
 ///One board net in a system net.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5498,6 +5714,78 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemOccurrenceKind {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+///Lengths someone typed in place of the catalog's or the harness's. An absent field is unset.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "Lengths someone typed in place of the catalog's or the harness's. An absent field is unset.",
+///  "type": "object",
+///  "properties": {
+///    "entryMm": {
+///      "description": "Its way through the backshell, mm.",
+///      "type": "number"
+///    },
+///    "extraMm": {
+///      "description": "To spare, mm, in place of the harness's.",
+///      "type": "number"
+///    },
+///    "insertionMm": {
+///      "description": "How far the wire goes into its contact, terminal or splice, mm.",
+///      "type": "number"
+///    },
+///    "stripMm": {
+///      "description": "Insulation taken off, mm; no part of the cut.",
+///      "type": "number"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemOwnLengths {
+    ///Insulation taken off, mm; no part of the cut.
+    #[serde(
+        rename = "stripMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub strip_mm: ::std::option::Option<f64>,
+    ///How far the wire goes into its contact, terminal or splice, mm.
+    #[serde(
+        rename = "insertionMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub insertion_mm: ::std::option::Option<f64>,
+    ///Its way through the backshell, mm.
+    #[serde(
+        rename = "entryMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub entry_mm: ::std::option::Option<f64>,
+    ///To spare, mm, in place of the harness's.
+    #[serde(
+        rename = "extraMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub extra_mm: ::std::option::Option<f64>,
+}
+impl ::std::default::Default for SystemOwnLengths {
+    fn default() -> Self {
+        Self {
+            entry_mm: Default::default(),
+            extra_mm: Default::default(),
+            insertion_mm: Default::default(),
+            strip_mm: Default::default(),
+        }
     }
 }
 ///A pad in its connector's frame, mm.
@@ -9656,6 +9944,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///    "gauge",
 ///    "id",
 ///    "lengthBasis",
+///    "lengths",
 ///    "net",
 ///    "route",
 ///    "signal",
@@ -9766,6 +10055,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemViewStatus {
 ///    "lengthMm": {
 ///      "description": "Its typed cut length, mm; absent when it follows its bundles.",
 ///      "type": "number"
+///    },
+///    "lengths": {
+///      "description": "What a cut that follows the bundles is made of.",
+///      "$ref": "#/$defs/SystemWireLengths"
 ///    },
 ///    "markers": {
 ///      "description": "The texts printed on it, in order from its `a` end; absent when none.",
@@ -9926,6 +10219,8 @@ pub struct SystemWire {
     ///The length to cut, mm; null when unknown.
     #[serde(rename = "cutMm")]
     pub cut_mm: ::std::option::Option<f64>,
+    ///What a cut that follows the bundles is made of.
+    pub lengths: SystemWireLengths,
     ///Where the length comes from; null when unknown.
     #[serde(rename = "lengthBasis")]
     pub length_basis: ::std::option::Option<SystemWireLengthBasis>,
@@ -10035,6 +10330,10 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemWireBasis {
 ///    "land": {
 ///      "description": "How it finishes; absent when it takes a cavity.",
 ///      "$ref": "#/$defs/SystemHarnessLand"
+///    },
+///    "lengths": {
+///      "description": "Its own lengths here; absent when it has none.",
+///      "$ref": "#/$defs/SystemOwnLengths"
 ///    }
 ///  },
 ///  "additionalProperties": false
@@ -10052,6 +10351,9 @@ pub struct SystemWireEnd {
     ///How it finishes; absent when it takes a cavity.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub land: ::std::option::Option<SystemHarnessLand>,
+    ///Its own lengths here; absent when it has none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub lengths: ::std::option::Option<SystemOwnLengths>,
 }
 ///Where a wire's length comes from.
 ///
@@ -10125,6 +10427,55 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemWireLengthBasis {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
     }
+}
+///What a cut that follows the bundles is made of: the bundles, and the insertion, entry and extra at each end.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "What a cut that follows the bundles is made of: the bundles, and the insertion, entry and extra at each end.",
+///  "type": "object",
+///  "required": [
+///    "a",
+///    "b",
+///    "bundlesMm"
+///  ],
+///  "properties": {
+///    "a": {
+///      "description": "At its `a` end.",
+///      "$ref": "#/$defs/SystemEndLengths"
+///    },
+///    "b": {
+///      "description": "At its `b` end.",
+///      "$ref": "#/$defs/SystemEndLengths"
+///    },
+///    "bundlesMm": {
+///      "description": "All the bundles the wire runs through, mm; null while one has no length, or it runs through none.",
+///      "oneOf": [
+///        {
+///          "type": "number"
+///        },
+///        {
+///          "type": "null"
+///        }
+///      ]
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemWireLengths {
+    ///All the bundles the wire runs through, mm; null while one has no length, or it runs through none.
+    #[serde(rename = "bundlesMm")]
+    pub bundles_mm: ::std::option::Option<f64>,
+    ///At its `a` end.
+    pub a: SystemEndLengths,
+    ///At its `b` end.
+    pub b: SystemEndLengths,
 }
 impl<'de> ::serde::Deserialize<'de> for SystemAcceptTo {
     #[allow(

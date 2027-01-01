@@ -429,6 +429,15 @@ model SystemHarnessFacts {
   /** How many times smaller heat-shrink gets, such as 2 for 2:1; absent when unset. */
   shrinkRatio?: float64;
 
+  /** How much insulation a contact, terminal or splice wants off, mm; absent when unset. */
+  stripMm?: float64;
+
+  /** How far a wire goes into a contact, terminal or splice, mm; absent when unset. */
+  insertionMm?: float64;
+
+  /** The way a wire takes through a backshell, mm; absent when unset. */
+  entryMm?: float64;
+
   /** How thick a covering's wall is once it is on, mm; absent when unset. */
   wallMm?: float64;
 
@@ -1495,6 +1504,9 @@ model SystemHarnessEnd {
   /** The cavities that do not follow the choice; the keys are cavity numbers. Absent when none. */
   cavities?: Record<SystemHarnessCavity>;
 
+  /** The lengths typed for all its wires; absent when none is. */
+  lengths?: SystemOwnLengths;
+
   /** What it mates, in words; null for a terminal or lead. */
   name: string | null;
 
@@ -1525,6 +1537,9 @@ model SystemHarnessEnd {
 
   /** The backshell the device's maker lists for its mating part; null without one, or once one is fitted. */
   proposedBackshell: SystemPartRef | null;
+
+  /** The lengths its wires take unless they say otherwise. */
+  wireLengths: SystemEndLengths;
 }
 
 /** What a node is. */
@@ -1669,6 +1684,78 @@ enum SystemHarnessLand {
   open,
 }
 
+@doc("Lengths someone typed in place of the catalog's or the harness's. An absent field is unset.")
+model SystemOwnLengths {
+  /** Insulation taken off, mm; no part of the cut. */
+  stripMm?: float64;
+
+  /** How far the wire goes into its contact, terminal or splice, mm. */
+  insertionMm?: float64;
+
+  /** Its way through the backshell, mm. */
+  entryMm?: float64;
+
+  /** To spare, mm, in place of the harness's. */
+  extraMm?: float64;
+}
+
+/** What a length was taken from. */
+enum SystemLengthBasis {
+  /** Typed for this end of the wire. */
+  wire,
+
+  /** Typed for all wires at the connector. */
+  end,
+
+  /** The catalog's, for the part there. */
+  part,
+
+  /** The harness's. */
+  harness,
+}
+
+/** One length at the end of a wire. */
+model SystemLengthTerm {
+  /** The length, mm; null while nobody has said, and it then counts as nothing. */
+  mm: float64 | null;
+
+  /** What it was taken from; null when nothing gives it. `part` without `from` stands for several contacts. */
+  basis: SystemLengthBasis | null;
+
+  /** The MPN it is from, or several with commas between; absent unless the catalog's. */
+  from?: string;
+
+  /** The MPN the catalog has no such length for; absent when none. */
+  missing?: string;
+}
+
+/** The lengths at one end of a wire. Each is absent where there is nothing to have one. */
+model SystemEndLengths {
+  /** Insulation to take off; no part of the cut. */
+  strip?: SystemLengthTerm;
+
+  /** How far the wire goes into its contact, terminal or splice. */
+  insertion?: SystemLengthTerm;
+
+  /** Its way through the backshell. */
+  entry?: SystemLengthTerm;
+
+  /** To spare. */
+  extra?: SystemLengthTerm;
+}
+
+/** What a cut that follows the bundles is made of: the bundles, and the insertion, entry and extra at each end. */
+model SystemWireLengths {
+  /** All the bundles the wire runs through, mm; null while one has no length, or it runs through none. */
+  bundlesMm: float64 | null;
+
+  /** At its `a` end. */
+  a: SystemEndLengths;
+
+  /** At its `b` end. */
+  b: SystemEndLengths;
+}
+
 /** One end of a wire. */
 model SystemWireEnd {
   /** The harness end or node. */
@@ -1679,6 +1766,9 @@ model SystemWireEnd {
 
   /** How it finishes; absent when it takes a cavity. */
   land?: SystemHarnessLand;
+
+  /** Its own lengths here; absent when it has none. */
+  lengths?: SystemOwnLengths;
 }
 
 /** Where a wire's length comes from. */
@@ -1766,6 +1856,9 @@ model SystemWire {
 
   /** The length to cut, mm; null when unknown. */
   cutMm: float64 | null;
+
+  /** What a cut that follows the bundles is made of. */
+  lengths: SystemWireLengths;
 
   /** Where the length comes from; null when unknown. */
   lengthBasis: SystemWireLengthBasis | null;

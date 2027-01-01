@@ -2907,6 +2907,10 @@
                     "$ref": "#/$defs/RecordSystemHarnessCavity",
                     "description": "The cavities that do not follow the choice; the keys are cavity numbers. Absent when none."
                 },
+                "lengths": {
+                    "$ref": "#/$defs/SystemOwnLengths",
+                    "description": "The lengths typed for all its wires; absent when none is."
+                },
                 "name": {
                     "anyOf": [
                         {
@@ -2981,6 +2985,10 @@
                         }
                     ],
                     "description": "The backshell the device's maker lists for its mating part; null without one, or once one is fitted."
+                },
+                "wireLengths": {
+                    "$ref": "#/$defs/SystemEndLengths",
+                    "description": "The lengths its wires take unless they say otherwise."
                 }
             },
             "required": [
@@ -2994,7 +3002,8 @@
                 "pins",
                 "proposedParts",
                 "proposedContacts",
-                "proposedBackshell"
+                "proposedBackshell",
+                "wireLengths"
             ],
             "unevaluatedProperties": {
                 "not": {}
@@ -3310,6 +3319,10 @@
                     ],
                     "description": "The length to cut, mm; null when unknown."
                 },
+                "lengths": {
+                    "$ref": "#/$defs/SystemWireLengths",
+                    "description": "What a cut that follows the bundles is made of."
+                },
                 "lengthBasis": {
                     "anyOf": [
                         {
@@ -3347,6 +3360,7 @@
                 "cutFrom",
                 "diameterMm",
                 "cutMm",
+                "lengths",
                 "lengthBasis",
                 "route",
                 "assembly"
@@ -4568,6 +4582,31 @@
                 "$ref": "#/$defs/SystemHarnessCavity"
             }
         },
+        "SystemOwnLengths": {
+            "type": "object",
+            "properties": {
+                "stripMm": {
+                    "type": "number",
+                    "description": "Insulation taken off, mm; no part of the cut."
+                },
+                "insertionMm": {
+                    "type": "number",
+                    "description": "How far the wire goes into its contact, terminal or splice, mm."
+                },
+                "entryMm": {
+                    "type": "number",
+                    "description": "Its way through the backshell, mm."
+                },
+                "extraMm": {
+                    "type": "number",
+                    "description": "To spare, mm, in place of the harness's."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "Lengths someone typed in place of the catalog's or the harness's. An absent field is unset."
+        },
         "SystemSaver": {
             "type": "object",
             "properties": {
@@ -4677,6 +4716,31 @@
             },
             "description": "A cavity: the pin it meets, its wires, and what is fitted in it."
         },
+        "SystemEndLengths": {
+            "type": "object",
+            "properties": {
+                "strip": {
+                    "$ref": "#/$defs/SystemLengthTerm",
+                    "description": "Insulation to take off; no part of the cut."
+                },
+                "insertion": {
+                    "$ref": "#/$defs/SystemLengthTerm",
+                    "description": "How far the wire goes into its contact, terminal or splice."
+                },
+                "entry": {
+                    "$ref": "#/$defs/SystemLengthTerm",
+                    "description": "Its way through the backshell."
+                },
+                "extra": {
+                    "$ref": "#/$defs/SystemLengthTerm",
+                    "description": "To spare."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The lengths at one end of a wire. Each is absent where there is nothing to have one."
+        },
         "SystemHarnessNodeKind": {
             "type": "string",
             "enum": [
@@ -4741,6 +4805,10 @@
                 "land": {
                     "$ref": "#/$defs/SystemHarnessLand",
                     "description": "How it finishes; absent when it takes a cavity."
+                },
+                "lengths": {
+                    "$ref": "#/$defs/SystemOwnLengths",
+                    "description": "Its own lengths here; absent when it has none."
                 }
             },
             "required": [
@@ -4750,6 +4818,39 @@
                 "not": {}
             },
             "description": "One end of a wire."
+        },
+        "SystemWireLengths": {
+            "type": "object",
+            "properties": {
+                "bundlesMm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "All the bundles the wire runs through, mm; null while one has no length, or it runs through none."
+                },
+                "a": {
+                    "$ref": "#/$defs/SystemEndLengths",
+                    "description": "At its `a` end."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemEndLengths",
+                    "description": "At its `b` end."
+                }
+            },
+            "required": [
+                "bundlesMm",
+                "a",
+                "b"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "What a cut that follows the bundles is made of: the bundles, and the insertion, entry and extra at each end."
         },
         "SystemWireLengthBasis": {
             "type": "string",
@@ -5272,6 +5373,49 @@
             },
             "description": "What a cavity takes instead of the choice by size. An absent field follows the choice."
         },
+        "SystemLengthTerm": {
+            "type": "object",
+            "properties": {
+                "mm": {
+                    "anyOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "The length, mm; null while nobody has said, and it then counts as nothing."
+                },
+                "basis": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/SystemLengthBasis"
+                        },
+                        {
+                            "type": "null"
+                        }
+                    ],
+                    "description": "What it was taken from; null when nothing gives it. `part` without `from` stands for several contacts."
+                },
+                "from": {
+                    "type": "string",
+                    "description": "The MPN it is from, or several with commas between; absent unless the catalog's."
+                },
+                "missing": {
+                    "type": "string",
+                    "description": "The MPN the catalog has no such length for; absent when none."
+                }
+            },
+            "required": [
+                "mm",
+                "basis"
+            ],
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "One length at the end of a wire."
+        },
         "SystemRunSource": {
             "type": "string",
             "enum": [
@@ -5480,6 +5624,16 @@
                 "part"
             ],
             "description": "Why a connector pin goes no further."
+        },
+        "SystemLengthBasis": {
+            "type": "string",
+            "enum": [
+                "wire",
+                "end",
+                "part",
+                "harness"
+            ],
+            "description": "What a length was taken from."
         },
         "SystemContactsSet": {
             "type": "object",

@@ -70,6 +70,12 @@ fn sources() -> Sources {
         contact("THICK", "24", "20"),
         part("WIRE", json!({ "role": "wire", "odMm": 1.0 })),
         part(
+            "PIN",
+            json!({ "role": "contact", "contactFamily": "F", "gaugeMinAwg": "30", "gaugeMaxAwg": "20",
+                    "stripMm": 4.0, "insertionMm": 4.5 }),
+        ),
+        part("SHELL", json!({ "role": "backshell", "entryMm": 12.0 })),
+        part(
             "RATED",
             json!({ "role": "wire", "odMm": 1.0, "voltageV": 10.0, "bendRadiusMm": 12.0 }),
         ),
@@ -1285,6 +1291,88 @@ fn a_covering_must_go_over_the_bundle() {
     );
     // A part with no sizes is not guessed at.
     assert!(covered(3.0, &["WIRE"]).is_empty());
+}
+
+#[test]
+fn a_cut_adds_what_each_end_takes_and_the_nearest_length_typed_wins() {
+    let doc = done(
+        &wired(),
+        &json!([
+            { "op": "set-harness", "id": "h1", "defaults": { "awg": 24, "endAllowanceMm": 10 } },
+            add("bundles", &json!([{ "a": "c1", "b": "c2", "lengthMm": 350 }])),
+            set("ends", &json!(["c1", "c2"]), &json!({ "contacts": ["PIN"] })),
+            set("ends", &json!(["c1"]), &json!({ "accessories": [{ "kind": "backshell", "part": "SHELL" }] }))
+        ]),
+    );
+    let wire = |doc: &Value| view(doc).harnesses[0].wires[0].clone();
+    let w = wire(&doc);
+    assert_eq!((w.lengths.bundles_mm, w.cut_mm), (Some(350.0), Some(391.0)));
+    // The strip is printed and not added.
+    let strip = w.lengths.a.strip.expect("a strip");
+    assert_eq!((strip.mm, strip.from.as_deref()), (Some(4.0), Some("PIN")));
+    assert!(w.lengths.b.entry.is_none());
+
+    let own = |lengths: Value| json!({ "b": { "at": "c2", "cavity": "1", "lengths": lengths } });
+    let typed = done(
+        &doc,
+        &json!([
+            set(
+                "ends",
+                &json!(["c2"]),
+                &json!({ "lengths": { "extraMm": 0, "insertionMm": 6 } })
+            ),
+            set("wires", &json!(["w1"]), &own(json!({ "extraMm": 15 })))
+        ]),
+    );
+    // 350 + (4.5 + 12 + 10) + (6 + 15)
+    assert_eq!(wire(&typed).cut_mm, Some(397.5));
+    let end = &view(&typed).harnesses[0].ends[1];
+    assert_eq!(
+        end.wire_lengths.extra.as_ref().and_then(|t| t.mm),
+        Some(0.0)
+    );
+
+    // What it takes there does not go with it.
+    let to = json!({ "at": "c2", "cavity": "3" });
+    let moved = done(
+        &typed,
+        &json!([{ "op": "set-harness-items", "harness": "h1", "list": "wires", "ids": ["w3"],
+                  "set": { "b": { "at": "c2", "cavity": "4" }, "shared": true } },
+                { "op": "move-wires", "harness": "h1", "from": cav("c2", "1"), "to": to }]),
+    );
+    assert_eq!(wire(&moved).cut_mm, Some(382.5));
+}
+
+#[test]
+fn a_length_the_catalog_lacks_counts_as_nothing_and_is_named() {
+    let doc = done(
+        &wired(),
+        &json!([
+            add(
+                "bundles",
+                &json!([{ "a": "c1", "b": "c2", "lengthMm": 100 }])
+            ),
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "contacts": ["THICK"],
+                "accessories": [{ "kind": "backshell", "part": "HSG" }, { "kind": "boot", "part": "SLEEVE" }] })
+            ),
+            set("wires", &json!(["w1"]), &json!({ "awg": 22 }))
+        ]),
+    );
+    let w = view(&doc).harnesses[0].wires[0].clone();
+    assert_eq!(w.cut_mm, Some(100.0));
+    assert_eq!(
+        w.lengths.a.insertion.and_then(|t| t.missing).as_deref(),
+        Some("THICK")
+    );
+    assert_eq!(
+        w.lengths.a.entry.and_then(|t| t.missing).as_deref(),
+        Some("HSG")
+    );
+    // No contact is chosen there, which is said elsewhere.
+    assert_eq!(w.lengths.b.insertion.and_then(|t| t.missing), None);
 }
 
 #[test]

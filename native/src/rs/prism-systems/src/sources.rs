@@ -335,6 +335,15 @@ pub struct HarnessFacts {
     /// How many times smaller heat-shrink gets.
     #[serde(default)]
     pub shrink_ratio: Option<f64>,
+    /// How much insulation a contact, terminal or splice wants off.
+    #[serde(default)]
+    pub strip_mm: Option<f64>,
+    /// How far a wire goes into it.
+    #[serde(default)]
+    pub insertion_mm: Option<f64>,
+    /// The way a wire takes through a backshell.
+    #[serde(default)]
+    pub entry_mm: Option<f64>,
     /// How thick a covering's wall is once it is on.
     #[serde(default)]
     pub wall_mm: Option<f64>,

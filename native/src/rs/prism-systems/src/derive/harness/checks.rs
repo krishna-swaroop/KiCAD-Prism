@@ -101,6 +101,7 @@ pub(super) fn links(
                 at: at.to_owned(),
                 cavity: Some(cavity.to_owned()),
                 land: None,
+                lengths: None,
             };
             proposed.push(ProposedWire {
                 a: end(&a, x),

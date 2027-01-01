@@ -104,6 +104,9 @@ pub struct HarnessEnd {
     pub plug: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accessories: Vec<Fitting>,
+    /// What its wires take unless they say otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lengths: Option<OwnLengths>,
     /// Cavity → what it takes instead of the choice by size.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cavities: BTreeMap<String, Cavity>,
@@ -207,8 +210,26 @@ pub enum Land {
     Open,
 }
 
+/// Lengths someone typed in place of the catalog's or the harness's.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OwnLengths {
+    /// Insulation taken off. Printed, and no part of the cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strip_mm: Option<f64>,
+    /// How far the wire goes into its contact, terminal or splice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insertion_mm: Option<f64>,
+    /// Its way through the backshell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_mm: Option<f64>,
+    /// To spare, in place of the harness's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_mm: Option<f64>,
+}
+
 /// One end of a wire: an end or node, with the cavity or side it takes there.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WireEnd {
     pub at: String,
@@ -216,6 +237,16 @@ pub struct WireEnd {
     pub cavity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land: Option<Land>,
+    /// Its own lengths here, over the connector's. They stay behind when the wire moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lengths: Option<OwnLengths>,
+}
+
+impl WireEnd {
+    /// Whether both are the same cavity, landing or splice, whatever their lengths.
+    pub fn same_point(&self, other: &Self) -> bool {
+        (&self.at, &self.cavity, self.land) == (&other.at, &other.cavity, other.land)
+    }
 }
 
 /// One conductor.
@@ -584,7 +615,7 @@ impl Harness {
                     ));
                 }
             }
-            if wire.a == wire.b {
+            if wire.a.same_point(&wire.b) {
                 return Err((
                     "invalid",
                     format!("{} starts and finishes at one point", wire.id),

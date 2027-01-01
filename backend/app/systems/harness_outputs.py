@@ -18,11 +18,11 @@ from app.services.design_query.index import unescape_net_name
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
     "awg", "mm2", "color", "stripe", "part", "cable", "core", "twist", "label", "markers", "cut_length_mm", "length_source",
-    "bundles", "note",
+    "bundles", "note", "from_strip_mm", "to_strip_mm", "not_in_catalog",
 )
 CONNECTOR_COLUMNS = (
     "connector", "name", "part", "pin", "pin_name", "net", "status", "wire", "signal", "awg", "mm2", "color", "stripe", "to", "to_pin",
-    "contact", "seal", "plug", "not_checked",
+    "contact", "seal", "plug", "not_checked", "strip_mm",
 )
 MATING_COLUMNS = ("connector", "label", "part", "mates", "mates_part", "mates_harnesses", "saver", "pins")
 BOM_COLUMNS = ("kind", "mpn", "manufacturer", "description", "quantity", "total_length_mm", "unknown_lengths", "used_on")
@@ -79,6 +79,23 @@ def _pin(end: Mapping[str, Any]) -> str:
     return end.get("cavity") or LANDS.get(end.get("land") or "", "")
 
 
+#: What an end adds to a cut, as printed.
+ADDED = {"insertion": "insertion depth", "entry": "entry length"}
+
+
+def _strip(wire: Mapping[str, Any], side: str) -> float | None:
+    return ((wire.get("lengths") or {}).get(side) or {}).get("strip", {}).get("mm")
+
+
+def _lacking(wire: Mapping[str, Any]) -> list[str]:
+    """What a cut that follows the bundles leaves out because the catalog has no length for it."""
+    if wire.get("lengthBasis") != "bundles":
+        return []
+    return [f"{wire[side]['at'].upper()}{'-' + _pin(wire[side]) if _pin(wire[side]) else ''} {name} of {term['missing']}"
+            for side in ("a", "b") for key, name in ADDED.items()
+            if (term := ((wire.get("lengths") or {}).get(side) or {}).get(key)) and term.get("missing")]
+
+
 def wire_rows(h: Mapping[str, Any]) -> list[Row]:
     """One row per wire, in the harness's order."""
     names, called = place_names(h), designators(h)
@@ -95,7 +112,7 @@ def wire_rows(h: Mapping[str, Any]) -> list[Row]:
             "cable": called.get(w.get("cable") or ""), "core": w.get("core"), "twist": called.get(w.get("twist") or ""),
             "label": w.get("label"), "markers": w.get("markers") or [], "cut_length_mm": w.get("cutMm"),
             "length_source": "Estimated" if w.get("lengthBasis") == "bundles" and guessed.intersection(w["route"]) else SOURCES[w.get("lengthBasis")], "bundles": [called[b] for b in w["route"]],
-            "note": w.get("note"),
+            "note": w.get("note"), "from_strip_mm": _strip(w, "a"), "to_strip_mm": _strip(w, "b"), "not_in_catalog": _lacking(w),
         })
     return rows
 
@@ -121,7 +138,7 @@ def end_rows(h: Mapping[str, Any], end: Mapping[str, Any]) -> list[Row]:
             if far is None:
                 here = wire["a"]["at"] == end["id"] and wire["a"].get("cavity") == pin["number"]
                 far = wire["b"] if here else wire["a"]
-            out |= {"wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"), "mm2": wire.get("sizeMm2"),
+            out |= {"strip_mm": _strip(wire, "b" if far is wire["a"] else "a"), "wire": wire["designator"], "signal": wire.get("signal"), "awg": wire.get("gauge"), "mm2": wire.get("sizeMm2"),
                     "color": wire.get("color"), "stripe": wire.get("stripe"), "to": called[far["at"]], "to_pin": _pin(far)}
         return out
 
@@ -188,7 +205,7 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 
 def _cell(value: Any, column: str = "") -> str:
     if isinstance(value, list):
-        return (" / " if column == "markers" else " ").join(str(v) for v in value)
+        return (" / " if column == "markers" else "; " if column == "not_in_catalog" else " ").join(str(v) for v in value)
     if column == "mm2" and isinstance(value, (int, float)):
         # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
         return f"{value:g}"

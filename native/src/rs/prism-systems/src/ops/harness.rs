@@ -41,7 +41,8 @@ fn sane(field: &str, value: &Value) -> Step {
             let ok = match field {
                 "awg" => (-3.0..=50.0).contains(&n),
                 "mm2" => n > 0.0 && n <= 1000.0,
-                "lengthMm" | "endAllowanceMm" => (0.0..=MAX_MM).contains(&n),
+                "lengthMm" | "endAllowanceMm" | "stripMm" | "insertionMm" | "entryMm"
+                | "extraMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
                 "path" => n.abs() <= MAX_MM,
                 _ => n > 0.0 && n <= MAX_MM,
@@ -451,7 +452,7 @@ pub(super) fn move_wires(b: &mut Batch<'_>, op: &Op) -> Step {
     let mut moved: Vec<String> = Vec::new();
     for wire in &mut harness.wires {
         for end in [&mut wire.a, &mut wire.b] {
-            if *end == from {
+            if end.same_point(&from) {
                 *end = to.clone();
                 moved.push(wire.id.clone());
             }
