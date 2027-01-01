@@ -32,6 +32,7 @@ import {
   WORKFLOW_BADGE_VARIANT,
 } from "@/lib/catalog-badges";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HoldToConfirmButton } from "@/components/ui/hold-to-confirm-button";
@@ -838,10 +839,10 @@ export function LibraryComponentWorkspace({
               <Textarea id="component-review-note" value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder={transitionTarget === "in_progress" && workflowStage(currentComponent) === "qa_review" ? "Describe the changes required before approval…" : "Summarize the evidence and decision…"} rows={4} />
             </div>
             {sameActorApproval ? (
-              <div className="space-y-2 border border-destructive bg-destructive/10 p-3">
-                <div className="flex items-start gap-2"><CircleAlert className="mt-0.5 h-4 w-4 text-destructive" /><p className="text-xs" title="Self-approval or self-publication is an emergency override">You changed this part: override</p></div>
+              <div className="space-y-2">
+                <Alert variant="warning"><CircleAlert /><AlertDescription>You changed this part</AlertDescription></Alert>
                 <Label htmlFor="component-override-reason">Override justification (required)</Label>
-                <Textarea id="component-override-reason" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} placeholder="Why could an independent reviewer not approve this revision?" rows={3} />
+                <Textarea id="component-override-reason" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} rows={3} />
               </div>
             ) : null}
           </div>
