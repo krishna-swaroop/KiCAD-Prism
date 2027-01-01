@@ -19,6 +19,7 @@ import { blockId, freeName, nextId, usedIds, when, type Op, type Stretch, type S
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
+import { CopyHarnessDialog } from "./harness/copy-harness-dialog";
 import { losses } from "./harness/losses";
 import { HarnessRail } from "./harness/harness-rail";
 import { harnessTab, type HarnessTab } from "./harness/harness-bar";
@@ -146,6 +147,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   // Bumped by Escape: the sheet drops whatever it was in the middle of.
   const [cancelled, setCancelled] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [copying, setCopying] = useState<string | null>(null);
   // A pin of the selected connector.
   const on = params.get("on");
   const pin = on && selected?.split("/")[1] === on.split("/")[0] ? on : null;
@@ -214,11 +216,15 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   }, [renamed, copy, params, setParams]);
   // The open harness went while it was open: by someone else, or by an undo.
   const lost = open !== null && document !== undefined && !renamed && !document.harnesses?.some((h) => h.id === open);
+  const stepping = useRef(false);
+  const step = (run: () => void) => () => { stepping.current = true; run(); };
   useEffect(() => {
     if (!lost) return;
-    toast.warning("That harness has been deleted");
+    // One's own undo is not news.
+    if (!stepping.current) toast.warning("That harness has been deleted");
     change({ harness: null, view: "wiring", hview: null, scale: null, select: null }, true);
   }, [lost, change]);
+  useEffect(() => { stepping.current = false; }, [document]);
 
   // On the Sheet, blocks, mates and links can be selected together.
   const onSheet = !harness && !inAll && !in3d;
@@ -322,8 +328,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
     { combo: "mod+f", handler: () => setFinding(true) },
     { combo: "f", handler: () => (in3d ? setFit3d : setFit)((n) => n + 1) },
     { combo: "shift+f", handler: () => bringIn(selected) },
-    { combo: "mod+z", handler: copy.undo },
-    { combo: "mod+shift+z", handler: copy.redo },
+    { combo: "mod+z", handler: step(copy.undo) },
+    { combo: "mod+shift+z", handler: step(copy.redo) },
     { combo: "delete", handler: removePicked },
     { combo: "backspace", handler: removePicked },
     { combo: "escape", handler: () => {
@@ -379,6 +385,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   };
   const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName(document), links); else setCreating(true); };
   const resetRoutes = (ids: string[]) => copy.apply([{ op: "set-layout", items: Object.fromEntries(ids.map((id) => [id, null])) }]);
+  const copied = document.harnesses?.find((h) => h.id === copying);
   const body = document.bodies?.find((b) => b.id === selected);
   const placedPatch = in3d ? document.patches?.find((p) => p.id === selected) : undefined;
   const sceneItem = scene.scene?.items.find((i) => i.path === selected);
@@ -425,8 +432,8 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           ) : canEdit ? <span className="text-xs text-muted-foreground">{saving ? "Saving…" : "Saved"}</span> : <Badge variant="outline">View only</Badge>}
           {canEdit ? (
             <>
-          <Button variant="ghost" size="icon-sm" title={`Undo (${UNDO_KEYS})`} aria-label="Undo" disabled={!canUndo} onClick={copy.undo}><Undo2 /></Button>
-          <Button variant="ghost" size="icon-sm" title={`Redo (${REDO_KEYS})`} aria-label="Redo" disabled={!canRedo} onClick={copy.redo}><Redo2 /></Button>
+          <Button variant="ghost" size="icon-sm" title={`Undo (${UNDO_KEYS})`} aria-label="Undo" disabled={!canUndo} onClick={step(copy.undo)}><Undo2 /></Button>
+          <Button variant="ghost" size="icon-sm" title={`Redo (${REDO_KEYS})`} aria-label="Redo" disabled={!canRedo} onClick={step(copy.redo)}><Redo2 /></Button>
             </>
           ) : null}
           {changes.length > 0 ? (
@@ -513,11 +520,11 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
             ) : railed ? (
               <HarnessRail document={document} view={view} model={model!} pins={pins} harness={railed} missing={missing} cad={cad} shapes={shapes} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={pickPin} onApply={copy.apply}
-                onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness}
+                onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness} onCopyHarness={setCopying}
                 onDeleteHarness={() => { applySaying([{ op: "remove-harness", id: railed.id }]); if (in3d) select(null); else openAll(); }} />
             ) : inAll && model ? (
               <SystemWiringRail system={record.name} document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}
-                onDelete={removeInAll} onTrace={(start) => follow({ start, through: [] })} onOpen={openHarness} onSheet={(id) => { bringIn(id); openSheet(id); }} />
+                onDelete={removeInAll} onTrace={(start) => follow({ start, through: [] })} onOpen={openHarness} onCopy={setCopying} onSheet={(id) => { bringIn(id); openSheet(id); }} />
             ) : body ? (
               <BodyPanel body={body} document={document} item={sceneItem} canEdit={canEdit} onApply={copy.apply} onDelete={() => remove([body.id])} />
             ) : placedPatch ? (
@@ -541,6 +548,10 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
       <ChangeReview open={reviewing} onOpenChange={setReviewing} changes={changes} canEdit={canEdit}
         onAccept={(change) => copy.apply([change.accept])} onSelect={show} />
       {creating ? <NewHarnessDialog document={document} occurrences={view.occurrences} onOpenChange={setCreating} onCreate={createHarness} /> : null}
+      {copied ? (
+        <CopyHarnessDialog key={copied.id} document={document} occurrences={view.occurrences} harness={copied} onOpenChange={() => setCopying(null)}
+          onCopy={(id, ops, left) => { copy.apply(ops); openHarness(id); if (left.length) toast.warning(`No pin for ${left.join(", ")}`); }} />
+      ) : null}
       {exporting ? <ExportDialog record={record} errors={view.findings.filter((f) => f.severity === "error" && !f.accepted)} onShow={showItems} onOpenChange={setExporting} /> : null}
     </div>
   );

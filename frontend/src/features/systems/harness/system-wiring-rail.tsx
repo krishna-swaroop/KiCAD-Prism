@@ -28,6 +28,7 @@ interface RailProps extends Wired {
   onDelete: () => void;
   onTrace: (start: TraceStart) => void;
   onOpen: (harness: string, wires?: string[]) => void;
+  onCopy: (harness: string) => void;
   /** Shows the link on the Sheet, where its pins are mapped. */
   onSheet: (link: string) => void;
 }
@@ -41,7 +42,7 @@ export function SystemWiringRail(props: RailProps) {
   const patch = document.patches?.find((p) => p.id === id);
   if (patch) return <PatchPanel key={id} {...props} patch={patch} onHarness={(h) => onSelect([h])} onLink={(l) => onSelect([l])} />;
   if (document.harnesses?.some((h) => h.id === id)) {
-    return <HarnessPanel key={id} {...props} id={id} onOpen={() => props.onOpen(id)} onDelete={onDelete} onLink={(l) => onSelect([l])} onEnd={(e) => { if (e.patch || e.occ) onSelect([e.patch ?? `${e.occ}/${e.conn}`]); else props.onOpen(id); }} />;
+    return <HarnessPanel key={id} {...props} id={id} onOpen={() => props.onOpen(id)} onCopy={props.onCopy} onDelete={onDelete} onLink={(l) => onSelect([l])} onEnd={(e) => { if (e.patch || e.occ) onSelect([e.patch ?? `${e.occ}/${e.conn}`]); else props.onOpen(id); }} />;
   }
   if (id?.includes("/")) return <ConnectorPanel key={id} {...props} id={id} />;
   return <FreePanel {...props} />;
