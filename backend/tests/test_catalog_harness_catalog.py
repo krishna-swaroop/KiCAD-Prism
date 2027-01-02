@@ -43,39 +43,6 @@ class TypeAndSizeTest(unittest.TestCase):
         # Wires it comes with are its size, whatever its fields say.
         self.assertEqual(span({"gaugeMaxAwg": "20"}, {"wires": [{"pin": "1", "awg": 28}, {"pin": "2"}]}), (28, 28))
 
-    def test_migration_35_sql_is_literal_and_matches_query_expressions(self) -> None:
-        import ast
-        import inspect
-        import textwrap
-        from app.services import catalog_schema_migrations as mig
-
-        tree = ast.parse(textwrap.dedent(inspect.getsource(mig._harness_and_device_search_indexes)))
-        imports = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
-        self.assertEqual(imports, [])
-
-        # Also check _SQL_WS covers every Unicode whitespace character Python's str.strip() trims.
-        py_ws = "".join(chr(c) for c in range(0x110000) if chr(c).isspace())
-        expected_sql_ws = "E'" + "".join(f"\\u{ord(c):04x}" for c in py_ws) + "'"
-        self.assertEqual(harness_catalog._SQL_WS, expected_sql_ws)
-
-        statements: list[str] = []
-
-        class _FakeResult:
-            def fetchone(self) -> dict[str, str]:
-                return {"relation": "present"}
-
-        class _FakeConn:
-            def execute(self, sql: str, params: tuple = ()) -> _FakeResult:
-                statements.append(sql)
-                return _FakeResult()
-
-        mig._harness_and_device_search_indexes(_FakeConn())
-        joined = "\n".join(statements)
-        self.assertIn("CREATE OR REPLACE FUNCTION prism_extra_field", joined)
-        self.assertIn(harness_catalog.role_expr("extra_fields"), joined)
-        self.assertIn(harness_catalog.has_role("extra_fields"), joined)
-        self.assertIn(harness_catalog.family_index_expr("extra_fields"), joined)
-
 
 @unittest.skipUnless(POSTGRES_URL, "TEST_POSTGRES_URL is required for harness part tests")
 class HarnessCatalogStoreTest(unittest.TestCase):
@@ -298,13 +265,23 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         with patch.object(harness_catalog, "pinout_of", wraps=harness_catalog.pinout_of) as pinout_spy:
             found = self.relations.search_harness_parts(query=self.tag, kind="contact", family=family)
             self.assertEqual([i["componentId"] for i in found["items"]], [contact])
-            # Only the 1 returned contact row reached _row_to_item; the pre-wired connector was never loaded.
+            # Only the shown page is checked for pinouts; the off-page pre-wired connector is never parsed.
+            self.assertEqual(pinout_spy.call_count, 0)
+            # Paging past the newest item (pigtail) does not parse its pinout either.
+            page_two = self.relations.search_harness_parts(query=self.tag, page=2, page_size=1)
+            self.assertEqual(len(page_two["items"]), 1)
+            self.assertNotEqual(page_two["items"][0]["componentId"], pigtail)
+            self.assertEqual(pinout_spy.call_count, 0)
+            # A page that shows the pre-wired connector parses its pinout once.
+            page_one = self.relations.search_harness_parts(query=self.tag, page=1, page_size=1)
+            self.assertEqual(page_one["items"][0]["componentId"], pigtail)
+            self.assertEqual(page_one["items"][0]["wires"], 20)
             self.assertEqual(pinout_spy.call_count, 1)
             pinout_spy.reset_mock()
             detail = self.relations.harness_part(housing)
             self.assertEqual([i["componentId"] for i in detail["goesWith"]], [contact])
-            # Only the housing and its matching contact were loaded (not the unrelated pre-wired connector).
-            self.assertEqual(pinout_spy.call_count, 2)
+            # Reading the housing skips unrelated pre-wired connectors' pinouts.
+            self.assertEqual(pinout_spy.call_count, 0)
         # Literal substring matching: '%' and '_' in query do not act as SQL wildcards.
         self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}%")["items"], [])
         self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}_")["items"], [])

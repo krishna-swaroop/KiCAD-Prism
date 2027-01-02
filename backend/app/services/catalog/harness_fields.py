@@ -20,7 +20,6 @@ SECOND_ROLES = (*FIRST_ROLES, "wire", "seal")
 THIRD_ROLES = (*SECOND_ROLES, "backshell", "terminal", "splice")
 #: A connector bought with its wires, and a cable bought finished.
 PREWIRED, READY_MADE = "pre-wired-connector", "ready-made-cable"
-#: Adding a role also requires a new catalog migration rebuilding the partial harness indexes (see migration 35).
 ROLES = (*THIRD_ROLES, PREWIRED, READY_MADE, "other")
 
 
