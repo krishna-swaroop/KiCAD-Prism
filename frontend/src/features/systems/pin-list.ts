@@ -30,7 +30,7 @@ function cells(text: string): string[][] {
     else if (c === "\n") rows.push([""]);
     else if (c !== "\r") row[row.length - 1] += c;
   }
-  return rows.map((row) => row.map((c) => c.replace(/\s+/g, " ").trim())).filter((row) => row.some(Boolean));
+  return rows.map((row) => row.map((c) => c.replace(/^\u200b/, "").replace(/\s+/g, " ").trim())).filter((row) => row.some(Boolean));
 }
 
 /** The pins a pasted table lists. `known` are the unit's connectors, by which a first column of names is told apart. */

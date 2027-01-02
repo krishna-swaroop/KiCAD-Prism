@@ -182,3 +182,9 @@ it("parses a large single-column pin list without overflowing the call stack", (
   expect(parsed).toHaveLength(150_000);
   expect(parsed[0]).toEqual({ conn: null, number: null, name: "SIG_1" });
 });
+
+it("reads past the mark a list of ours puts before what looks like a formula", () => {
+  const rows = parsePinList("Pin\tName\n1\t\u200b+3V3\n\u200b-\tGND", []);
+  expect(JSON.stringify(rows)).not.toContain("\u200b");
+  expect(JSON.stringify(rows)).toContain('"+3V3"');
+});
