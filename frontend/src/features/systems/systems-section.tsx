@@ -54,7 +54,7 @@ export function SystemsSection({ folderById, canCreate }: SystemsSectionProps) {
         )}
       </WorkspaceSectionHeading>
       {error && !data ? <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert> : null}
-      <div className="overflow-hidden rounded-xl border">
+      <div className="shrink-0 overflow-hidden rounded-xl border">
         <div className="grid grid-cols-[minmax(0,1fr)_8rem] lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_8rem] gap-x-3 border-b bg-muted/30 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           <div>Name</div>
           <div>Revision</div>
