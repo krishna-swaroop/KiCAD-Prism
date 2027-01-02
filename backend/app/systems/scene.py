@@ -357,6 +357,10 @@ def board_file(project_id: str, commit: str, file: str) -> bytes:
     return _merged_parts(opened.read(PARTS_MODEL), down)
 
 
+#: How far a point of a board's parts may move, so that fewer are sent. A CAD tool keeps every triangle in memory, and
+#: a board's parts have millions.
+PARTS_DETAIL_MM = 0.05
+
 _PARTS_CACHE_MAX_ENTRIES = 32
 _PARTS_CACHE_MAX_BYTES = 64 * 1024 * 1024
 _parts_cache: OrderedDict[tuple[bytes, float], bytes] = OrderedDict()
@@ -375,7 +379,7 @@ def _merged_parts(raw_glb: bytes, down: float) -> bytes:
         if cached is not None:
             _parts_cache.move_to_end(key)
             return cached
-    merged = glb.merged(raw_glb, (*glb.Y_UP[:14], down, 1.0))
+    merged = glb.merged(raw_glb, (*glb.Y_UP[:14], down, 1.0), detail_mm=PARTS_DETAIL_MM)
     if len(merged) <= _PARTS_CACHE_MAX_BYTES:
         with _parts_cache_lock:
             old = _parts_cache.pop(key, None)

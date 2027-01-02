@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -124,6 +125,17 @@ class PlacementTests(unittest.TestCase):
     def drag(self, item_id, x):
         there = self.placement._placed(self.placement._components())[item_id]
         self.cad.occurrences[there["occurrence"]]["at"] = columns([x, 0, 0])
+
+    def test_a_large_system_is_downloaded_a_few_boards_ahead_and_each_file_once(self) -> None:
+        in_place = []
+        self.placement._insert = lambda item, *_, real=self.placement._insert: (in_place.append(len(self.read)), real(item, *_))[1]
+        boards = [item(f"b{i}", i, asset=f"proj{i}@c1") for i in range(10)]
+        # Room for five boards: those already in the design make way for the next ones.
+        with patch("prism.cad_place.MAX_CACHE_BYTES", 10 * len(b"data")):
+            self.assertEqual(len(self.placement.apply(scene(*boards))), 1)
+        self.assertEqual(len(self.places()), 10)
+        self.assertEqual(len(self.read), len(set(self.read)))
+        self.assertEqual(in_place, [8, 8, 8, 8, 16, 16, 16, 16, 20, 20])
 
     def test_a_board_goes_in_where_prism_has_it_and_only_once(self) -> None:
         turned = [0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)]

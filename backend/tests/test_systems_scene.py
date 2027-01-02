@@ -10,6 +10,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 from fastapi.testclient import TestClient
 
 from app.api import systems as systems_api
@@ -298,6 +299,22 @@ class GlbTests(unittest.TestCase):
         self.assertEqual(glb.bounds_mm(merged, glb.IDENTITY), glb.bounds_mm(data, glb.Y_UP))
         tree = json.loads(merged[20:20 + int.from_bytes(merged[12:16], "little")])
         self.assertEqual((len(tree["nodes"]), len(tree["meshes"][0]["primitives"])), (1, 1))
+
+    def test_points_closer_than_the_detail_become_one(self) -> None:
+        # A plate 10 mm wide, every millimetre of it with a second point 0.01 mm away.
+        steps = [x / 1000 + more for x in range(11) for more in (0, 0.00001)]
+        points = np.array([(x, y, 0) for x in steps for y in (0, 0.01)])
+        faces = np.array([f for i in range(len(steps) - 1) for f in ((2 * i, 2 * i + 2, 2 * i + 1), (2 * i + 1, 2 * i + 2, 2 * i + 3))])
+        less, order = glb._welded(points, faces, 0.05)
+        self.assertEqual((len(points), len(less)), (44, 22))
+        self.assertEqual((len(faces), len(order)), (42, 20))
+        for point in points:
+            self.assertLessEqual(np.linalg.norm(less - point, axis=1).min(), 0.00005001)
+        corners = less[order]
+        self.assertAlmostEqual(float(np.linalg.norm(np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1).sum() / 2), 1e-4, delta=2e-6)
+        # A part smaller than the detail, or one too far out for the grid, stays as it is.
+        for all_of in (points / 1000, points + 1e6):
+            self.assertIs(glb._welded(all_of, faces, 0.05)[0], all_of)
 
     def test_a_part_held_twice_is_refused(self) -> None:
         data = make_glb((1, 1, 1))

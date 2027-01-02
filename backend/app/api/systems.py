@@ -316,6 +316,16 @@ def get_system(system_id: str, response: Response, user: AuthenticatedUser = Dep
     return _with_etag(_store.read(user.role, system_id, engine=_engine_service()), response)
 
 
+class SystemEtag(BaseModel):
+    etag: str
+
+
+@router.get("/{system_id}/etag", response_model=SystemEtag, summary="Read only the etag of a system's working copy")
+def get_system_etag(system_id: str, user: AuthenticatedUser = Depends(require_viewer)):
+    """To see cheaply whether the document has changed. The system's name, folder and revisions are not in it."""
+    return {"etag": _store.etag(user.role, system_id)}
+
+
 @router.delete("/{system_id}", status_code=204, summary="Delete a system",
                responses={409: {"description": "Another system places it (`system_in_use`)."}})
 def delete_system(system_id: str, if_match: str | None = _IF_MATCH,

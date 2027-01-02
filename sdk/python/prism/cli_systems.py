@@ -373,6 +373,8 @@ _HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends o
 
 #: Seconds between looks at the design, which cost a millisecond, and at Prism.
 _LOOK_S, _ASK_S, _DRAG_DEBOUNCE_S, _IDLE_RESET_S = 0.03, 0.1, 0.12, 0.2
+#: The longest a harness waits for the design to be still before its curves are read point by point.
+_LONGEST_WAIT_S = 15.0
 
 
 def _link(client: Any, args: argparse.Namespace) -> int:
@@ -447,7 +449,8 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                 if now != revision:
                     quiet_before = now_t - last_change >= _IDLE_RESET_S
                     last_change = now_t
-                    if args.once or quiet_before:
+                    # Where a look takes long, it waits until the design has been still for as long.
+                    if args.once or quiet_before and drawing.slow_s < _DRAG_DEBOUNCE_S:
                         if view is not None and not args.read_only and not drawing.busy():
                             for line in drawing.follow(view, layout):
                                 say(f"{drawing.design['name']}: {line}")
@@ -456,7 +459,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                         revision, due, pending_follow = now, True, False
                     else:
                         pending_follow = True
-                elif pending_follow and now_t - last_change >= _DRAG_DEBOUNCE_S:
+                elif pending_follow and now_t - last_change >= max(_DRAG_DEBOUNCE_S, min(drawing.slow_s, _LONGEST_WAIT_S)):
                     if view is not None and not args.read_only and not drawing.busy():
                         for line in drawing.follow(view, layout):
                             say(f"{drawing.design['name']}: {line}")

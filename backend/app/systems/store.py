@@ -247,6 +247,18 @@ class SystemStore:
         if row is None:
             raise SystemNotFound()
 
+    def etag(self, role: Role, system_id: str) -> str:
+        """The system's etag, without reading its document."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT s.edit FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id"
+                f" WHERE s.id = %(id)s AND s.deleted_at IS NULL AND {policy.folder_visible_sql('f')}",
+                {"id": system_id, **policy.folder_visibility_params(role)},
+            ).fetchone()
+        if row is None:
+            raise SystemNotFound()
+        return preconditions.etag(ETAG_KIND, system_id, int(row["edit"]))
+
     def check_ever(self, role: Role, system_id: str) -> None:
         """Like ``check``, of a system that may be deleted: packages made from it still draw its models."""
         with self._connect() as conn:

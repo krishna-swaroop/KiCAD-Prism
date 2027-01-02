@@ -48554,6 +48554,19 @@
         "title": "SystemCreate",
         "type": "object"
       },
+      "SystemEtag": {
+        "properties": {
+          "etag": {
+            "title": "Etag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "etag"
+        ],
+        "title": "SystemEtag",
+        "type": "object"
+      },
       "SystemExport": {
         "properties": {
           "label": {
@@ -83924,6 +83937,49 @@
           }
         },
         "summary": "Review a system's available changes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/etag": {
+      "get": {
+        "description": "To see cheaply whether the document has changed. The system's name, folder and revisions are not in it.",
+        "operationId": "get_system_etag",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemEtag"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read only the etag of a system's working copy",
         "tags": [
           "systems"
         ]

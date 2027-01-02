@@ -11,9 +11,11 @@ no longer in the system stays in the design.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
+import os
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -30,6 +32,8 @@ UNFINISHED = "unfinished"
 #: How long a design must hold still before its own parts are read again.
 QUIET_S = 1.0
 MAX_CACHE_BYTES = 500 * 1024 * 1024
+#: How many boards and parts have their files downloaded at a time.
+_AHEAD = 4
 Pose = dict[str, Any]
 
 
@@ -151,7 +155,7 @@ class Placement:
             there["ids"] = ids.setdefault(there["component"], there["ids"])
             if there["source"] is not None:
                 by_source.setdefault(there["source"], there)
-        self._prefetch_missing(items, placed)
+        ahead = self._missing(items, placed)
         self.waiting = False
         notes = [f"{name} was left half done; delete it in SolidCraft" for name in self._halves]
         added, moved = [], []
@@ -160,6 +164,8 @@ class Placement:
                 continue
             pose = {"translationMm": list(item["translationMm"]), "rotation": list(item["rotation"])}
             before, there, source = self._prism.get(path), placed.get(path), _source(item, items)
+            if path in ahead:
+                self._prefetch(ahead, path)
             try:
                 if there is None:
                     if path not in self._seen:
@@ -192,34 +198,51 @@ class Placement:
         self._noted = notes
         return said + [f"{what} {', '.join(names)}" for what, names in (("added", added), ("moved", moved)) if names]
 
-    def _prefetch_missing(self, items: Mapping[str, Mapping[str, Any]], placed: Mapping[str, Any]) -> None:
-        jobs: dict[Path, tuple[str, str, str]] = {}
+    def _missing(self, items: Mapping[str, Mapping[str, Any]], placed: Mapping[str, Any]) -> dict[str, dict[Path, tuple[str, str, str]]]:
+        """The files still to download, by the item at the top of the design that needs them first."""
+        found: dict[str, dict[Path, tuple[str, str, str]]] = {}
+        known: set[Path] = set()
         for item in items.values():
             if item["restricted"]:
                 continue
             if item["parent"] is None and item["path"] in placed and placed[item["path"]]["source"] == _source(item, items):
                 continue
-            if item.get("model"):
-                model = item["model"]
-                path = self._cache_path("model", model["url"], model["kind"], model["key"])
-                if not path.exists():
-                    jobs[path] = ("model", model["url"], model["kind"])
-            elif item.get("asset"):
-                for name in ("board.kicad_pcb", "parts.glb"):
-                    path = self._cache_path("board", item["path"], name, item["asset"])
-                    if not path.exists():
-                        jobs[path] = ("board", item["path"], name)
+            top = item
+            while top["parent"] is not None and top["parent"] in items:
+                top = items[top["parent"]]
+            for path, spec in self._files(item).items():
+                if path not in known and not path.exists():
+                    known.add(path)
+                    found.setdefault(top["path"], {})[path] = spec
+        return found
+
+    def _files(self, item: Mapping[str, Any]) -> dict[Path, tuple[str, str, str]]:
+        """Where an item's own files are kept, and what to download for each."""
+        if model := item.get("model"):
+            return {self._cache_path("model", model["url"], model["kind"], model["key"]): ("model", model["url"], model["kind"])}
+        if item.get("asset"):
+            return {self._cache_path("board", item["path"], name, item["asset"]): ("board", item["path"], name)
+                    for name in ("board.kicad_pcb", "parts.glb")}
+        return {}
+
+    def _prefetch(self, ahead: dict[str, dict[Path, tuple[str, str, str]]], path: str) -> None:
+        """Download what ``path`` and the next few items need, side by side. The files of a large system are more than
+        the cache holds, so the rest wait for their turn."""
+        jobs: dict[Path, tuple[str, str, str]] = {}
+        for top in [path, *(p for p in ahead if p != path)][:_AHEAD]:
+            jobs.update(ahead.pop(top))
         if len(jobs) <= 1:
             return
+
+        def get(job: tuple[Path, tuple[str, str, str]]) -> None:
+            # One that fails is asked for again when it is needed, which says why.
+            with contextlib.suppress(Exception):
+                if (data := self._download(*job[1])) is not None:
+                    self._keep(job[0], data)
+
         with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
-            futures = [(path, pool.submit(self._download, *spec)) for path, spec in jobs.items()]
-            for path, fut in futures:
-                try:
-                    data = fut.result()
-                except Exception:  # noqa: BLE001
-                    continue
-                if data is not None:
-                    self._write_cache(path, data)
+            list(pool.map(get, jobs.items()))
+        self._prune_cache()
 
     def _put(self, item: Mapping[str, Any], items: Mapping[str, Any], source: str, pose: Pose,
              by_source: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -386,11 +409,15 @@ class Placement:
         return self._cache / key / {"board.kicad_pcb": "Board.kicad_pcb", "parts.glb": "Parts.glb"}.get(name, f"Model.{name}")
 
     def _write_cache(self, path: Path, data: bytes) -> None:
+        self._keep(path, data)
+        self._prune_cache()
+
+    @staticmethod
+    def _keep(path: Path, data: bytes) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         part = path.with_name(f".{uuid.uuid4().hex}")
         part.write_bytes(data)
         part.replace(path)
-        self._prune_cache()
 
     def _prune_cache(self) -> None:
         if not self._cache.exists():
@@ -427,6 +454,9 @@ class Placement:
             if data is None:
                 return None
             self._write_cache(path, data)
+        else:
+            # What is in use is the last to go when the cache is full.
+            os.utime(path)
         return path
 
     # -- the design to Prism ---------------------------------------------
