@@ -77,7 +77,8 @@ first of these that you can:
 - **In this system only:** select the connector and turn on **Stack-through**.
 
 Then draw a mate from each board to the next. Prism takes the free side of the connector and joins
-the pins by number. The sheet shows each side on its own row, as **J1 top** and **J1 bottom**.
+the pins by number. The sheet shows each side on its own row, as **J1 top** (the sockets) and
+**J1 bottom** (the pins).
 
 Select a mate to change which side it takes, or to set the **Board gap**. The 3D tab stacks the
 boards in that order.

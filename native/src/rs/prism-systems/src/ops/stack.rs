@@ -3,7 +3,7 @@
 
 use super::{Batch, Op, Step, position, reject};
 use crate::derive::{Context, stack};
-use crate::document::Faces;
+use crate::document::{Connection, End, Faces};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -34,9 +34,10 @@ pub(super) fn gap(value: Option<&Value>) -> Step<Option<f64>> {
     }
 }
 
-/// Keep the sides a new mate takes, so that removing another one never turns the stack over.
-/// Without the boards at hand the view works them out.
-pub(super) fn settle(b: &mut Batch<'_>, id: &str) {
+/// Keep the sides of every mate between two stack-through connectors, so that removing another one
+/// never turns the stack over. A mate to an ordinary connector goes by how that one is mounted.
+/// What cannot be read here is left for the view to work out.
+pub(super) fn settle(b: &mut Batch<'_>) {
     let Some(sources) = b.sources else { return };
     let interfaces = crate::sources::interfaces(&b.doc, sources);
     let cx = Context {
@@ -44,10 +45,21 @@ pub(super) fn settle(b: &mut Batch<'_>, id: &str) {
         interfaces: &interfaces,
         catalog: &sources.catalog,
     };
-    let found = stack::faces(&cx).get(id).copied();
-    let found = found.filter(|f| *f != Faces::default());
-    if let (Some(faces), Some(mate)) = (found, b.doc.connections.iter_mut().find(|c| c.id == id)) {
-        mate.faces = Some(faces);
+    let open = |c: &Connection| {
+        let known = |end: &End| cx.ready(&end.occ) && cx.stacks(end);
+        c.kind == "mate" && c.faces.is_none() && known(&c.a) && known(&c.b)
+    };
+    let open: Vec<usize> = (b.doc.connections.iter().enumerate())
+        .filter_map(|(at, c)| open(c).then_some(at))
+        .collect();
+    if open.is_empty() {
+        return;
+    }
+    let found = stack::derived(&cx);
+    for at in open {
+        let mate = &mut b.doc.connections[at];
+        let faces = found.get(&mate.id).copied();
+        mate.faces = faces.filter(|f| *f != Faces::default());
     }
 }
 
@@ -85,5 +97,6 @@ pub(super) fn set_stack_through(b: &mut Batch<'_>, op: &Op) -> Step {
             b.doc.stack_through.remove(&key);
         }
     }
+    settle(b);
     Ok(())
 }

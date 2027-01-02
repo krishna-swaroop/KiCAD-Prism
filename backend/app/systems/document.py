@@ -18,7 +18,7 @@ VERSION = 1
 PRESENTATION = ("layout", "retiredIds", "harnessNumbers", "dismissedSuggestions", "dismissedSubportSuggestions")
 
 #: Ops the engine checks against the boards: they read connectors, their mounts and their reserved pins.
-_READING = ("connect", "accept-suggestions", "add-harness", "move-wires")
+_READING = ("connect", "set-stack-through", "accept-suggestions", "add-harness", "move-wires")
 #: What an op may set on wires that puts one on a pin, or says why it is there.
 _WIRED = ("a", "b", "note")
 #: Where a harness names a catalog part.

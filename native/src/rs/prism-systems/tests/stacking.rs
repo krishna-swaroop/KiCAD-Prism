@@ -19,9 +19,16 @@ const FIELD: [[f64; 2]; 6] = [
 
 /// A board whose J1 says `field` in `Prism.Connector`, with pin n on net `<name>_<n>`.
 fn board(name: &str, side: &str, field: Option<&str>, mpn: Option<&str>) -> Value {
+    mirrored(name, side, field, mpn, false)
+}
+
+/// [`board`], with its pads mirrored in X when `over`, as a connector that meets another face to
+/// face has them, or one on the underside.
+fn mirrored(name: &str, side: &str, field: Option<&str>, mpn: Option<&str>, over: bool) -> Value {
+    let x = if over { -1.0 } else { 1.0 };
     let pads: Vec<Value> = (1..)
         .zip(FIELD)
-        .map(|(n, p)| json!({ "pad": n.to_string(), "positionMm": [10.0 + p[0], 10.0 + p[1]] }))
+        .map(|(n, p)| json!({ "pad": n.to_string(), "positionMm": [10.0 + x * p[0], 10.0 + p[1]] }))
         .collect();
     let pins: Vec<Value> = (1..=6)
         .map(|n| json!({ "pad": n.to_string(), "nets": [format!("{name}_{n}")] }))
@@ -351,4 +358,152 @@ fn a_package_offers_only_the_side_that_is_left() {
     assert_eq!(mount(&doc).as_deref(), Some("stack-through"));
     let doc = apply(&doc, &sources, json!([mate("m1", "cpu", "relay")])).unwrap();
     assert_eq!(mount(&doc).as_deref(), Some("board"));
+}
+
+#[test]
+fn a_board_that_cannot_be_read_is_not_an_error_of_the_stack() {
+    for status in ["restricted", "pending", "failed"] {
+        for marked in [false, true] {
+            let (doc, sources) = cards();
+            let mut ops = json!([mate("m1", "cpu", "relay"), mate("m2", "relay", "power")]);
+            if marked {
+                let mark = json!({ "op": "set-stack-through", "items": { "relay/J1": true } });
+                ops.as_array_mut().unwrap().push(mark);
+            }
+            let doc = apply(&doc, &sources, ops).unwrap();
+            let mut pool = json!({});
+            for id in ["cpu", "power"] {
+                pool[format!("{id}@abcdef1")] = board(id, "top", Some("stack"), None);
+            }
+            pool["relay@abcdef1"] = json!({ "status": status });
+            let partial: Sources = serde_json::from_value(json!({ "boards": pool })).unwrap();
+            let view = prism_systems::view(&doc, &partial);
+            assert!(
+                !codes(&view).contains(&"mate.conn-reused"),
+                "{status} {marked}"
+            );
+            assert_eq!(sides(&view, "m2"), json!({ "a": "top", "b": "bottom" }));
+            // A mate added meanwhile keeps no side that was only guessed.
+            let doc = apply(
+                &doc,
+                &partial,
+                json!([{ "op": "disconnect", "id": "m2" }, mate("m3", "relay", "power")]),
+            )
+            .unwrap();
+            let view = prism_systems::view(&doc, &sources);
+            assert_eq!(sides(&view, "m3"), json!({ "a": "top", "b": "bottom" }));
+        }
+    }
+}
+
+#[test]
+fn paired_stack_through_parts_still_go_straight_through() {
+    let boards = [
+        ("a", board("a", "top", None, Some("PC104"))),
+        ("b", board("b", "top", None, Some("PC104B"))),
+    ];
+    let (doc, _) = system(&boards);
+    let datum =
+        json!({ "origin": [11.5, 8.0, 0.0], "normal": [0.0, 0.0, 1.0], "key": [0.0, 1.0, 0.0] });
+    let part = |id: &str, mpn: &str| json!({ "componentId": id, "mpn": mpn, "mount": "stack-through", "datum": datum });
+    let pool = json!({ "a@abcdef1": boards[0].1, "b@abcdef1": boards[1].1 });
+    let with = |pin_map: Value| -> Sources {
+        let pair = json!({ "matedGapMm": 15.24, "keyRelation": "aligned", "pinMap": pin_map });
+        serde_json::from_value(json!({ "boards": pool, "catalog": {
+            "parts": { "pc104": part("x", "PC104"), "pc104b": part("y", "PC104B") }, "pairs": { "x|y": pair } } })).unwrap()
+    };
+    let pins = |sources: &Sources| {
+        let doc = apply(&doc, sources, json!([mate("m1", "a", "b")])).unwrap();
+        let view = prism_systems::view(&doc, sources);
+        let c = &view.connections[0];
+        (
+            c.basis,
+            c.pins
+                .iter()
+                .map(|p| (p.a.number.clone(), p.b.number.clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let (basis, rows) = pins(&with(Value::Null));
+    assert_eq!((basis, rows.len()), (Some("by-number"), 6));
+    assert!(rows.iter().all(|(a, b)| a == b), "{rows:?}");
+    // A pin map someone wrote is a better word than the number.
+    let (basis, rows) = pins(&with(json!({ "1": "2", "2": "1" })));
+    assert_eq!((basis, rows.len()), (Some("pin-map"), 2));
+}
+
+#[test]
+fn a_turned_over_board_stays_on_the_side_its_connector_faces() {
+    let card = || board("card", "top", Some("stack"), None);
+    let over = || mirrored("mezz", "top", None, None, true);
+    for (a, b) in [("card", "mezz"), ("mezz", "card")] {
+        let (doc, sources) = system(&[("card", card()), ("mezz", over())]);
+        let mut join = mate("m1", a, b);
+        join["mapping"] = json!("by-number");
+        let view = prism_systems::view(&apply(&doc, &sources, json!([join])).unwrap(), &sources);
+        let side = if a == "card" { "a" } else { "b" };
+        assert_eq!(sides(&view, "m1"), json!({ side: "top" }));
+        let at = |id: &str| view.places.iter().find(|p| p.id == id).unwrap().pose;
+        // In the card's own frame, the other board is above it.
+        let there = at("card").inverse().then(&at("mezz"));
+        assert!(there.translation_mm[2] > 0.0, "{a} {b}: {there:?}");
+    }
+}
+
+#[test]
+fn a_card_with_its_connector_underneath_keeps_its_place_in_the_stack() {
+    let card = |name| board(name, "top", Some("stack"), None);
+    let (doc, sources) = system(&[
+        ("cpu", card("cpu")),
+        (
+            "relay",
+            mirrored("relay", "bottom", Some("stack"), None, true),
+        ),
+        ("power", card("power")),
+    ]);
+    let doc = apply(
+        &doc,
+        &sources,
+        json!([mate("m1", "cpu", "relay"), mate("m2", "relay", "power")]),
+    )
+    .unwrap();
+    let view = prism_systems::view(&doc, &sources);
+    assert!(
+        view.places.iter().all(|p| p.source == "mate"),
+        "{:?}",
+        view.places
+    );
+    let at = |id: &str| view.places.iter().find(|p| p.id == id).unwrap().pose;
+    let seen = |id: &str| at("cpu").inverse().then(&at(id)).translation_mm[2];
+    assert!(
+        (seen("relay") - 11.6).abs() < 1e-6 && (seen("power") - 23.2).abs() < 1e-6,
+        "{} {}",
+        seen("relay"),
+        seen("power")
+    );
+}
+
+#[test]
+fn mates_made_before_the_mark_keep_their_sides_too() {
+    let plain = |name| board(name, "top", None, None);
+    let (doc, sources) = system(&[
+        ("cpu", plain("cpu")),
+        ("relay", plain("relay")),
+        ("power", plain("power")),
+    ]);
+    let marks = json!({ "op": "set-stack-through", "items": { "cpu/J1": true, "relay/J1": true, "power/J1": true } });
+    let doc = apply(
+        &doc,
+        &sources,
+        json!([
+            mate("m1", "cpu", "relay"),
+            mate("m2", "power", "relay"),
+            marks
+        ]),
+    )
+    .unwrap();
+    let doc = apply(&doc, &sources, json!([{ "op": "disconnect", "id": "m1" }])).unwrap();
+    let view = prism_systems::view(&doc, &sources);
+    assert_eq!(sides(&view, "m2"), json!({ "a": "bottom", "b": "top" }));
+    assert!(height(&view, "power") > height(&view, "relay"));
 }

@@ -774,7 +774,6 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
     let test_only = op
         .get("testOnly")
         .map_or(Ok(false), |v| flag(Some(v), "testOnly"))?;
-    let placed = id.clone();
     b.doc.connections.push(Connection {
         id,
         kind: kind.to_owned(),
@@ -787,7 +786,7 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         test_only: test_only && !is_mate,
     });
     if is_mate {
-        stack::settle(b, &placed);
+        stack::settle(b);
     }
     Ok(())
 }

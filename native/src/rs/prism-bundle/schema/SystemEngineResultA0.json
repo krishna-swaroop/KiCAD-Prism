@@ -1072,6 +1072,15 @@
                     "maximum": 2147483647,
                     "description": "How many of a link's mapped pins are wired from end to end."
                 },
+                "faces": {
+                    "$ref": "#/$defs/SystemMateFaces",
+                    "description": "The sides a mate takes of its stack-through connectors; absent when it has none."
+                },
+                "gapMm": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "The space between a mate's two boards, mm; absent when nobody set it."
+                },
                 "testOnly": {
                     "type": "boolean",
                     "description": "Whether a link is for testing only."
@@ -2423,6 +2432,7 @@
             "enum": [
                 "geometry",
                 "pin-map",
+                "by-number",
                 "system",
                 "wires"
             ],
@@ -2656,6 +2666,23 @@
                 "not": {}
             },
             "description": "A link between two stops: patch connectors, or its own ends."
+        },
+        "SystemMateFaces": {
+            "type": "object",
+            "properties": {
+                "a": {
+                    "$ref": "#/$defs/SystemConnectorFace",
+                    "description": "At the A end."
+                },
+                "b": {
+                    "$ref": "#/$defs/SystemConnectorFace",
+                    "description": "At the B end."
+                }
+            },
+            "unevaluatedProperties": {
+                "not": {}
+            },
+            "description": "The side each end of a mate takes; absent for an ordinary connector, and when no side is free."
         },
         "SystemLocalNet": {
             "type": "object",
@@ -4550,6 +4577,14 @@
                 "b"
             ],
             "description": "A half of a patch connector."
+        },
+        "SystemConnectorFace": {
+            "type": "string",
+            "enum": [
+                "top",
+                "bottom"
+            ],
+            "description": "A side of a stack-through connector."
         },
         "SystemDatum": {
             "type": "object",

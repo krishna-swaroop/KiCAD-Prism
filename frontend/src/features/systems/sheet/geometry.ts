@@ -160,8 +160,8 @@ function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLi
   return out;
 }
 
-/** The mates on each stack-through connector, in order: the side each takes, and the block it goes to. */
-type Stacked = Map<string, { face: Face; other: string }[]>;
+/** The sides of each stack-through connector something is on, in order, with the block it goes to. Links take the side no mate does. */
+type Stacked = Map<string, { face: Face; other: string; links?: boolean }[]>;
 
 function stackedMates(connections: ViewConnection[]): Stacked {
   const out: Stacked = new Map();
@@ -172,6 +172,14 @@ function stackedMates(connections: ViewConnection[]): Stacked {
       const key = connectorKey(end.occ, end.conn);
       const on = out.get(key) ?? [];
       if (!on.some((m) => m.face === face)) out.set(key, [...on, { face, other }]);
+    }
+  }
+  for (const { a, b, kind } of connections) {
+    if (kind !== "link") continue;
+    for (const [end, other] of [[a, b.occ], [b, a.occ]] as const) {
+      const key = connectorKey(end.occ, end.conn);
+      const on = out.get(key);
+      if (!end.subport && on?.length === 1) out.set(key, [...on, { face: on[0].face === "top" ? "bottom" : "top", other, links: true }]);
     }
   }
   return out;
@@ -369,7 +377,8 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
   const missing: SheetGeometry["missing"] = [];
   const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
-    const own = face && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+    const side = face ?? (end.subport ? undefined : stacked.get(connectorKey(end.occ, end.conn))?.find((s) => s.links)?.face);
+    const own = side && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === side);
     if (own && own !== pins.get(connectorKey(end.occ, end.conn))) return own;
     const at = attachment(end, pins, branches, hierLabels);
     if (at) return at;

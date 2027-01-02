@@ -377,6 +377,8 @@ describe("stacking", () => {
   it("does not add a mate twice when the engine has stored it with its sides", () => {
     const stored = { ...START, connections: [{ ...link("m1"), kind: "mate", faces: { a: "top", b: "bottom" } }] } as unknown as SystemDocument;
     expect(rebase([[mate]], stored)).toEqual([[]]);
+    expect(rebase([[{ ...mate, faces: { a: "top" } }]], stored)).toEqual([[]]);
+    expect(rebase([[{ ...mate, faces: { a: "bottom" } }]], stored)[0]).toMatchObject([{ id: "m2" }]);
   });
 });
 

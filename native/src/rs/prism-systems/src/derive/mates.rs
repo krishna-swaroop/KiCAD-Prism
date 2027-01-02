@@ -27,29 +27,29 @@ pub(crate) fn connections(
     cx: &Context<'_>,
     findings: &mut Findings<'_>,
 ) -> (Vec<ConnectionOut>, Union) {
-    let faces = stack::faces(cx);
-    reused(cx, &faces, findings);
     let mut union = Union::default();
-    let entries = cx
+    let mut entries: Vec<ConnectionOut> = cx
         .document
         .connections
         .iter()
-        .map(|c| ConnectionOut {
-            faces: faces.get(c.id.as_str()).copied(),
-            ..connection(cx, c, findings, &mut union)
-        })
+        .map(|c| connection(cx, c, findings, &mut union))
         .collect();
+    let faces = stack::faces(cx, &entries);
+    reused(cx, &faces, findings);
+    for entry in &mut entries {
+        entry.faces = faces.get(&entry.id).copied();
+    }
     (entries, union)
 }
 
 /// A connector more mates take than it has room for: one, or one on each side when it is
 /// stack-through. A link needs a side too.
-fn reused(cx: &Context<'_>, faces: &HashMap<&str, Faces>, findings: &mut Findings<'_>) {
+fn reused(cx: &Context<'_>, faces: &HashMap<String, Faces>, findings: &mut Findings<'_>) {
     let mut usage: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
     let mut sides: HashMap<(&str, &str), Vec<Option<Face>>> = HashMap::new();
     let mut order: Vec<(&str, &str)> = Vec::new();
     for connection in cx.document.connections.iter().filter(|c| c.kind == "mate") {
-        let own = faces.get(connection.id.as_str());
+        let own = faces.get(&connection.id);
         for (end, face) in [
             (&connection.a, own.and_then(|f| f.a)),
             (&connection.b, own.and_then(|f| f.b)),
@@ -72,7 +72,8 @@ fn reused(cx: &Context<'_>, faces: &HashMap<&str, Faces>, findings: &mut Finding
             let Some(mates) = usage.get(&at) else {
                 continue;
             };
-            if mates.len() == 1 && cx.stacks(end) {
+            // Of a board that cannot be read, nobody knows here how many it takes.
+            if mates.len() == 1 && (cx.stacks(end) || !cx.ready(at.0)) {
                 continue;
             }
             let name = format!("{} {}", cx.name(at.0), at.1);
@@ -93,7 +94,9 @@ fn reused(cx: &Context<'_>, faces: &HashMap<&str, Faces>, findings: &mut Finding
         let ids = &usage[&(occ, conn)];
         let sides = &sides[&(occ, conn)];
         let stacked = matches!(sides[..], [Some(x), Some(y)] if x != y);
-        if ids.len() > 1 && !stacked {
+        let same = matches!(sides[..], [Some(x), Some(y)] if x == y);
+        let unread = !cx.ready(occ) && ids.len() == 2 && !same;
+        if ids.len() > 1 && !stacked && !unread {
             let used: Vec<String> = ids.iter().map(|id| designator(id)).collect();
             // Two boards on one side of it; the other side is free.
             let side = match sides[..] {
@@ -194,14 +197,19 @@ fn connection(
     }
     let authored = connection.mapping.as_ref();
     // Their pins go straight through, so nobody has to say how two of them meet.
-    let through = authored.is_none() && cx.stacks(a) && cx.stacks(b);
+    let through = cx.stacks(a) && cx.stacks(b);
     let check = authored.is_none() && !through;
     let part_a = datum_findings(cx, &a.occ, ca, cid, check, findings);
     let part_b = datum_findings(cx, &b.occ, cb, cid, check, findings);
     let mut catalog = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry);
-    if through && catalog.is_err() {
-        let rows = authored_rows(&AuthoredMapping::ByNumber, ca, cb, &connection.kind);
-        catalog = Ok((rows, "by-number"));
+    // Where the contacts are would say they meet face to face, mirrored; only a pin map knows better.
+    if through && !matches!(catalog, Ok((_, "pin-map"))) {
+        catalog = if authored.is_some() {
+            Err(None)
+        } else {
+            let rows = authored_rows(&AuthoredMapping::ByNumber, ca, cb, &connection.kind);
+            Ok((rows, "by-number"))
+        };
     }
     let Some(mapping) = decide(authored, catalog, (ca, cb), &mut entry, findings) else {
         offer(ca, cb, (&HashSet::new(), &HashSet::new()), &mut entry);

@@ -71,6 +71,18 @@ describe("a stack-through connector", () => {
   });
 });
 
+it("draws a link on the side of a stack-through connector no mate takes", () => {
+  const bus = connector("J1", "stack-through");
+  const cards = [board("a", bus), board("b", bus), board("c", connector("J1"))];
+  const mated = { ...mate, b: { occ: "b", conn: "J1" }, faces: { a: "top", b: "bottom" } };
+  const wired = { id: "l1", kind: "link", a: { occ: "b", conn: "J1" }, b: { occ: "c", conn: "J1" } };
+  const document = { occurrences: cards, connections: [mated, wired], layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 }, c: { x: 203.2, y: 0 } } } as unknown as SystemDocument;
+  const geometry = sheetGeometry(document, { occurrences: cards, connections: [mated, wired].map((m) => ({ ...m, pins: [], status: "mapped" })), suggestions: [], findings: [] } as unknown as SystemView);
+  const on = (name: string) => geometry.items[1].pins.find((p) => p.name === name)!.end;
+  expect(geometry.wires[0].points.at(-1)).toEqual(on("J1 bottom"));
+  expect(geometry.wires[1].points[0]).toEqual(on("J1 top"));
+});
+
 describe("sheetGeometry", () => {
   const sides = (connections: object[], shown: object[] = occurrences) => {
     const document = doc(connections);

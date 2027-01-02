@@ -308,9 +308,9 @@ export function rebase(edits: Op[][], document: SystemDocument, /** Filled with 
     const id = String(op.id);
     if (list && taken.has(id)) {
       const stored = document[list]?.find((x) => x.id === id);
-      // The engine adds the sides a new mate takes.
-      const own = op.op === "connect" && !op.faces ? ["faces"] : [];
-      if (stored && same(without(stored as unknown as Item, ...own), without(op as unknown as Item, "op"))) return [];
+      // The engine adds the sides a new mate takes to those it was sent with.
+      const faces = { ...(stored as { faces?: object } | undefined)?.faces, ...(op.faces as object | undefined) };
+      if (stored && same({ ...stored, faces }, { ...without(op as unknown as Item, "op"), faces }) && same(faces, (stored as { faces?: object }).faces ?? {})) return [];
       const free = nextId(id.replace(/\d+$/, ""), used);
       used.add(free);
       names.set(id, free);

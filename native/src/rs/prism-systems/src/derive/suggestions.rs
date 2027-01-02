@@ -142,7 +142,7 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                 group: 0,
                 ambiguous: false,
                 complete,
-                nets: agreement(cx, x.conn, y.conn),
+                nets: agreement(cx, x, y),
             },
         );
     }
@@ -189,7 +189,10 @@ fn mates(cx: &Context<'_>, x: &Connector, y: &Connector) -> Option<(&'static str
 /// use (the pair's pin map, else geometry), else pin n to pin n. KiCad's
 /// auto-named nets (`Net-(J1-Pad1)`) carry a reference, not a design name, so
 /// they are not compared.
-fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
+fn agreement(cx: &Context<'_>, a: &Free<'_>, b: &Free<'_>) -> NetAgreement {
+    let (x, y) = (a.conn, b.conn);
+    let stacks = |f: &Free<'_>| cx.stacks(&end(f));
+    let through = stacks(a) && stacks(b);
     let net = |c: &Connector, number: &str| {
         c.pins
             .iter()
@@ -202,6 +205,7 @@ fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
         .part(x)
         .zip(cx.part(y))
         .and_then(|(px, py)| pair_mapping(cx, (x, px), (y, py), "").ok())
+        .filter(|(_, basis)| *basis == "pin-map" || !through)
         .map(|(m, _)| m);
     let pairs = mapped.unwrap_or_else(|| {
         x.pins

@@ -5,8 +5,9 @@
 //! mount says so, or the symbol's `Prism.Connector`, or the system marks the connector.
 
 use super::Context;
-use crate::connector::Connector;
+use crate::connector::{Connector, Owner};
 use crate::document::{Connection, End, Face, Faces};
+use crate::out::ConnectionOut;
 use std::collections::HashMap;
 
 /// The mount of a stack-through connector.
@@ -24,87 +25,133 @@ impl Context<'_> {
         if self.document.marked_stack_through(occ, &conn.name) {
             return Some(STACK_THROUGH.to_owned());
         }
-        conn.mount
-            .clone()
-            .filter(|m| !m.is_empty())
-            .or_else(|| self.part(conn).and_then(|p| p.mount.clone()))
+        let own = conn.mount.clone().filter(|m| !m.is_empty());
+        own.or_else(|| {
+            let part = self.part(conn).and_then(|p| p.mount.clone());
+            // A package says itself whether both sides of a port are left.
+            part.filter(|m| conn.owner != Owner::Package || m != STACK_THROUGH)
+        })
     }
 
     pub(crate) fn stacks(&self, end: &End) -> bool {
-        self.connector(&end.occ, &end.conn)
-            .and_then(|c| self.mount(&end.occ, c))
-            .is_some_and(|m| m == STACK_THROUGH)
+        self.document.marked_stack_through(&end.occ, &end.conn)
+            || self
+                .connector(&end.occ, &end.conn)
+                .and_then(|c| self.mount(&end.occ, c))
+                .is_some_and(|m| m == STACK_THROUGH)
+    }
+
+    /// Whether the connector's board is on its underside.
+    fn underneath(&self, end: &End) -> Option<bool> {
+        let connector = self.connector(&end.occ, &end.conn)?;
+        Some(connector.board.as_ref()?.bottom)
+    }
+
+    /// Whether the side `face` of a connector points up from its board.
+    fn points_up(&self, end: &End, face: Face) -> bool {
+        (face == Face::Top) != self.underneath(end).unwrap_or(false)
+    }
+
+    /// Whether `b`'s board is above `a`'s, in `a`'s frame, by the sides a mate takes. `flipped` when
+    /// `b` is turned over.
+    pub(crate) fn above(&self, c: &ConnectionOut, flipped: bool) -> Option<bool> {
+        let faces = c.faces?;
+        match (faces.a, faces.b) {
+            (Some(face), _) => Some(self.points_up(&c.a, face)),
+            (None, Some(face)) => Some(self.points_up(&c.b, face) == flipped),
+            (None, None) => None,
+        }
     }
 }
 
 /// The sides each mate takes, by its id. A side nobody chose is the free one; a mate whose side
-/// is taken already has none. Only stack-through connectors have sides.
-pub(crate) fn faces<'a>(cx: &Context<'a>) -> HashMap<&'a str, Faces> {
-    let mates = || cx.document.connections.iter().filter(|c| c.kind == "mate");
+/// is taken already has none. Only stack-through connectors have sides; of one that cannot be read
+/// here, what is stored stands.
+pub(crate) fn faces(cx: &Context<'_>, connections: &[ConnectionOut]) -> HashMap<String, Faces> {
     let mut taken: HashMap<At<'_>, Vec<Face>> = HashMap::new();
     let mut found = HashMap::new();
     let mut open = Vec::new();
-    for mate in mates() {
+    for mate in cx.document.connections.iter().filter(|c| c.kind == "mate") {
         let stacks = [cx.stacks(&mate.a), cx.stacks(&mate.b)];
-        if stacks == [false, false] {
-            continue;
-        }
         let said = mate.faces.unwrap_or_default();
         let own = Faces {
-            a: said.a.filter(|_| stacks[0]),
-            b: said.b.filter(|_| stacks[1]),
+            a: said.a.filter(|_| stacks[0] || !cx.ready(&mate.a.occ)),
+            b: said.b.filter(|_| stacks[1] || !cx.ready(&mate.b.occ)),
         };
+        if stacks == [false, false] && own == Faces::default() {
+            continue;
+        }
         for (end, face) in [(&mate.a, own.a), (&mate.b, own.b)] {
             taken.entry(at(end)).or_default().extend(face);
         }
         if (stacks[0] && own.a.is_none()) || (stacks[1] && own.b.is_none()) {
             open.push((mate, stacks, own));
         }
-        found.insert(mate.id.as_str(), own);
+        found.insert(mate.id.clone(), own);
     }
     for (mate, stacks, own) in open {
         let free = |end: &End, face: Face| !taken.get(&at(end)).is_some_and(|t| t.contains(&face));
-        let Some(chosen) = choose(cx, mate, stacks, own, free) else {
-            continue;
+        let ways = if stacks == [true, true] {
+            // The second board goes on top of the first.
+            [Face::Top, Face::Bottom].map(|a| (a, a.other()))
+        } else {
+            let out = connections.iter().find(|c| c.id == mate.id);
+            let flipped = out.and_then(|c| super::place::turned_over(cx, c));
+            natural(cx, mate, stacks, flipped.unwrap_or(false))
         };
+        let chosen = ways.into_iter().find_map(|(a, b)| {
+            let side = |end: &End, stacks: bool, said: Option<Face>, face: Face| match said {
+                Some(own) => (own == face || !stacks).then_some(Some(own)),
+                None if !stacks => Some(None),
+                None => free(end, face).then_some(Some(face)),
+            };
+            Some(Faces {
+                a: side(&mate.a, stacks[0], own.a, a)?,
+                b: side(&mate.b, stacks[1], own.b, b)?,
+            })
+        });
+        let Some(chosen) = chosen else { continue };
         for (end, was, now) in [(&mate.a, own.a, chosen.a), (&mate.b, own.b, chosen.b)] {
             if was.is_none() {
                 taken.entry(at(end)).or_default().extend(now);
             }
         }
-        found.insert(mate.id.as_str(), chosen);
+        found.insert(mate.id.clone(), chosen);
     }
     found
 }
 
-/// The first way two connectors go together that keeps what is said and takes only free sides. The
-/// second board goes on top of the first; an ordinary connector says itself which side it opens to.
-fn choose(
+/// [`faces`] of a system whose connections nobody has worked out yet.
+pub(crate) fn derived(cx: &Context<'_>) -> HashMap<String, Faces> {
+    let mut findings = super::findings::Findings::new(&[]);
+    let (connections, _) = super::mates::connections(cx, &mut findings);
+    let sides = connections
+        .into_iter()
+        .filter_map(|c| Some((c.id, c.faces?)));
+    sides.collect()
+}
+
+/// The sides of a mate with an ordinary connector at one end, likeliest first: that one opens out
+/// of its side of its board, so it says where the other board is.
+fn natural(
     cx: &Context<'_>,
     mate: &Connection,
     stacks: [bool; 2],
-    said: Faces,
-    free: impl Fn(&End, Face) -> bool,
-) -> Option<Faces> {
-    let opens_down = |end: &End| {
-        let connector = cx.connector(&end.occ, &end.conn)?;
-        Some(connector.board.as_ref()?.bottom)
+    flipped: bool,
+) -> [(Face, Face); 2] {
+    let b_above = if stacks[0] {
+        cx.underneath(&mate.b).is_none_or(|under| under != flipped)
+    } else {
+        !cx.underneath(&mate.a).unwrap_or(false)
     };
-    let b_above = match stacks {
-        [true, false] => opens_down(&mate.b).unwrap_or(true),
-        [false, true] => !opens_down(&mate.a).unwrap_or(false),
-        _ => true,
-    };
-    [b_above, !b_above].into_iter().find_map(|above| {
-        let side = |end: &End, stacks: bool, said: Option<Face>, face: Face| match said {
-            _ if !stacks => Some(None),
-            Some(own) => (own == face).then_some(Some(own)),
-            None => free(end, face).then_some(Some(face)),
+    [b_above, !b_above].map(|above| {
+        let facing = |end: &End, up: bool| {
+            if cx.points_up(end, Face::Top) == up {
+                Face::Top
+            } else {
+                Face::Bottom
+            }
         };
-        let face = if above { Face::Top } else { Face::Bottom };
-        Some(Faces {
-            a: side(&mate.a, stacks[0], said.a, face)?,
-            b: side(&mate.b, stacks[1], said.b, face.other())?,
-        })
+        (facing(&mate.a, above), facing(&mate.b, above == flipped))
     })
 }
