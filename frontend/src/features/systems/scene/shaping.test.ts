@@ -111,11 +111,11 @@ describe("shaping a harness", () => {
   });
 
   it("takes every bundle along with its branch, one CAD shaped as points of its own", () => {
-    const cad = harness([first, { ...second, run: { ...second.run!, source: "cad" } }]);
+    const cad = harness([first, { ...second, run: { ...second.run!, source: "cad", pathId: "a1" } }]);
     const draft = beginDrag(cad, undefined, { kind: "branch-point", id: "bp1" }, [100, 0, 40])!.at([100, 50, 40]);
     const ops = saveDraft(cad, draft);
     // It says which path from CAD it was shaped on, and a path that was shaped here before does not.
-    expect(ops[1]).toMatchObject({ ids: ["b2"], set: { replaces: [200, 0, 40] } });
+    expect(ops[1]).toMatchObject({ ids: ["b2"], set: { replaces: "a1" } });
     expect(ops[0]).toEqual(set("nodes", "bp1", { at: [100, 50, 40] }));
     expect(ops).toHaveLength(2);
     const [a, b] = asShaped(cad, draft).bundles.map((x) => x.run!);

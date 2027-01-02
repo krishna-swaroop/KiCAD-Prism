@@ -813,7 +813,7 @@ class CadKeep(TypedDict, total=False):
 
 
 class CadLink(TypedDict, total=False):
-    agreed: dict[str, list[Any]]
+    agreed: dict[str, str]
     design: CadDesign
     draws: bool
     redrawn: list[str]

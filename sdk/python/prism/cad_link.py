@@ -32,8 +32,6 @@ from .solidcraft import SolidCraft, SolidCraftError
 #: have them all in one.
 KEY = "io.prism.link"
 _MOST_NOTED = 60_000
-#: The middle points of one path, as Prism has it here and there.
-_SAME_PATH_MM = 0.01
 #: Ends closer than this are one point.
 MEET_MM = 0.05
 #: The samples SolidCraft 0.70 takes from one drawn point of a 3D spline to the next; a straight one has only its ends.
@@ -428,8 +426,11 @@ class Drawing:
             was = own.get("agreed") or {}
             # One moved since Prism was told of it is not what Prism took.
             now = {c: at for c, at in now.items() if _same(self._told.get(c, at), at)}
-            if any(not _same(was.get(c), at) for c, at in now.items()):
+            # Which path Prism has of each, noted only with the curve it is of: one may change without the other.
+            paths = {b: path for b in same if b in drawn and b in from_cad and (path := bundles[b]["run"].get("pathId")) and all(c in now for c in drawn[b]["curves"])}
+            if any(not _same(was.get(c), at) for c, at in now.items()) or any((own.get("taken") or {}).get(b) != path for b, path in paths.items()):
                 own["agreed"] = {**was, **now}
+                own["taken"] = {**(own.get("taken") or {}), **paths}
                 self._note(notes, own)
         put = _put(harness)
         on_cad = _on_cad(harness)
@@ -509,10 +510,7 @@ class Drawing:
         # A bundle Prism has from a design runs there as it does here, or did.
         from_cad = {b["id"] for b in harness["bundles"] if (b.get("run") or {}).get("source") == "cad"}
         given = {b["id"]: b for b in harness["bundles"]}
-        was = copy.deepcopy((own.get("shapes"), own.get("taken")))
-        # Which path Prism has of each, by its middle point. What was shaped on it says so, and may then go over it here.
-        taken = own.setdefault("taken", {})
-        taken.update({b: list(path[len(path) // 2]) for b in drawn if b in from_cad and (path := given[b]["run"].get("points"))})
+        was = copy.deepcopy(own.get("shapes"))
         noted = {b: list(shapes.get(b, NO_WANT)) for b in drawn}
         on: dict[str, set[str]] = {}
         for b, note in drawn.items():
@@ -533,14 +531,16 @@ class Drawing:
                         noted[other][next(n for n, s in sides if drawn[other][s] == p)] = None
         for b, shape in noted.items():
             _shape(own, b, shape)
-        if was != (own.get("shapes"), own.get("taken")):
+        if (was or {}) != (own.get("shapes") or {}):
             self._note(notes, own)
         changed = [b for b in drawn if b not in from_cad and (b in keep or wants[b] != noted[b])]
         if not changed:
             return []
         measured = self._measure_curves(own["sketch"], {c: curves[c] for b in changed for c in drawn[b]["curves"]})
         plain = {b for b in changed if all(_same(own["first"].get(c), measured[c]) for c in drawn[b]["curves"])}
-        on_it = {b for b in changed if b in taken and given[b].get("replaces") and math.dist(given[b]["replaces"], taken[b]) < _SAME_PATH_MM}
+        # What was shaped on the very path that is here may go over it.
+        taken = own.get("taken") or {}
+        on_it = {b for b in changed if given[b].get("replaces") and given[b]["replaces"] == taken.get(b)}
         go = {b for b in changed if b in keep or b in plain or b in on_it and self._agreed(own, drawn[b], measured)}
         held = [b for b in changed if b not in go]
         said = [f"{_names(held)} changed here and in Prism; choose which to keep there"] if held else []

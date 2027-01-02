@@ -3116,6 +3116,13 @@
                     "type": "string",
                     "description": "Its value; absent when unset."
                 },
+                "at": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    },
+                    "description": "Where someone put it in 3D, mm, in the frame of the system; absent when nobody did. Order: x, y, z."
+                },
                 "coverings": {
                     "type": "array",
                     "items": {
@@ -3175,6 +3182,20 @@
                 "estimated": {
                     "type": "boolean",
                     "description": "The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not."
+                },
+                "points": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "number"
+                        }
+                    },
+                    "description": "The points someone had it run through in Prism, without its ends; absent when nobody did. Order: from its `a` end."
+                },
+                "replaces": {
+                    "type": "string",
+                    "description": "The `pathId` of the CAD path those were given on; absent when none."
                 },
                 "coverings": {
                     "type": "array",
@@ -5024,6 +5045,10 @@
                     "$ref": "#/$defs/SystemRunSource",
                     "description": "What says so."
                 },
+                "pathId": {
+                    "type": "string",
+                    "description": "What tells its CAD path from any other; absent for a run that is from none."
+                },
                 "diameterMm": {
                     "type": "number",
                     "description": "The diameter to draw it at, mm; sizes nobody gave are guessed."
@@ -5723,6 +5748,7 @@
             "type": "string",
             "enum": [
                 "cad",
+                "shaped",
                 "estimated"
             ],
             "description": "What says where a bundle runs."

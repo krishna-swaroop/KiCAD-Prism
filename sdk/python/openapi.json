@@ -4769,26 +4769,8 @@
         "properties": {
           "agreed": {
             "additionalProperties": {
-              "maxItems": 3,
-              "minItems": 3,
-              "prefixItems": [
-                {
-                  "maximum": 1000000.0,
-                  "minimum": -1000000.0,
-                  "type": "number"
-                },
-                {
-                  "maximum": 1000000.0,
-                  "minimum": -1000000.0,
-                  "type": "number"
-                },
-                {
-                  "maximum": 1000000.0,
-                  "minimum": -1000000.0,
-                  "type": "number"
-                }
-              ],
-              "type": "array"
+              "maxLength": 100,
+              "type": "string"
             },
             "default": {},
             "maxProperties": 1000,

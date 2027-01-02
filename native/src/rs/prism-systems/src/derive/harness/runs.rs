@@ -10,6 +10,7 @@ use super::out::{HarnessOut, Run, RunSource};
 use super::section::{Packings, section};
 use crate::out::Seat;
 use crate::pose::cross;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
 pub(super) use crate::pose::Vec3;
@@ -98,6 +99,7 @@ pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid], packings: &mu
             Some(Run {
                 points,
                 source,
+                path_id: b.item.path.as_deref().map(path_id),
                 diameter_mm,
                 section,
             })
@@ -115,6 +117,19 @@ pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid], packings: &mu
         // The run says it, wherever its ends are now.
         bundle.item.path = None;
     }
+}
+
+/// What tells one CAD path from another: a digest of every point of it, to a hundredth of a millimetre.
+/// It is of the path as it was taken, wherever its ends are now.
+fn path_id(path: &[Vec3]) -> String {
+    let mut digest = Sha256::new();
+    for c in path.iter().flatten() {
+        digest.update(format!("{:.0},", c * 100.0 + 0.0).replace("-0,", "0,"));
+    }
+    digest.finalize()[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// A place for every end and branch that can have one.

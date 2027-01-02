@@ -273,13 +273,15 @@ class Follower:
             if self._etag == asked:
                 break
         shape = found.get("shape") or {}
+        # Prism may have had another path of a bundle when it said that one was the same.
+        same = [b["bundle"] for b in found.get("bundles") or [] if b["state"] == "same"] if self._etag == asked else []
         redraw = self.to_redraw is None or harness in self.to_redraw
         assert self._view is not None
         done = True
         try:
             drawing.adopt(shape)
             for line in drawing.draw(self._view, self._layout, redraw=redraw, reshaped=shape.get("state") in ("proposed", "held"),
-                                     same=[b["bundle"] for b in found.get("bundles") or [] if b["state"] == "same"],
+                                     same=same,
                                      keep=self._keep.get(harness, set()) - drawing.redrawn):
                 self._say(f"{self._design['name']}: {self._named(harness, line)}")
         except SolidCraftError as failure:

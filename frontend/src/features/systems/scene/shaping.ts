@@ -235,7 +235,7 @@ export function beginDrag(h: ViewHarness, bundle: ViewBundle | undefined, target
 /** What gives a bundle these points. The first time on a path from CAD they say which, so that the design draws over that one unasked:
  *  a state that is undone to does not say so, and someone is asked. */
 const through = ({ run }: ViewBundle, points: readonly Point3[]) =>
-  ({ points, ...(run?.source === "cad" && run.points.length ? { replaces: run.points[Math.floor(run.points.length / 2)] } : {}) });
+  ({ points, ...(run?.source === "cad" && run.pathId ? { replaces: run.pathId } : {}) });
 
 /** The ops that save a draft. */
 export const saveDraft = (h: ViewHarness, { points, nodes }: Draft): Op[] => [

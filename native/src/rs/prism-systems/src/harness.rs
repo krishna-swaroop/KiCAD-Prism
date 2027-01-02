@@ -294,10 +294,10 @@ pub struct Bundle {
     /// ends. Not with a `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<Vec3>>,
-    /// The middle point of the CAD path that was shaped on, so that the linked design may draw over
-    /// that one and no other.
+    /// The CAD path that was shaped on, as `path_id` tells it from others, so that the linked design may
+    /// draw over that one and no other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub replaces: Option<Vec3>,
+    pub replaces: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
     /// Ferrites, clips and the like, which only the parts list knows of.

@@ -932,7 +932,7 @@ A run between two ends or nodes. Bundles never form a loop.
 | `estimated` |  | `true` when nobody has measured or typed the length. |
 | `path` |  | Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`, as shaped in CAD. Drops `points`. |
 | `points` |  | Up to 100 points it goes through in 3D, without its ends. Drops `path`. `null`: an estimate. |
-| `replaces` |  | With `points`, the middle point of the `path` they replace: a linked CAD design then draws over that one unasked. |
+| `replaces` |  | With `points`, the `pathId` its `run` had: a linked CAD design then draws over that path unasked. |
 | `coverings` |  | A list of [`fitting`](#fitting): `braid`, `heat-shrink`, `sleeve`, `tape` or `boot`. |
 | `parts` |  | Other parts to buy for it: a list of `{part, quantity}`. |
 

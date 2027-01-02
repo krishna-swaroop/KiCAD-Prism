@@ -1693,6 +1693,9 @@ model SystemHarnessNode {
   /** Its value; absent when unset. */
   value?: string;
 
+  /** Where someone put it in 3D, mm, in the frame of the system; absent when nobody did. Order: x, y, z. */
+  at?: float64[];
+
   /** Boots and the like, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];
 
@@ -1736,6 +1739,12 @@ model SystemHarnessBundle {
   /** The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not. */
   estimated?: boolean;
 
+  /** The points someone had it run through in Prism, without its ends; absent when nobody did. Order: from its `a` end. */
+  points?: float64[][];
+
+  /** The `pathId` of the CAD path those were given on; absent when none. */
+  replaces?: string;
+
   /** Sleeves, braids and tapes, in the author's order; absent when none. */
   coverings?: SystemHarnessFitting[];
 
@@ -1760,6 +1769,9 @@ enum SystemRunSource {
   /** Someone shaped it in CAD. Its ends follow what they are on. */
   cad,
 
+  /** Someone gave it points to go through in Prism. */
+  shaped,
+
   /** Nobody has: a curve through a few points shows what it joins. */
   estimated,
 }
@@ -1771,6 +1783,9 @@ model SystemBundleRun {
 
   /** What says so. */
   source: SystemRunSource;
+
+  /** What tells its CAD path from any other; absent for a run that is from none. */
+  pathId?: string;
 
   /** The diameter to draw it at, mm; sizes nobody gave are guessed. */
   diameterMm: float64;

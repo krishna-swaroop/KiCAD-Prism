@@ -738,25 +738,43 @@ fn a_bundle_goes_through_the_points_it_was_given_until_cad_has_it() {
     assert_eq!(bundle(&typed.expect("applied"))["points"], points);
     let taken = apply(&shaped, &json!([set("bundles", "b1", from_cad)])).expect("applied");
     assert_eq!(bundle(&taken).get("points"), None);
-    // Which path a shape was given on goes with the shape.
-    let replaces = json!({ "points": points, "replaces": [5.0, -5.0, 0.0] });
-    let on = apply(&taken, &json!([set("bundles", "b1", replaces)])).expect("applied");
-    assert_eq!(bundle(&on)["replaces"], json!([5.0, -5.0, 0.0]));
-    let back = apply(
-        &on,
-        &json!([set(
-            "bundles",
-            "b1",
-            json!({ "path": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] })
-        )]),
-    );
-    assert_eq!(bundle(&back.expect("applied")).get("replaces"), None);
     let both = set(
         "bundles",
         "b1",
         json!({ "points": points, "path": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] }),
     );
     assert!(apply(&shaped, &json!([both])).is_err());
+}
+
+#[test]
+fn a_shape_says_which_cad_path_it_was_given_on() {
+    let (doc, sources) = barred(60.0, json!([]));
+    let with = |doc: &Document, set: Value| {
+        let op = json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": set }]);
+        apply(doc, &op).expect("applied")
+    };
+    let id_of = |doc: &Document| {
+        json!(prism_systems::view(doc, &sources).harnesses[0].bundles[0].run)["pathId"].clone()
+    };
+    let path = json!([[10.0, 10.0, 1.0], [10.0, -90.0, 30.0], [310.0, 10.0, 1.0]]);
+    let taken = with(&doc, json!({ "path": path }));
+    let id = id_of(&taken);
+    assert_eq!(id.as_str().map(str::len), Some(16));
+    assert_eq!(id_of(&doc), Value::Null);
+    // Every point of it counts, and not only some.
+    for at in 0..3 {
+        let mut other = path.clone();
+        other[at][2] = json!(50.0);
+        assert_ne!(id_of(&with(&taken, json!({ "path": other }))), id);
+    }
+
+    let replaces = |doc: &Document| json!(doc)["harnesses"][0]["bundles"][0]["replaces"].clone();
+    let on = with(
+        &taken,
+        json!({ "points": [[10.0, -60.0, 30.0]], "replaces": id }),
+    );
+    assert_eq!(replaces(&on), id);
+    assert_eq!(replaces(&with(&on, json!({ "path": path }))), Value::Null);
 }
 
 #[test]

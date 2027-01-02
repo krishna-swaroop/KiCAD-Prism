@@ -114,8 +114,8 @@ it("lets a shape given in Prism and one from CAD replace each other, and undoes 
   const measured = { tool: "solidcraft", design: "Sat", at: "2027-01-02" };
   const routed = preview(BASE, [add("nodes", [{ id: "bp1", kind: "branch" }]), add("bundles", [{ a: "c1", b: "bp1", lengthMm: 90, measured, path }])]);
   const bundle = (doc: SystemDocument) => harness(doc).bundles![0];
-  const shaped = preview(routed, [set({ points: [[1, 2, 3]], replaces: [9, 0, 0] }), set({ at: [5, 5, 5] }, "nodes", "bp1")]);
-  expect(bundle(shaped)).toMatchObject({ points: [[1, 2, 3]], replaces: [9, 0, 0], lengthMm: 90 });
+  const shaped = preview(routed, [set({ points: [[1, 2, 3]], replaces: "a1" }), set({ at: [5, 5, 5] }, "nodes", "bp1")]);
+  expect(bundle(shaped)).toMatchObject({ points: [[1, 2, 3]], replaces: "a1", lengthMm: 90 });
   // What an undo brings back says nothing of a path it was not shaped on.
   const first = preview(BASE, [add("nodes", [{ id: "bp1", kind: "branch" }]), add("bundles", [{ a: "c1", b: "bp1", points: [[4, 4, 4]] }])]);
   const taken = set({ lengthMm: 95, measured, path });

@@ -51,7 +51,7 @@ fn sane(field: &str, value: &Value) -> Step {
                 "lengthMm" | "endAllowanceMm" | "stripMm" | "insertionMm" | "entryMm"
                 | "extraMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
-                "path" | "points" | "replaces" | "at" => n.abs() <= MAX_MM,
+                "path" | "points" | "at" => n.abs() <= MAX_MM,
                 _ => n > 0.0 && n <= MAX_MM,
             };
             if !ok {
