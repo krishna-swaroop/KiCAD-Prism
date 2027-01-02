@@ -470,7 +470,8 @@ const POLL_MS = 10_000;
 
 /** Ask again while a board is still being read. */
 export function useRetry(answer: { status: string; retryAfterSeconds: number | null } | undefined, refresh: () => Promise<void>) {
-  const wait = answer?.status === "pending" ? answer.retryAfterSeconds ?? 5 : null;
+  // A ready view can also say that more of it is on its way.
+  const wait = answer?.retryAfterSeconds ?? (answer?.status === "pending" ? 5 : null);
   useEffect(() => {
     if (wait === null) return;
     const timer = setInterval(() => void refresh(), wait * 1000);

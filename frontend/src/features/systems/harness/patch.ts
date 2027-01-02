@@ -123,7 +123,11 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   for (const s of crossing) {
     const [a, b] = endsOf(document, h, s) as [ViewHarness["ends"][number], ViewHarness["ends"][number]];
     const link = linkOf(document, s.link)!;
-    const wired = () => a.pins.flatMap((p) => { const q = b.pins.find((x) => met(`${a.id}/${p.number}`) === met(`${b.id}/${x.number}`)); return q ? [[p.number, q.number]] : []; });
+    const wired = () => {
+      const on = new Map<string, string>();
+      for (const x of b.pins) { const at = met(`${b.id}/${x.number}`); if (!on.has(at)) on.set(at, x.number); }
+      return a.pins.flatMap((p) => { const q = on.get(met(`${a.id}/${p.number}`)); return q === undefined ? [] : [[p.number, q]]; });
+    };
     const mapped = link.mapping?.kind === "pin-map" ? Object.entries(link.mapping.pinMap)
       : link.mapping ? a.pins.filter((p) => b.pins.some((q) => q.number === p.number)).map((p) => [p.number, p.number]) : wired();
     if (!link.mapping && mapped.length) mappings.push({ op: "set-mapping", id: s.link, mapping: { kind: "pin-map", pinMap: Object.fromEntries(mapped) } });
@@ -252,10 +256,16 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const mine = (own.wires ?? []).filter((w) => onPatch(near, w));
   const theirs = (far?.h.wires ?? []).filter((w) => onPatch(far, w));
   const cavityOf = (side: typeof near, w: Wire) => w[onPatch(side, w)!].cavity;
-  for (const cavity of new Set([...mine.map((w) => cavityOf(near, w)), ...theirs.map((w) => cavityOf(far!, w))])) {
+  const byCavity = (side: typeof near, wires: Wire[]) => {
+    const on = new Map<string | undefined, Wire[]>();
+    for (const w of wires) { const cavity = cavityOf(side, w); on.set(cavity, [...(on.get(cavity) ?? []), w]); }
+    return on;
+  };
+  const [myPins, theirPins] = [byCavity(near, mine), byCavity(far!, theirs)];
+  for (const cavity of new Set([...myPins.keys(), ...theirPins.keys()])) {
     if (cavity === undefined) continue;
-    const here = [...mine.filter((w) => cavityOf(near, w) === cavity), ...theirs.filter((w) => cavityOf(far!, w) === cavity)];
-    if (here.length > 2 || (here.length === 2 && [mine, theirs].some((side) => here.every((w) => side.includes(w))))) return { error: `${name} pin ${cavity} has ${here.length} wires` };
+    const [x, y] = [myPins, theirPins].map((side) => side.get(cavity)?.length ?? 0);
+    if (x > 1 || y > 1) return { error: `${name} pin ${cavity} has ${x + y} wires` };
   }
 
   // The links take their way without it.
@@ -295,7 +305,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   for (const n of far?.h.nodes ?? []) { names.set(n.id, next("nodes", n.kind)); add.nodes.push({ ...bare(n), id: names.get(n.id) }); }
 
   const lost: string[] = [];
-  const pairs = theirs.filter((w) => cavityOf(far!, w)).flatMap((w) => { const twin = mine.find((x) => cavityOf(near, x) === cavityOf(far!, w)); return twin ? [[twin, w] as const] : []; });
+  const pairs = theirs.filter((w) => cavityOf(far!, w)).flatMap((w) => { const twin = myPins.get(cavityOf(far!, w))?.[0]; return twin ? [[twin, w] as const] : []; });
   // A cable or twist goes on as the one its wires go on in.
   for (const [x, y] of pairs) for (const key of ["cable", "twist"] as const) if (x[key] && y[key] && !names.has(y[key])) names.set(y[key], x[key]);
   for (const w of theirs.filter((x) => !cavityOf(far!, x))) {
@@ -311,14 +321,16 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const over = (e: WireEnd): WireEnd => ({ ...e, at: names.get(e.at) ?? e.at });
   const grouped = (w: Wire) => ({ ...(w.cable ? { cable: names.get(w.cable) } : {}), ...(w.twist ? { twist: names.get(w.twist) } : {}) });
   const back: Wire[] = [];
+  const twins = new Map(pairs);
   for (const w of mine) {
-    const twin = pairs.find(([x]) => x === w)?.[1];
+    const twin = twins.get(w);
     if (!twin) { if (w.core !== "S") lost.push(designator(w.id)); continue; }
     const mm = sum(w.lengthMm, twin.lengthMm);
     const { lengthMm: _, ...rest } = bare(w);
     back.push({ ...rest, [onPatch(near, w)!]: over(twin[onPatch(far!, twin) === "a" ? "b" : "a"]), ...(mm === undefined ? {} : { lengthMm: mm }) });
   }
-  for (const w of theirs) if (w.core !== "S" && !pairs.some(([, y]) => y === w)) lost.push(designator(w.id));
+  const met = new Set(pairs.map(([, y]) => y));
+  for (const w of theirs) if (w.core !== "S" && !met.has(w)) lost.push(designator(w.id));
   for (const w of inner) add.wires.push({ ...bare(w), id: next("wires"), a: over(w.a), b: over(w.b), ...grouped(w) });
 
   // One bundle on each side is one bundle again; otherwise they stop where they did, with no wires to carry.

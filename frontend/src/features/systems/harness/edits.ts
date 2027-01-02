@@ -219,10 +219,10 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
       });
     }
     case "remove-harness": return {
-      ...document,
+      ...unplaced(document, harness.id),
       harnesses: document.harnesses!.filter((h) => h !== harness),
       retiredIds: [...(document.retiredIds ?? []), harness.id],
-      layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => !key.startsWith(`${harness.id}/`))),
+      layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => key !== harness.id && !key.startsWith(`${harness.id}/`))),
     };
     case "add-harness-items": {
       const next = numberer(document, harness.id);

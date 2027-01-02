@@ -45,6 +45,13 @@ it.each<[string, Op[]]>([
   expect(changesBetween(BASE, back)).toEqual([]);
 });
 
+it("leaves nothing of a removed harness behind", () => {
+  const laid = preview(BASE, [{ op: "set-layout", items: { h1: { x: 10, y: 20 }, "h1/c1": { x: 1, y: 2 } } }]);
+  const gone = preview(laid, [{ op: "remove-harness", id: "h1" }]);
+  expect(Object.keys(gone.layout ?? {}).filter((key) => key.startsWith("h1"))).toEqual([]);
+  expect(undone(laid, [{ op: "remove-harness", id: "h1" }]).layout).toMatchObject({ h1: { x: 10, y: 20 }, "h1/c1": { x: 1, y: 2 } });
+});
+
 it("keeps a part number through a removal, and clears it", () => {
   const numbered = preview(BASE, [{ op: "set-harness", id: "h1", partNumber: "CBL-100", partRevision: "B" }]);
   expect(harness(undone(numbered, [{ op: "remove-harness", id: "h1" }]))).toMatchObject({ partNumber: "CBL-100", partRevision: "B" });
