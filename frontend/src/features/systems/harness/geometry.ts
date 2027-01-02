@@ -57,30 +57,32 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
     list.push(other);
   };
   for (const w of h.wires) {
-    if (w.a.land) {
-      let map = landsByEnd.get(w.a.at);
-      if (!map) landsByEnd.set(w.a.at, (map = new Map()));
-      map.set(pointKey(w.a), w.a);
+    const { a, b } = w;
+    if (a.land) {
+      let map = landsByEnd.get(a.at);
+      if (!map) landsByEnd.set(a.at, (map = new Map()));
+      map.set(pointKey(a), a);
     }
-    if (w.b.land) {
-      let map = landsByEnd.get(w.b.at);
-      if (!map) landsByEnd.set(w.b.at, (map = new Map()));
-      map.set(pointKey(w.b), w.b);
+    if (b.land) {
+      let map = landsByEnd.get(b.at);
+      if (!map) landsByEnd.set(b.at, (map = new Map()));
+      map.set(pointKey(b), b);
     }
-    pushFar(w.a.at, w.b.at);
-    if (w.b.at !== w.a.at) pushFar(w.b.at, w.a.at);
-    let na = nearByNode.get(w.a.at);
-    if (!na) nearByNode.set(w.a.at, (na = []));
-    na.push(w.b);
-    if (w.b.at !== w.a.at) {
-      let nb = nearByNode.get(w.b.at);
-      if (!nb) nearByNode.set(w.b.at, (nb = []));
-      nb.push(w.a);
+    pushFar(a.at, b.at);
+    if (b.at !== a.at) pushFar(b.at, a.at);
+    let na = nearByNode.get(a.at);
+    if (!na) nearByNode.set(a.at, (na = []));
+    na.push(b);
+    if (b.at !== a.at) {
+      let nb = nearByNode.get(b.at);
+      if (!nb) nearByNode.set(b.at, (nb = []));
+      nb.push(a);
     }
   }
   for (const p of h.proposed) {
-    pushFar(p.a.at, p.b.at);
-    if (p.b.at !== p.a.at) pushFar(p.b.at, p.a.at);
+    const { a, b } = p;
+    pushFar(a.at, b.at);
+    if (b.at !== a.at) pushFar(b.at, a.at);
   }
 
   const heights = [0, 0, 0];
@@ -99,7 +101,8 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
   });
   const centre = new Map(cards.map((c) => [c.end.id, c.x + CARD / 2]));
   for (const card of cards) {
-    const farIds = farByAt.get(card.end.id);
+    const endId = card.end.id;
+    const farIds = farByAt.get(endId);
     let sum = 0;
     let count = 0;
     if (farIds) {
@@ -108,9 +111,9 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
         if (cx !== undefined) { sum += cx; count += 1; }
       }
     }
-    const mine = centre.get(card.end.id)!;
+    const mine = centre.get(endId)!;
     if (count) card.side = sum / count >= mine ? 1 : -1;
-    else card.side = column.get(card.end.id) === 2 ? -1 : 1;
+    else card.side = column.get(endId) === 2 ? -1 : 1;
   }
   const ports = new Map<string, Port>();
   for (const c of cards) for (const r of c.rows) ports.set(pointKey(r.point), { x: c.side > 0 ? c.x + CARD : c.x, y: r.y, dir: c.side });

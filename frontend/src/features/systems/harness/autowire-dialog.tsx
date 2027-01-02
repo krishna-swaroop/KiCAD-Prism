@@ -27,7 +27,11 @@ export function AutowireDialog({ harness, onOpenChange, onAdd }: {
     return byBasis;
   }, [harness]);
   // A guess that joins two nets is for the author to make.
-  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set(groups.number.filter((r) => r.differ).map((r) => r.key)));
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => {
+    const out = new Set<string>();
+    for (const r of groups.number) if (r.differ) out.add(r.key);
+    return out;
+  });
   const chosen = harness.proposed.filter((w) => !left.has(keyOf(w)));
   const flip = (keys: string[], on: boolean) => {
     const set = new Set(left);

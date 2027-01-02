@@ -73,13 +73,15 @@ function shapeOf(group: ViewHarness["cables"][number], cores: Member[], shields:
   const twistCounts = new Map<string, number>();
   if (group.kind !== "twist") {
     for (const o of cores) {
-      if (o.wire.twist) twistCounts.set(o.wire.twist, (twistCounts.get(o.wire.twist) ?? 0) + 1);
+      const tw = o.wire.twist;
+      if (tw) twistCounts.set(tw, (twistCounts.get(tw) ?? 0) + 1);
     }
   }
   const slots: Slot[] = [];
   const slotById = new Map<string, Slot>();
   for (const m of [...cores].sort((a, b) => down * (a.ends[0].y - b.ends[0].y))) {
-    const id = group.kind === "twist" ? group.id : m.wire.twist && (twistCounts.get(m.wire.twist) ?? 0) > 1 ? m.wire.twist : null;
+    const tw = m.wire.twist;
+    const id = group.kind === "twist" ? group.id : tw && (twistCounts.get(tw) ?? 0) > 1 ? tw : null;
     const slot = id === null ? undefined : slotById.get(id);
     if (slot) slot.members.push(m);
     else {

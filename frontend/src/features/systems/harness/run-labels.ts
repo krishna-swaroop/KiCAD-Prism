@@ -56,25 +56,29 @@ export function seatLabels(labels: readonly RunLabel[], taken: readonly { x: num
   const bodyGrid = new Map<number, Circle[]>();
   for (let i = 0; i < labels.length; i += 1) {
     const l = labels[i];
-    const steps = Math.max(1, Math.ceil(Math.hypot(l.to.x - l.from.x, l.to.y - l.from.y) / HEIGHT));
+    const { from, to } = l;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / HEIGHT));
     const r = Math.max(2, l.clear - 9);
-    const dx = l.to.x - l.from.x;
-    const dy = l.to.y - l.from.y;
     for (let n = 0; n <= steps; n += 1) {
-      insertCircle(bodyGrid, { x: l.from.x + (dx * n) / steps, y: l.from.y + (dy * n) / steps, r, owner: i });
+      insertCircle(bodyGrid, { x: from.x + (dx * n) / steps, y: from.y + (dy * n) / steps, r, owner: i });
     }
   }
   const spots = new Array<LabelSpot>(labels.length);
   const order = labels.map((l, i) => ({ l, i, size: Math.hypot(l.to.x - l.from.x, l.to.y - l.from.y) })).sort((p, q) => p.size - q.size);
   for (const { l, i, size } of order) {
-    const sign = l.to.x < l.from.x ? -1 : 1;
-    const way = size ? { x: (sign * (l.to.x - l.from.x)) / size, y: (sign * (l.to.y - l.from.y)) / size } : { x: 1, y: 0 };
+    const { from, to } = l;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const sign = to.x < from.x ? -1 : 1;
+    const way = size ? { x: (sign * dx) / size, y: (sign * dy) / size } : { x: 1, y: 0 };
     let best: { spot: LabelSpot; points: Point[]; hits: number } | null = null;
     for (const below of [false, true]) {
       for (const t of ALONG) {
         // Off the middle only where the label still lies along its own run.
         if (t !== 0.5 && Math.min(t, 1 - t) * size < l.length / 2) continue;
-        const spot = { x: l.from.x + (l.to.x - l.from.x) * t, y: l.from.y + (l.to.y - l.from.y) * t, below };
+        const spot = { x: from.x + dx * t, y: from.y + dy * t, below };
         const off = (l.clear + HALF) * (below ? -1 : 1);
         const points = covers({ x: spot.x + way.y * off, y: spot.y - way.x * off }, way, l.length);
         let hits = 0;

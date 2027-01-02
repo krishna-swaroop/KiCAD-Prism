@@ -664,22 +664,16 @@ export function SystemWiring(props: SystemWiringProps) {
 
   const zoomed = (camera?.zoom ?? 0) >= LABELS_AT;
   const grow = growth(camera?.zoom ?? 1);
-  // Buffered window for zoomed-in wire labels so panning inside the margin skips re-rendering the drawing.
-  const cachedWindow = useRef<LabelWindow | null>(null);
-  let labelWindow: LabelWindow | null = null;
-  if (zoomed && camera) {
-    const hw = size.w / camera.zoom / 2;
-    const hh = size.h / camera.zoom / 2;
-    const prev = cachedWindow.current;
-    if (prev && camera.cx - hw >= prev.minX + 40 && camera.cx + hw <= prev.maxX - 40 && camera.cy - hh >= prev.minY + 40 && camera.cy + hh <= prev.maxY - 40) {
-      labelWindow = prev;
-    } else {
-      labelWindow = { minX: camera.cx - hw - 260, maxX: camera.cx + hw + 260, minY: camera.cy - hh - 260, maxY: camera.cy + hh + 260 };
-      cachedWindow.current = labelWindow;
-    }
-  } else {
-    cachedWindow.current = null;
-  }
+  // Quantized tile window for zoomed-in wire labels so panning inside a tile skips re-rendering the drawing.
+  const tileX = zoomed && camera ? Math.round(camera.cx / 200) * 200 : 0;
+  const tileY = zoomed && camera ? Math.round(camera.cy / 200) * 200 : 0;
+  const spanX = zoomed && camera ? Math.ceil((size.w / camera.zoom / 2 + 300) / 100) * 100 : 0;
+  const spanY = zoomed && camera ? Math.ceil((size.h / camera.zoom / 2 + 300) / 100) * 100 : 0;
+  const hasLabels = zoomed && camera !== null;
+  const labelWindow = useMemo<LabelWindow | null>(
+    () => (hasLabels ? { minX: tileX - spanX, maxX: tileX + spanX, minY: tileY - spanY, maxY: tileY + spanY } : null),
+    [hasLabels, tileX, tileY, spanX, spanY],
+  );
   const names = useMemo(() => {
     const all = (document.harnesses ?? []).flatMap((h) => {
       const runs = byHarness.get(h.id);

@@ -221,10 +221,12 @@ export function loom(all: Place[], h: ViewHarness): Loom {
       const reach = (out.length - out.trim - into.trim) * 0.4;
       const d1 = out.trim + reach;
       const d2 = into.trim + reach;
+      const ou = out.way;
+      const iu = into.way;
       parts.push(bend(
-        p.x + out.way.x * d1 + out.way.y * aOut, p.y + out.way.y * d1 - out.way.x * aOut,
-        q.x + into.way.x * d2 + into.way.y * aInto, q.y + into.way.y * d2 - into.way.x * aInto,
-        q.x + into.way.x * into.trim + into.way.y * aInto, q.y + into.way.y * into.trim - into.way.x * aInto,
+        p.x + ou.x * d1 + ou.y * aOut, p.y + ou.y * d1 - ou.x * aOut,
+        q.x + iu.x * d2 + iu.y * aInto, q.y + iu.y * d2 - iu.x * aInto,
+        q.x + iu.x * into.trim + iu.y * aInto, q.y + iu.y * into.trim - iu.x * aInto,
       ));
       const next = path[i + 2];
       if (next) {
