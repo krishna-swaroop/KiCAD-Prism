@@ -48,7 +48,8 @@ def _sources(conn: Any, revision_id: str) -> dict[str, Any] | None:
 
 
 def _parent_parsed(conn: Any, sources: dict[str, Any]) -> di.Parsed | None:
-    """Reuse the parent revision's stored parse when its default symbol, footprint and 3D-model presence are unchanged."""
+    """Reuse the parent revision's stored device interface when its default symbol, footprint and 3D-model presence
+    are unchanged. Never copies a non-device or unreadable result so a transient parse failure can recover."""
     parent_id = str(sources.get("parent_revision_id") or "")
     if not parent_id:
         return None
@@ -62,7 +63,7 @@ def _parent_parsed(conn: Any, sources: dict[str, Any]) -> di.Parsed | None:
         JOIN revision_representations rr ON rr.revision_id = d.revision_id AND rr.is_default = 1
         JOIN assets s ON s.id = rr.symbol_asset_id
         JOIN assets f ON f.id = rr.footprint_asset_id
-        WHERE d.revision_id = %s AND d.parser_version = %s
+        WHERE d.revision_id = %s AND d.parser_version = %s AND d.is_device AND d.interface IS NOT NULL
         LIMIT 1
         """,
         (parent_id, di.PARSER_VERSION),
@@ -80,20 +81,27 @@ def _parent_parsed(conn: Any, sources: dict[str, Any]) -> di.Parsed | None:
     return di.Parsed(bool(row["is_device"]), json_loads(row["interface"], None), json_loads(row["findings"], []))
 
 
+class _UnreadableDevice(Exception):
+    """Raised out of ``_parse_cached`` so transient footprint read failures are never cached."""
+
+    def __init__(self, parsed: di.Parsed) -> None:
+        super().__init__()
+        self.parsed = parsed
+
+
 @lru_cache(maxsize=512)
 def _parse_cached(
     symbol_sha256: str, symbol_name: str, symbol_path: str, sym_mtime_ns: int, sym_size: int,
     footprint_sha256: str, footprint_path: str, fp_mtime_ns: int, fp_size: int,
     has_model: bool, parser_version: int,
 ) -> tuple[bool, str, str]:
-    """Cached ``device_interface.parse`` as immutable JSON text, keyed by asset hashes, file stat, model flag and parser version."""
-    try:
-        parsed = di.parse(
-            symbol_path=Path(symbol_path), symbol_name=symbol_name,
-            footprint_path=Path(footprint_path), has_model=has_model,
-        )
-    except Exception:  # noqa: BLE001 - an unreadable symbol is not a device; KLC reports the file itself
-        parsed = di.Parsed(False, None, [])
+    """Cached ``device_interface.parse`` as immutable JSON text; exceptions propagate so failures are never cached."""
+    parsed = di.parse(
+        symbol_path=Path(symbol_path), symbol_name=symbol_name,
+        footprint_path=Path(footprint_path), has_model=has_model,
+    )
+    if parsed.is_device and parsed.interface is None:
+        raise _UnreadableDevice(parsed)
     return parsed.is_device, json.dumps(parsed.interface), json.dumps(parsed.findings)
 
 
@@ -123,14 +131,19 @@ def refresh(conn: Any, revision_id: str) -> dict[str, Any]:
             except OSError:
                 sym_st = fp_st = None
             if sym_st is not None and fp_st is not None:
-                is_device, interface_json, findings_json = _parse_cached(
-                    str(sources.get("symbol_sha256") or ""), str(sources.get("symbol_name") or ""), str(sym_path),
-                    sym_st.st_mtime_ns, sym_st.st_size,
-                    str(sources.get("footprint_sha256") or ""), str(fp_path),
-                    fp_st.st_mtime_ns, fp_st.st_size,
-                    bool(sources["has_model"]), di.PARSER_VERSION,
-                )
-                parsed = di.Parsed(is_device, json_loads(interface_json, None), json_loads(findings_json, []))
+                try:
+                    is_device, interface_json, findings_json = _parse_cached(
+                        str(sources.get("symbol_sha256") or ""), str(sources.get("symbol_name") or ""), str(sym_path),
+                        sym_st.st_mtime_ns, sym_st.st_size,
+                        str(sources.get("footprint_sha256") or ""), str(fp_path),
+                        fp_st.st_mtime_ns, fp_st.st_size,
+                        bool(sources["has_model"]), di.PARSER_VERSION,
+                    )
+                    parsed = di.Parsed(is_device, json_loads(interface_json, None), json_loads(findings_json, []))
+                except _UnreadableDevice as failed:
+                    parsed = failed.parsed
+                except Exception:  # noqa: BLE001 - an unreadable symbol is not a device; KLC reports the file itself
+                    parsed = di.Parsed(False, None, [])
     row = {"revision_id": revision_id, "is_device": parsed.is_device, "interface": parsed.interface,
            "findings": parsed.findings, "parser_version": di.PARSER_VERSION, "parsed_at": utc_now_iso()}
     conn.execute(

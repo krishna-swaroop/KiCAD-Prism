@@ -362,6 +362,50 @@ class DeviceStoreTests(unittest.TestCase):
         self.assertEqual([c["name"] for c in second["interface"]["connectors"]], ["P1"])
         self.assertNotIn("mutated", [f["code"] for f in second["findings"]])
 
+    def test_transient_parse_failure_is_not_cached_or_copied_to_next_revision(self) -> None:
+        from app.services.catalog import mates
+
+        cid = self._part("RECOV", FIELDS)
+        rev = self._revision(cid)
+        with self.service.connection() as conn:
+            sym_path = Path(str(device_store._sources(conn, rev)["symbol_path"]))
+        backup = sym_path.read_bytes()
+        # 1. Missing symbol file during refresh -> stored is_device=False; next revision after restore must recover.
+        sym_path.unlink()
+        try:
+            device_store._parse_cached.cache_clear()
+            with self.service.connection() as conn:
+                bad = device_store.refresh(conn, rev)
+                conn.commit()
+            self.assertFalse(bad["is_device"])
+        finally:
+            sym_path.write_bytes(backup)
+        head = self.service.get_component(cid)
+        updated = self.service.update_component_metadata(
+            cid, {"description": "after file returned"}, actor=ACTOR, expected_revision_id=head["revision_id"],
+        )
+        self.assertTrue(self.service.part_relations.device_interface(cid, updated["revision_id"])["isDevice"])
+
+        # 2. Transient exception inside di.parse must not be cached in _parse_cached.
+        device_store._parse_cached.cache_clear()
+        with self.service.connection() as conn:
+            with patch.object(di, "parse", side_effect=OSError("too many open files")):
+                failed = device_store.refresh(conn, updated["revision_id"])
+            self.assertFalse(failed["is_device"])
+            recovered = device_store.refresh(conn, updated["revision_id"])
+            conn.commit()
+        self.assertTrue(recovered["is_device"])
+
+        # 3. Transient exceptions inside symbol/footprint parsing must not be cached in mates._cached_asset_pins.
+        mates._cached_asset_pins.cache_clear()
+        with self.service.connection() as conn:
+            with (patch.object(mates, "symbol_record", side_effect=OSError("too many open files")),
+                  patch.object(mates, "footprint_record", side_effect=OSError("too many open files"))):
+                self.assertIsNone(mates.part_pins(conn, cid))
+            self.assertEqual(mates._cached_asset_pins.cache_info().currsize, 0)
+            pins_now = mates.part_pins(conn, cid)
+        self.assertEqual(pins_now, ["P1-1", "P1-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

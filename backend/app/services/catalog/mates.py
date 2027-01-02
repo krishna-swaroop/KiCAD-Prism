@@ -283,17 +283,14 @@ def footprint_record(path: Any) -> tuple[str, list[dict[str, Any]], list[dict[st
 @lru_cache(maxsize=2048)
 def _cached_asset_pins(
     asset_type: str, sha256: str, target_name: str, canonical_path: str, mtime_ns: int, size: int,
-) -> tuple[str, ...] | None:
-    """Pin numbers of one symbol or footprint asset; invalidated automatically if sha256, path, mtime or size changes."""
-    try:
-        if asset_type == "symbol":
-            items = symbol_record(canonical_path, target_name)[2]
-        else:
-            items = footprint_record(canonical_path)[1]
-    except Exception:  # an unreadable asset leaves the pins unknown
-        return None
+) -> tuple[str, ...]:
+    """Pin numbers of one symbol or footprint asset; exceptions propagate so failed parses are never cached."""
+    if asset_type == "symbol":
+        items = symbol_record(canonical_path, target_name)[2]
+    else:
+        items = footprint_record(canonical_path)[1]
     numbers = {item["number"] for item in items}
-    return tuple(sorted(numbers, key=_natural)) if numbers else None
+    return tuple(sorted(numbers, key=_natural))
 
 
 def parts_pins(conn: Any, component_ids: Iterable[str]) -> dict[str, list[str] | None]:
@@ -321,12 +318,12 @@ def parts_pins(conn: Any, component_ids: Iterable[str]) -> dict[str, list[str] |
         path = Path(str(row["canonical_path"]))
         try:
             st = path.stat()
-        except OSError:
+            pins = _cached_asset_pins(
+                str(row["asset_type"]), str(row["sha256"] or ""), str(row["target_name"] or ""),
+                str(path), st.st_mtime_ns, st.st_size,
+            )
+        except Exception:  # an unreadable asset leaves the pins unknown and is never cached
             continue
-        pins = _cached_asset_pins(
-            str(row["asset_type"]), str(row["sha256"] or ""), str(row["target_name"] or ""),
-            str(path), st.st_mtime_ns, st.st_size,
-        )
         if pins:
             out[cid] = list(pins)
     return out
