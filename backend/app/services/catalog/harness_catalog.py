@@ -20,16 +20,41 @@ from app.services.catalog.workflow_policy import LEGACY_WORKFLOW_STAGE_MAP
 SLACK_AWG = 0.5
 
 _ROLES_SQL = ", ".join(f"'{role}'" for role in ROLES)
+#: Every Unicode whitespace character Python's ``str.strip()`` removes, for Postgres ``btrim``.
+_SQL_WS = (
+    "E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0"
+    "\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a"
+    "\\u2028\\u2029\\u202f\\u205f\\u3000'"
+)
+#: Prefix length indexed for contact families (at most 800 UTF-8 bytes, well below Postgres's 2,704-byte btree cap).
+_FAMILY_INDEX_LEN = 200
+
+
+def _field_expr(extra_fields_ref: str, key: str) -> str:
+    return (
+        f"COALESCE(CASE WHEN strpos({extra_fields_ref}, '\"{key}\"') > 0 "
+        f"THEN prism_extra_field({extra_fields_ref}, '{key}') END, '')"
+    )
 
 
 def role_expr(extra_fields_ref: str) -> str:
     """SQL expression: trimmed ``harness_role`` from ``extra_fields`` JSON, or empty string."""
-    return f"btrim(COALESCE(CASE WHEN left({extra_fields_ref}, 1) = '{{' THEN {extra_fields_ref}::jsonb ->> 'harness_role' END, ''))"
+    return f"btrim({_field_expr(extra_fields_ref, 'harness_role')}, {_SQL_WS})"
+
+
+def family_raw_expr(extra_fields_ref: str) -> str:
+    """SQL expression: trimmed ``harness_contact_family`` from ``extra_fields`` JSON."""
+    return f"btrim({_field_expr(extra_fields_ref, 'harness_contact_family')}, {_SQL_WS})"
 
 
 def family_expr(extra_fields_ref: str) -> str:
     """SQL expression: trimmed, lowercased ``harness_contact_family`` from ``extra_fields`` JSON."""
-    return f"lower(btrim(COALESCE(CASE WHEN left({extra_fields_ref}, 1) = '{{' THEN {extra_fields_ref}::jsonb ->> 'harness_contact_family' END, '')))"
+    return f"lower({family_raw_expr(extra_fields_ref)})"
+
+
+def family_index_expr(extra_fields_ref: str) -> str:
+    """SQL expression: bounded prefix of ``family_expr`` indexed in ``idx_revisions_harness_family``."""
+    return f"left({family_expr(extra_fields_ref)}, {_FAMILY_INDEX_LEN})"
 
 
 def has_role(extra_fields_ref: str) -> str:
@@ -116,19 +141,27 @@ def _items(conn: Any, where: str, params: tuple[Any, ...] = (), *, tail: str = "
     return items
 
 
-def _families(conn: Any) -> list[str]:
-    """Distinct contact families across active harness parts without reading ``interface_json``."""
+def _families(conn: Any) -> tuple[list[str], dict[str, list[str]]]:
+    """Distinct contact families across active harness parts (and each casefold's lower() forms) without reading ``interface_json``."""
+    raw = family_raw_expr("r.extra_fields")
     fam = family_expr("r.extra_fields")
+    fam_idx = family_index_expr("r.extra_fields")
     rows = conn.execute(
         f"""
-        SELECT DISTINCT ON ({fam})
-               btrim(r.extra_fields::jsonb ->> 'harness_contact_family') AS family
+        SELECT DISTINCT ON ({fam}) {raw} AS family
         FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
-        WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {fam} <> ''
+        WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {fam_idx} <> ''
         ORDER BY {fam}, r.updated_at ASC, c.id DESC
         """
     ).fetchall()
-    return sorted({str(r["family"]).casefold(): str(r["family"]) for r in rows}.values(), key=str.casefold)
+    shown: dict[str, str] = {}
+    by_casefold: dict[str, set[str]] = {}
+    for r in rows:
+        value = str(r["family"])
+        key = value.casefold()
+        shown[key] = value
+        by_casefold.setdefault(key, set()).add(value.lower())
+    return sorted(shown.values(), key=str.casefold), {k: sorted(v) for k, v in by_casefold.items()}
 
 
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
@@ -145,6 +178,23 @@ def _stage_values(stage: str) -> list[str]:
     return [stage, *(raw for raw, canonical in LEGACY_WORKFLOW_STAGE_MAP.items() if canonical == stage and raw != stage)]
 
 
+def _matching_text_ids(conn: Any, where: str, params: tuple[Any, ...], text: str) -> list[str]:
+    """Component ids matching ``text`` under full Python ``str.casefold()``, reading only the four text columns."""
+    rows = conn.execute(
+        f"""
+        SELECT c.id, r.name, r.mpn, r.manufacturer, r.description
+        FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
+        WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {where}
+        ORDER BY r.updated_at DESC, c.id
+        """,
+        params,
+    ).fetchall()
+    return [
+        str(row["id"]) for row in rows
+        if any(text in str(row[k] or "").casefold() for k in ("name", "mpn", "manufacturer", "description"))
+    ]
+
+
 def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family: str = "", stage: str = "",
            page: int = 1, page_size: int = 50) -> dict[str, Any]:
     """One page of harness parts, the last changed first, and the families there are to filter by."""
@@ -153,37 +203,36 @@ def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family
     if stage and stage not in WORKFLOW_STAGES:
         raise ValueError("Unsupported workflow stage")
     gauge = read_size(size) if size.strip() else None
-    families = _families(conn)
+    families, family_lowers = _families(conn)
     text = query.strip().casefold()
     wanted = family.strip().casefold()
     clauses: list[str] = ["TRUE"]
     params: list[Any] = []
-    python_family = False
-    python_text = False
     if kind:
         clauses.append(f"{role_expr('r.extra_fields')} = %s")
         params.append(kind)
     if stage:
-        clauses.append("lower(btrim(r.release_status)) = ANY(%s)")
+        clauses.append(f"lower(btrim(r.release_status, {_SQL_WS})) = ANY(%s)")
         params.append(_stage_values(stage))
     if wanted:
-        if family.strip().lower() == wanted:
-            clauses.append(f"{family_expr('r.extra_fields')} = %s")
-            params.append(wanted)
-        else:
-            python_family = True
-    if text:
-        if query.strip().lower() == text:
-            clauses.append(
-                "(strpos(lower(r.name), %s) > 0 OR strpos(lower(r.mpn), %s) > 0 "
-                "OR strpos(lower(r.manufacturer), %s) > 0 OR strpos(lower(coalesce(r.description, '')), %s) > 0)"
-            )
-            params.extend((text, text, text, text))
-        else:
-            python_text = True
+        lowers = sorted(set(family_lowers.get(wanted, ())) | {wanted})
+        clauses.append(f"{family_index_expr('r.extra_fields')} = ANY(%s) AND {family_expr('r.extra_fields')} = ANY(%s)")
+        params.extend(([v[:_FAMILY_INDEX_LEN] for v in lowers], lowers))
     where = " AND ".join(clauses)
     first = (page - 1) * page_size
-    if gauge is None and not python_family and not python_text:
+    if text:
+        matched_ids = _matching_text_ids(conn, where, tuple(params), text)
+        if gauge is None:
+            total = len(matched_ids)
+            page_ids = matched_ids[first:first + page_size]
+            page_items = _items(conn, "c.id = ANY(%s)", (page_ids,)) if page_ids else []
+            return {"items": [_summary(i) for i in page_items], "total": total, "page": page, "page_size": page_size,
+                    "pages": max(1, -(-total // page_size)), "families": families}
+        candidates = _items(conn, "c.id = ANY(%s)", (matched_ids,)) if matched_ids else []
+        found = [i for i in candidates if _takes(_range(i["facts"], i["pinout"]), gauge)]
+        return {"items": [_summary(i) for i in found[first:first + page_size]], "total": len(found), "page": page, "page_size": page_size,
+                "pages": max(1, -(-len(found) // page_size)), "families": families}
+    if gauge is None:
         total = int(conn.execute(
             f"SELECT COUNT(*) AS n FROM components c JOIN component_revisions r ON r.id = c.current_revision_id "
             f"WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {where}",
@@ -193,12 +242,7 @@ def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family
         return {"items": [_summary(i) for i in page_items], "total": total, "page": page, "page_size": page_size,
                 "pages": max(1, -(-total // page_size)), "families": families}
     candidates = _items(conn, where, tuple(params))
-    found = [
-        i for i in candidates
-        if (not python_family or _family(i) == wanted)
-        and (not python_text or any(text in i[k].casefold() for k in ("name", "mpn", "manufacturer", "description")))
-        and (gauge is None or _takes(_range(i["facts"], i["pinout"]), gauge))
-    ]
+    found = [i for i in candidates if _takes(_range(i["facts"], i["pinout"]), gauge)]
     return {"items": [_summary(i) for i in found[first:first + page_size]], "total": len(found), "page": page, "page_size": page_size,
             "pages": max(1, -(-len(found) // page_size)), "families": families}
 
@@ -219,8 +263,9 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
         if raw_family.lower() == family:
             others = _items(
                 conn,
-                f"c.id <> %s AND {family_expr('r.extra_fields')} = %s AND {role_expr('r.extra_fields')} = ANY(%s)",
-                (component_id, family, list(partners)),
+                f"c.id <> %s AND {family_index_expr('r.extra_fields')} = %s AND {family_expr('r.extra_fields')} = %s "
+                f"AND {role_expr('r.extra_fields')} = ANY(%s)",
+                (component_id, family[:_FAMILY_INDEX_LEN], family, list(partners)),
             )
         else:
             others = _items(conn, f"c.id <> %s AND {role_expr('r.extra_fields')} = ANY(%s)", (component_id, list(partners)))
@@ -230,4 +275,4 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
     return {**_summary(item), "goesWith": [_summary(i) for i in together]}
 
 
-__all__ = ["family_expr", "has_role", "read", "read_size", "role_expr", "search"]
+__all__ = ["family_expr", "family_index_expr", "family_raw_expr", "has_role", "read", "read_size", "role_expr", "search"]

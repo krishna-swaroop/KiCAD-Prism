@@ -844,39 +844,72 @@ def _pinout_in_revisions(conn: Any) -> None:
 
 
 def _harness_and_device_search_indexes(conn: Any) -> None:
-    """Partial expression indexes for harness roles, contact families, and device interface search.
+    """Safe JSON extra-field extractor and partial expression indexes for harness and device search.
 
-    * ``idx_revisions_harness_role`` / ``idx_revisions_harness_family`` keep harness-part listings,
-      contact-family partner lookups (``harness_catalog.read``) and ``system_parts._contacts``
-      independent of total catalog size.
+    * ``prism_extra_field`` extracts one string field from ``extra_fields`` JSON, returning NULL
+      on malformed JSON, NUL escapes, lone surrogates or ``NaN`` instead of failing a migration
+      or query.
+    * ``idx_revisions_mpn_lower`` serves exact case-insensitive MPN batches (``mates.parts_by_mpn``).
+    * ``idx_revisions_harness_updated``, ``idx_revisions_harness_role`` and
+      ``idx_revisions_harness_family`` (capped to 200 characters so long families still save)
+      serve ``harness_catalog.search`` and ``harness_catalog.read`` independent of catalog size.
     * ``idx_device_interfaces_devices`` / ``idx_device_interfaces_rev_ver`` index device interface
       lookups by ``(parser_version, revision_id)``.
-    """
-    from app.services.catalog import harness_catalog
 
+    All SQL is written out here (frozen at migration 35's role list) so future edits to ``ROLES``
+    cannot silently drift existing databases from new ones.
+    """
     def present(table: str) -> bool:
         row = conn.execute("SELECT to_regclass(%s) AS relation", (table,)).fetchone()
         return bool(row and row["relation"])
 
+    conn.execute(
+        """
+        CREATE OR REPLACE FUNCTION prism_extra_field(raw TEXT, field_key TEXT)
+        RETURNS TEXT
+        LANGUAGE plpgsql
+        IMMUTABLE
+        PARALLEL SAFE
+        AS $$
+        BEGIN
+            IF raw IS NULL OR strpos(raw, '"' || field_key || '"') = 0 THEN
+                RETURN NULL;
+            END IF;
+            BEGIN
+                RETURN CASE WHEN jsonb_typeof(raw::jsonb) = 'object' THEN raw::jsonb ->> field_key END;
+            EXCEPTION WHEN OTHERS THEN
+                RETURN NULL;
+            END;
+        END;
+        $$
+        """
+    )
     if present("component_revisions"):
-        role = harness_catalog.role_expr("extra_fields")
-        fam = harness_catalog.family_expr("extra_fields")
-        has = harness_catalog.has_role("extra_fields")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_revisions_mpn_lower "
             "ON component_revisions (lower(mpn))"
         )
         conn.execute(
-            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_updated "
-            f"ON component_revisions (updated_at DESC, component_id) WHERE {has}"
+            """
+            CREATE INDEX IF NOT EXISTS idx_revisions_harness_updated
+            ON component_revisions (updated_at DESC, component_id)
+            WHERE btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_role"') > 0 THEN prism_extra_field(extra_fields, 'harness_role') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000') IN ('housing', 'contact', 'cable', 'sleeve', 'heat-shrink', 'tape', 'zip-ties', 'label', 'marker', 'wire', 'seal', 'backshell', 'terminal', 'splice', 'pre-wired-connector', 'ready-made-cable', 'other')
+            """
         )
         conn.execute(
-            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_role "
-            f"ON component_revisions (({role}), updated_at DESC) WHERE {has}"
+            """
+            CREATE INDEX IF NOT EXISTS idx_revisions_harness_role
+            ON component_revisions ((btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_role"') > 0 THEN prism_extra_field(extra_fields, 'harness_role') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')), updated_at DESC)
+            WHERE btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_role"') > 0 THEN prism_extra_field(extra_fields, 'harness_role') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000') IN ('housing', 'contact', 'cable', 'sleeve', 'heat-shrink', 'tape', 'zip-ties', 'label', 'marker', 'wire', 'seal', 'backshell', 'terminal', 'splice', 'pre-wired-connector', 'ready-made-cable', 'other')
+            """
         )
         conn.execute(
-            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_family "
-            f"ON component_revisions (({fam}), ({role})) WHERE {has} AND {fam} <> ''"
+            """
+            CREATE INDEX IF NOT EXISTS idx_revisions_harness_family
+            ON component_revisions ((left(lower(btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_contact_family"') > 0 THEN prism_extra_field(extra_fields, 'harness_contact_family') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')), 200)), (btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_role"') > 0 THEN prism_extra_field(extra_fields, 'harness_role') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')))
+            WHERE btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_role"') > 0 THEN prism_extra_field(extra_fields, 'harness_role') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000') IN ('housing', 'contact', 'cable', 'sleeve', 'heat-shrink', 'tape', 'zip-ties', 'label', 'marker', 'wire', 'seal', 'backshell', 'terminal', 'splice', 'pre-wired-connector', 'ready-made-cable', 'other')
+              AND left(lower(btrim(COALESCE(CASE WHEN strpos(extra_fields, '"harness_contact_family"') > 0 THEN prism_extra_field(extra_fields, 'harness_contact_family') END, ''), E'\\u0009\\u000a\\u000b\\u000c\\u000d\\u001c\\u001d\\u001e\\u001f\\u0020\\u0085\\u00a0\\u1680\\u2000\\u2001\\u2002\\u2003\\u2004\\u2005\\u2006\\u2007\\u2008\\u2009\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000')), 200) <> ''
+            """
         )
         conn.execute("ANALYZE component_revisions")
     if present("catalog_device_interfaces"):

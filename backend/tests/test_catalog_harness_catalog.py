@@ -43,6 +43,39 @@ class TypeAndSizeTest(unittest.TestCase):
         # Wires it comes with are its size, whatever its fields say.
         self.assertEqual(span({"gaugeMaxAwg": "20"}, {"wires": [{"pin": "1", "awg": 28}, {"pin": "2"}]}), (28, 28))
 
+    def test_migration_35_sql_is_literal_and_matches_query_expressions(self) -> None:
+        import ast
+        import inspect
+        import textwrap
+        from app.services import catalog_schema_migrations as mig
+
+        tree = ast.parse(textwrap.dedent(inspect.getsource(mig._harness_and_device_search_indexes)))
+        imports = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        self.assertEqual(imports, [])
+
+        # Also check _SQL_WS covers every Unicode whitespace character Python's str.strip() trims.
+        py_ws = "".join(chr(c) for c in range(0x110000) if chr(c).isspace())
+        expected_sql_ws = "E'" + "".join(f"\\u{ord(c):04x}" for c in py_ws) + "'"
+        self.assertEqual(harness_catalog._SQL_WS, expected_sql_ws)
+
+        statements: list[str] = []
+
+        class _FakeResult:
+            def fetchone(self) -> dict[str, str]:
+                return {"relation": "present"}
+
+        class _FakeConn:
+            def execute(self, sql: str, params: tuple = ()) -> _FakeResult:
+                statements.append(sql)
+                return _FakeResult()
+
+        mig._harness_and_device_search_indexes(_FakeConn())
+        joined = "\n".join(statements)
+        self.assertIn("CREATE OR REPLACE FUNCTION prism_extra_field", joined)
+        self.assertIn(harness_catalog.role_expr("extra_fields"), joined)
+        self.assertIn(harness_catalog.has_role("extra_fields"), joined)
+        self.assertIn(harness_catalog.family_index_expr("extra_fields"), joined)
+
 
 @unittest.skipUnless(POSTGRES_URL, "TEST_POSTGRES_URL is required for harness part tests")
 class HarnessCatalogStoreTest(unittest.TestCase):
@@ -275,6 +308,82 @@ class HarnessCatalogStoreTest(unittest.TestCase):
         # Literal substring matching: '%' and '_' in query do not act as SQL wildcards.
         self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}%")["items"], [])
         self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}_")["items"], [])
+
+    def test_contact_family_trims_unicode_whitespace_like_python_strip(self) -> None:
+        base = f"MF {self.tag}"
+        housing = self._part("WSH", role="housing", contact_family=base)
+        contacts = [
+            self._part("WS1", role="contact", contact_family=f"{base}\u00a0"),
+            self._part("WS2", role="contact", contact_family=f"\t{base}\n"),
+            self._part("WS3", role="contact", contact_family=f"{base}\u2003"),
+        ]
+        goes = {i["componentId"] for i in self.relations.harness_part(housing)["goesWith"]}
+        self.assertEqual(goes, set(contacts))
+        page = self.relations.search_harness_parts(query=self.tag, family=base)
+        self.assertEqual({i["componentId"] for i in page["items"]}, {housing, *contacts})
+        self.assertEqual(sum(f.casefold() == base.casefold() for f in page["families"]), 1)
+
+    def test_text_search_uses_full_unicode_casefold(self) -> None:
+        c_mu = self.service.create_manual_component(
+            value="MU", description=f"5 \u00b5m plating {self.tag}", datasheet="", manufacturer="Acme",
+            manufacturer_part_number=f"{self.tag}-MU", extra_fields={"harness_role": "contact"}, actor=AUTHOR,
+        )
+        c_ss = self.service.create_manual_component(
+            value="SS", description=f"Gro\u00dfe Buchse {self.tag}", datasheet="", manufacturer="Acme",
+            manufacturer_part_number=f"{self.tag}-SS", extra_fields={"harness_role": "housing"}, actor=AUTHOR,
+        )
+        self.made.extend([str(c_mu["id"]), str(c_ss["id"])])
+        self.assertIn(str(c_mu["id"]), {i["componentId"] for i in self.relations.search_harness_parts(query="\u03bcm")["items"]})
+        self.assertIn(str(c_ss["id"]), {i["componentId"] for i in self.relations.search_harness_parts(query="grosse")["items"]})
+
+    def test_malformed_extra_fields_do_not_break_queries_and_long_family_saves(self) -> None:
+        # A long incompressible contact family (> 2,704 bytes) saves and searches cleanly.
+        import hashlib
+        long_family = f"{self.tag}-" + "".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(70))
+        self.assertGreater(len(long_family), 2_200)
+        created_revs: list[str] = []
+        try:
+            long_housing = self._part("LFH", role="housing", contact_family=long_family)
+            long_contact = self._part("LFC", role="contact", contact_family=long_family)
+            created_revs.extend([
+                self.service.get_component(long_housing)["revision_id"],
+                self.service.get_component(long_contact)["revision_id"],
+            ])
+            self.assertEqual(
+                {i["componentId"] for i in self.relations.search_harness_parts(family=long_family)["items"]},
+                {long_housing, long_contact},
+            )
+            self.assertEqual([i["componentId"] for i in self.relations.harness_part(long_housing)["goesWith"]], [long_contact])
+
+            # Corrupt extra_fields rows (truncated JSON, \u0000, lone surrogate, NaN) never break queries or index reads.
+            bad_payloads = (
+                '{"harness_role": "contact"',
+                '{"harness_role": "contact", "x": "\\u0000"}',
+                '{"harness_role": "contact", "x": "\\ud800"}',
+                '{"harness_role": "contact", "x": NaN}',
+            )
+            for idx, raw in enumerate(bad_payloads):
+                cid = self._part(f"BAD{idx}")
+                rev_id = self.service.get_component(cid)["revision_id"]
+                created_revs.append(rev_id)
+                with self.service.connection() as conn:
+                    conn.execute("SET LOCAL prism.catalog_migration = 'on'")
+                    conn.execute("UPDATE component_revisions SET extra_fields = %s WHERE id = %s", (raw, rev_id))
+                    conn.commit()
+            # Every query using has_role / family_expr must still succeed cleanly.
+            self.relations.search_harness_parts(query=self.tag)
+            self.service.list_components(query=self.tag, hide_harness_parts=True)
+            self.service.release_queue_summary()
+        finally:
+            # Keep the shared test DB clean so legacy baseline-upgrade tests can re-run step 0.
+            if created_revs:
+                with self.service.connection() as conn:
+                    conn.execute("SET LOCAL prism.catalog_migration = 'on'")
+                    conn.execute(
+                        "UPDATE component_revisions SET extra_fields = '{}', search_document = '' WHERE id = ANY(%s)",
+                        (created_revs,),
+                    )
+                    conn.commit()
 
 
 if __name__ == "__main__":
