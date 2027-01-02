@@ -44,6 +44,8 @@ _TIP_CACHE_SIZE = 256
 _FULL_COMMIT = 40
 #: How long a board's tall parts are kept: a missing 3D model may be exported again for the same commit.
 _TALL_TTL_SECONDS = 300.0
+#: Shorter negative cache for non-retryable 3D-parts read errors.
+_TALL_FAILURE_TTL_SECONDS = 30.0
 
 BoardPaths = tuple[Path, Path]
 
@@ -176,16 +178,17 @@ def load_parts_model(project_id: str, commit: str) -> Path | None:
 class _Gathering:
     """The sources of one request, read once each and as one caller may see them."""
 
-    def __init__(self, engine: "Engine", role: Role, *, tall: bool = False) -> None:
+    def __init__(self, engine: "Engine", role: Role, *, tall: bool = False, reader: Reader | None = None) -> None:
         self._engine = engine
         #: Whether the boards come with their tall parts, and whether those of every board are known.
         self._tall = tall
         self.settled = True
-        self.reader: Reader = engine.reader(role)
+        self.reader: Reader = reader if reader is not None else engine.reader(role)
         self.boards: dict[str, dict[str, Any]] = {}
         self.paths: dict[str, BoardPaths] = {}
         self.mpns: set[str] = set()
         self._revisions: dict[tuple[str, int], dict[str, Any] | None] = {}
+        self._tree_preloaded: set[tuple[str, int]] = set()
 
     def board(self, project_id: str, commit: str) -> dict[str, Any]:
         key = f"{project_id}@{commit}"
@@ -231,6 +234,11 @@ class _Gathering:
             self._revisions[key] = self._engine.read_revision(system_id, number)
         return self._revisions[key]
 
+    def preload_revisions(self, pairs: Iterable[tuple[str, int]]) -> None:
+        missing = sorted({pair for pair in pairs if pair not in self._revisions})
+        if missing:
+            self._revisions.update(self._engine.read_revisions(missing))
+
     def revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         """An exported revision as the engine's ``SystemRevision``; its ports from boards the caller cannot
         see keep their names and lose their pins, and the boards lose their size."""
@@ -239,16 +247,20 @@ class _Gathering:
         stored = self.stored(system_id, number)
         if stored is None:
             return None
+        inner_occs = stored["view"].get("occurrences") or []
+        if (system_id, number) not in self._tree_preloaded:
+            self._tree_preloaded.add((system_id, number))
+            self.preload_tree(inner_occs)
         exports = []
         for export in stored["view"].get("exports") or []:
             port = {k: export.get(k) for k in ("id", "name", "end", "pins", "connector", "path")}
             port["path"] = list(port["path"] or [])
             exports.append({**port, "pins": [], "connector": None}
                            if self._hidden(stored["view"], export.get("end") or {}) else port)
-        shown = {o["id"] for o in stored["view"].get("occurrences") or [] if self.sees_all([o])}
+        shown = {o["id"] for o in inner_occs if self._sees_all_loaded([o])}
         shown |= {b["id"] for b in stored.get("bodies") or []}
         boards = {o["id"]: {"board": o["name"], **self._tall_parts(o["source"]["projectId"], o["source"]["commit"])}
-                  for o in stored["view"].get("occurrences") or [] if o["kind"] == "board" and o["id"] in shown}
+                  for o in inner_occs if o["kind"] == "board" and o["id"] in shown}
         places = [{**_present(place, ("translationMm", "rotation")),
                    **({**_present(place, ("boundsMm",)), **boards.get(place["id"], {})} if place["id"] in shown else {})}
                   for place in stored["view"].get("places") or []]
@@ -270,8 +282,8 @@ class _Gathering:
     def unseen(self, occurrences: Iterable[Mapping[str, Any]]) -> tuple[Callable[[str, str], bool], set[str]] | None:
         """Which connectors' pins the caller may not see, and the occurrences that hold them; None when they see all."""
         items = list(occurrences)
-        self.preload(items)
-        held = [o for o in items if not self.sees_all([o])]
+        self.preload_tree(items)
+        held = [o for o in items if not self._sees_all_loaded([o])]
         if not held:
             return None
         ids, known = {o["id"] for o in held}, dict[tuple[str, str], bool]()
@@ -286,7 +298,7 @@ class _Gathering:
         return hidden, ids
 
     def preload(self, occurrences: Iterable[Mapping[str, Any]]) -> None:
-        """Batch-fetch folder visibility for all boards and packages reachable from ``occurrences``."""
+        """Batch-fetch folder visibility for all boards and packages directly in ``occurrences``."""
         boards: set[str] = set()
         systems: set[str] = set()
         for occ in occurrences:
@@ -298,11 +310,48 @@ class _Gathering:
         if boards or systems:
             self.reader.preload(boards, systems)
 
-    def sees_all(self, occurrences: Iterable[Mapping[str, Any]]) -> bool:
-        """Whether the caller may see every board under ``occurrences``, at any depth."""
-        items = list(occurrences)
-        self.preload(items)
-        for occ in items:
+    def preload_tree(self, occurrences: Iterable[Mapping[str, Any]]) -> tuple[set[str], set[str]]:
+        """Breadth-first batch preload of folder visibility and stored revisions across nested packages."""
+        boards: set[str] = set()
+        systems: set[str] = set()
+        seen_revs: set[tuple[str, int]] = set()
+        waiting = list(occurrences)
+        while waiting:
+            chunk = waiting
+            waiting = []
+            chunk_boards: set[str] = set()
+            chunk_systems: set[str] = set()
+            for occ in chunk:
+                source = occ.get("source") or {}
+                if occ.get("kind") == "board" and source.get("projectId"):
+                    chunk_boards.add(str(source["projectId"]))
+                elif occ.get("kind") == "package" and source.get("systemId"):
+                    chunk_systems.add(str(source["systemId"]))
+            boards |= chunk_boards
+            systems |= chunk_systems
+            if chunk_boards or chunk_systems:
+                self.reader.preload(chunk_boards, chunk_systems)
+            level_revs: list[tuple[str, int]] = []
+            for occ in chunk:
+                source = occ.get("source") or {}
+                if occ.get("kind") == "package" and source.get("systemId"):
+                    sid = str(source["systemId"])
+                    rev = int(source.get("revision") or 0)
+                    key = (sid, rev)
+                    if self.reader.system(sid) and key not in seen_revs:
+                        seen_revs.add(key)
+                        level_revs.append(key)
+            if level_revs:
+                self.preload_revisions(level_revs)
+                for key in level_revs:
+                    self._tree_preloaded.add(key)
+                    inner = self._revisions.get(key)
+                    if inner is not None:
+                        waiting.extend(inner["view"].get("occurrences") or [])
+        return boards, systems
+
+    def _sees_all_loaded(self, occurrences: Iterable[Mapping[str, Any]]) -> bool:
+        for occ in occurrences:
             source = occ["source"]
             if occ["kind"] == "board" and not self.reader.board(source["projectId"]):
                 return False
@@ -310,9 +359,15 @@ class _Gathering:
                 if not self.reader.system(source["systemId"]):
                     return False
                 inner = self.stored(source["systemId"], int(source["revision"]))
-                if inner is not None and not self.sees_all(inner["view"].get("occurrences") or []):
+                if inner is not None and not self._sees_all_loaded(inner["view"].get("occurrences") or []):
                     return False
         return True
+
+    def sees_all(self, occurrences: Iterable[Mapping[str, Any]]) -> bool:
+        """Whether the caller may see every board under ``occurrences``, at any depth."""
+        items = list(occurrences)
+        self.preload_tree(items)
+        return self._sees_all_loaded(items)
 
 
 class Engine:
@@ -341,6 +396,12 @@ class Engine:
         self._view_cache: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
         self._view_cache_lock = threading.Lock()
 
+    def _keep_tall(self, key: tuple[str, str], found: list[dict[str, Any]], ttl: float) -> None:
+        with self._tall_lock:
+            self._tall_kept[key] = (time.monotonic() + ttl, found)
+            while len(self._tall_kept) > BOARD_CACHE_SIZE:
+                self._tall_kept.popitem(last=False)
+
     def tall_parts(self, project_id: str, commit: str) -> list[dict[str, Any]] | None:
         """The parts a harness has to go round on a board, or None while its 3D parts are not there yet."""
         key = (project_id, commit)
@@ -354,15 +415,19 @@ class Engine:
             found = [] if model is None else self.worker.tall_parts(model)
         except DesignDataPending:
             return None
-        except (LookupError, ValueError, OSError, errors.DomainError, bundle_cli.CliUnavailable, bundle_cli.CliFailure):
+        except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as failure:
+            log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
+            if isinstance(failure, bundle_cli.CliFailure) and not failure.retryable and len(commit) == _FULL_COMMIT:
+                self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
+            return []
+        except (LookupError, ValueError, OSError, errors.DomainError):
             # Without them a harness is only kept off the board itself.
             log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
+            if len(commit) == _FULL_COMMIT:
+                self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
             return []
-        if model is not None and len(commit) == _FULL_COMMIT:
-            with self._tall_lock:
-                self._tall_kept[key] = (time.monotonic() + _TALL_TTL_SECONDS, found)
-                while len(self._tall_kept) > BOARD_CACHE_SIZE:
-                    self._tall_kept.popitem(last=False)
+        if len(commit) == _FULL_COMMIT:
+            self._keep_tall(key, found, _TALL_TTL_SECONDS)
         return found
 
     def invalidate_view_cache(self, system_id: str | None = None) -> None:
@@ -373,42 +438,16 @@ class Engine:
             for key in [k for k in self._view_cache if k[0] == system_id]:
                 self._view_cache.pop(key, None)
 
-    def _visibility_key(self, occurrences: Iterable[Mapping[str, Any]], role: Role) -> tuple[Any, ...]:
+    def _visibility_key(self, occurrences: Iterable[Mapping[str, Any]], role: Role, *,
+                        reader: Reader | None = None) -> tuple[Any, ...]:
         """Compute the live visibility key for ``role`` across ``occurrences`` and nested packages."""
         if role == "admin":
             return ("admin",)
-        reader = self.reader(role)
-        boards: set[str] = set()
-        systems: set[str] = set()
-        seen_revs: set[tuple[str, int]] = set()
-        waiting = list(occurrences)
-        while waiting:
-            chunk = waiting
-            waiting = []
-            chunk_boards: set[str] = set()
-            chunk_systems: set[str] = set()
-            for occ in chunk:
-                source = occ.get("source") or {}
-                if occ.get("kind") == "board" and source.get("projectId"):
-                    chunk_boards.add(str(source["projectId"]))
-                elif occ.get("kind") == "package" and source.get("systemId"):
-                    chunk_systems.add(str(source["systemId"]))
-            boards |= chunk_boards
-            systems |= chunk_systems
-            reader.preload(chunk_boards, chunk_systems)
-            for occ in chunk:
-                source = occ.get("source") or {}
-                if occ.get("kind") == "package" and source.get("systemId"):
-                    sid = str(source["systemId"])
-                    rev = int(source.get("revision") or 0)
-                    if reader.system(sid) and (sid, rev) not in seen_revs:
-                        seen_revs.add((sid, rev))
-                        inner = self.read_revision(sid, rev)
-                        if inner is not None:
-                            waiting.extend(inner["view"].get("occurrences") or [])
+        gathering = _Gathering(self, role, reader=reader)
+        boards, systems = gathering.preload_tree(occurrences)
         return (
-            tuple(sorted((pid, reader.board(pid)) for pid in boards)),
-            tuple(sorted((sid, reader.system(sid)) for sid in systems)),
+            tuple(sorted((pid, gathering.reader.board(pid)) for pid in boards)),
+            tuple(sorted((sid, gathering.reader.system(sid)) for sid in systems)),
         )
 
     def reader(self, role: Role) -> Reader:
@@ -416,50 +455,99 @@ class Engine:
 
     # -- stored revisions
 
+    def read_revisions(self, pairs: Iterable[tuple[str, int]]) -> dict[tuple[str, int], dict[str, Any] | None]:
+        """Batch-fetch exported revisions, shared between callers: read them, never change them."""
+        wanted = sorted(set(pairs))
+        if not wanted:
+            return {}
+        results: dict[tuple[str, int], dict[str, Any] | None] = {}
+        missing: list[tuple[str, int]] = []
+        with self._revisions_lock:
+            for key in wanted:
+                if key in self._kept_revisions:
+                    self._kept_revisions.move_to_end(key)
+                    results[key] = self._kept_revisions[key]
+                else:
+                    missing.append(key)
+        if missing:
+            loaded = self._load_revisions(missing)
+            with self._revisions_lock:
+                for key in missing:
+                    found = loaded.get(key)
+                    results[key] = found
+                    if found is not None:
+                        self._kept_revisions[key] = found
+                        while len(self._kept_revisions) > REVISION_CACHE_SIZE:
+                            self._kept_revisions.popitem(last=False)
+        return results
+
     def read_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
         """An exported revision, shared between callers: read it, never change it."""
-        key = (system_id, number)
-        with self._revisions_lock:
-            if key in self._kept_revisions:
-                self._kept_revisions.move_to_end(key)
-                return self._kept_revisions[key]
-        found = self._load_revision(system_id, number)
-        if found is not None:
-            with self._revisions_lock:
-                self._kept_revisions[key] = found
-                while len(self._kept_revisions) > REVISION_CACHE_SIZE:
-                    self._kept_revisions.popitem(last=False)
-        return found
+        return self.read_revisions([(system_id, number)])[(system_id, number)]
 
-    def _load_revision(self, system_id: str, number: int) -> dict[str, Any] | None:
+    def _load_revisions(self, pairs: list[tuple[str, int]]) -> dict[tuple[str, int], dict[str, Any]]:
+        system_ids = [sid for sid, _ in pairs]
+        numbers = [num for _, num in pairs]
         with self._connect() as conn:
-            row = conn.execute("SELECT view, contains, document -> 'bodies' AS bodies,"
-                               " document -> 'assemblyParts' AS parts FROM ws_system_revisions WHERE system_id = %s AND number = %s",
-                               (system_id, number)).fetchone()
-        return None if row is None else {"view": dict(row["view"]), "contains": list(row["contains"]),
-                                          "bodies": list(row["bodies"] or []), "parts": dict(row["parts"] or {})}
+            rows = conn.execute(
+                "SELECT r.system_id, r.number, r.view, r.contains, r.document -> 'bodies' AS bodies,"
+                " r.document -> 'assemblyParts' AS parts FROM ws_system_revisions r"
+                " JOIN unnest(%s::text[], %s::int[]) AS t(system_id, number)"
+                " ON r.system_id = t.system_id AND r.number = t.number",
+                (system_ids, numbers),
+            ).fetchall()
+        return {
+            (str(row["system_id"]), int(row["number"])): {
+                "view": dict(row["view"]), "contains": list(row["contains"]),
+                "bodies": list(row["bodies"] or []), "parts": dict(row["parts"] or {}),
+            }
+            for row in rows
+        }
 
-    def _latest_revision(self, system_id: str) -> int | None:
+    def _latest_revisions(self, system_ids: Iterable[str]) -> dict[str, int]:
+        ids = sorted(set(system_ids))
+        if not ids:
+            return {}
         with self._connect() as conn:
-            row = conn.execute("SELECT max(number) AS latest FROM ws_system_revisions WHERE system_id = %s",
-                               (system_id,)).fetchone()
-        return None if row["latest"] is None else int(row["latest"])
+            rows = conn.execute(
+                "SELECT system_id, max(number) AS latest FROM ws_system_revisions"
+                " WHERE system_id = ANY(%s) GROUP BY system_id",
+                (ids,),
+            ).fetchall()
+        return {str(row["system_id"]): int(row["latest"]) for row in rows if row["latest"] is not None}
 
     # -- sources
 
     def _gather(self, occurrences: list[dict[str, Any]], role: Role, *,
                 harness: set[str] | None = None, candidates: bool = False, newer: bool = False,
-                tall: bool = False) -> tuple[dict[str, Any], _Gathering]:
+                tall: bool = False, latest_revisions: bool = False,
+                reader: Reader | None = None) -> tuple[dict[str, Any], _Gathering]:
         """Everything the engine reads for ``occurrences``. With ``newer``, also which followed boards have a newer
         commit, and with ``candidates`` each newer source: a followed board's tip, a device's latest released
         revision, a package's latest revision. ``harness`` is ``harness_parts``, and ``tall`` asks for the parts a harness
         has to go round."""
-        gathering = _Gathering(self, role, tall=tall)
-        gathering.preload(occurrences)
+        gathering = _Gathering(self, role, tall=tall, reader=reader)
+        gathering.preload_tree(occurrences)
         tips: dict[str, str] = {}
         branch_tips: dict[str, str | None] = {}
         revisions: dict[str, dict[str, Any]] = {}
         latest: dict[str, int] = {}
+        if latest_revisions or candidates:
+            package_sids = sorted({
+                str(occ["source"]["systemId"]) for occ in occurrences
+                if occ["kind"] == "package" and gathering.reader.system(str(occ["source"]["systemId"]))
+            })
+            latest = self._latest_revisions(package_sids)
+            if candidates and latest:
+                candidate_pairs = [(sid, num) for sid, num in latest.items()]
+                gathering.preload_revisions(candidate_pairs)
+                candidate_occs = [
+                    o for pair in candidate_pairs
+                    for stored in [gathering.stored(*pair)] if stored is not None
+                    for o in stored["view"].get("occurrences") or []
+                ]
+                if candidate_occs:
+                    gathering.preload_tree(candidate_occs)
         for occ in occurrences:
             source = occ["source"]
             if occ["kind"] == "board":
@@ -475,15 +563,15 @@ class Engine:
                             gathering.board(project_id, tip)
             elif occ["kind"] == "package":
                 system_id, numbers = source["systemId"], [int(source["revision"])]
-                newest = self._latest_revision(system_id) if gathering.reader.system(system_id) else None
-                if newest is not None:
-                    latest[system_id] = newest
-                    if candidates:
-                        numbers.append(newest)
+                newest = latest.get(system_id)
+                if candidates and newest is not None and newest not in numbers:
+                    numbers.append(newest)
                 for number in numbers:
-                    found = gathering.revision(system_id, number)
-                    if found is not None:
-                        revisions[f"{system_id}@{number}"] = found
+                    rev_key = f"{system_id}@{number}"
+                    if rev_key not in revisions:
+                        found = gathering.revision(system_id, number)
+                        if found is not None:
+                            revisions[rev_key] = found
         catalog = catalog_facts(self._catalog(occurrences, sorted(gathering.mpns), harness, candidates))
         return {"boards": gathering.boards, "revisions": revisions, "catalog": catalog, "tips": tips,
                 "latestRevisions": latest}, gathering
@@ -539,7 +627,8 @@ class Engine:
             raise EngineUnavailable("The system engine stopped; try again") from failure
 
     def apply(self, document: Mapping[str, Any], ops: list[Any], *, actor: str, now: str, role: Role,
-              nesting: Mapping[str, Any], connecting: Mapping[str, Any] | None) -> dict[str, Any]:
+              nesting: Mapping[str, Any], connecting: Mapping[str, Any] | None,
+              reader: Reader | None = None) -> dict[str, Any]:
         """The document after every op, in order; raises :class:`OpRefused` for the first that cannot be applied.
 
         ``nesting`` refuses a package that would make the system contain itself. ``connecting``
@@ -548,7 +637,9 @@ class Engine:
                                      "now": now, "nesting": dict(nesting)}
         paths = None
         if connecting is not None:
-            operation["sources"], gathering = self._gather(connecting["occurrences"], role, harness=connecting["harness"], newer=connecting["newer"])
+            operation["sources"], gathering = self._gather(
+                connecting["occurrences"], role, harness=connecting["harness"], newer=connecting["newer"],
+                latest_revisions=connecting["newer"], reader=reader)
             paths = gathering.paths
         result = self._ask(operation, paths)
         if result["kind"] == "refused":
@@ -557,13 +648,14 @@ class Engine:
 
     def view(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
              baseline: Mapping[str, Any] | None = None, system_id: str | None = None,
-             etag: str | None = None) -> dict[str, Any]:
+             etag: str | None = None, reader: Reader | None = None) -> dict[str, Any]:
         """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
         wanted = {k: v for k, v in (filter or {}).items() if v}
         occurrences = [*(document.get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
+        shared = reader if reader is not None else self.reader(role)
         cache_key: tuple[Any, ...] | None = None
         if self._view_cache_ttl > 0 and baseline is None and system_id and etag:
-            vis_key = self._visibility_key(occurrences, role)
+            vis_key = self._visibility_key(occurrences, role, reader=shared)
             filter_key = tuple(sorted(wanted.items()))
             cache_key = (system_id, etag, vis_key, filter_key)
             now = time.monotonic()
@@ -574,7 +666,7 @@ class Engine:
                     return cached[1]
         named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
         sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True,
-                                          tall=bool(document.get("harnesses")))
+                                          tall=bool(document.get("harnesses")), latest_revisions=True, reader=shared)
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
         if baseline is not None:
             operation["baseline"] = _text(baseline)
@@ -582,6 +674,8 @@ class Engine:
             operation["filter"] = wanted
         result = self._ask(operation, gathering.paths)
         view = dict(result["view"])
+        if not gathering.settled:
+            view["status"] = "pending"
         view["retryAfterSeconds"] = _retry_after(view["status"])
         if "delta" in result:
             view["delta"] = result["delta"]
@@ -592,32 +686,35 @@ class Engine:
                     self._view_cache.popitem(last=False)
         return view
 
-    def changes(self, document: Mapping[str, Any], *, role: Role, occurrence: str | None = None) -> list[dict[str, Any]]:
+    def changes(self, document: Mapping[str, Any], *, role: Role, occurrence: str | None = None,
+                reader: Reader | None = None) -> list[dict[str, Any]]:
         """The available change of each occurrence, or of one."""
         sources, gathering = self._gather(document.get("occurrences") or [], role, harness=harness_parts(document),
-                                          candidates=True)
+                                          candidates=True, latest_revisions=True, reader=reader)
         operation: dict[str, Any] = {"kind": "changes", "document": _text(document), "sources": sources}
         if occurrence:
             operation["occurrence"] = occurrence
         return self._ask(operation, gathering.paths)["changes"]
 
-    def _follow(self, document: Mapping[str, Any], role: Role, operation: dict[str, Any]) -> dict[str, Any]:
+    def _follow(self, document: Mapping[str, Any], role: Role, operation: dict[str, Any], *,
+                reader: Reader | None = None) -> dict[str, Any]:
         occurrences = document.get("occurrences") or []
-        sources, gathering = self._gather(occurrences, role)
+        sources, gathering = self._gather(occurrences, role, reader=reader)
         packages = self._packages(gathering, occurrences)
         return self._ask({**operation, "document": _text(document), "sources": sources, "packages": packages},
                          gathering.paths)
 
     def trace(self, document: Mapping[str, Any], start: Mapping[str, Any], *, role: Role,
-              through: Iterable[str] = ()) -> dict[str, Any] | None:
+              through: Iterable[str] = (), reader: Reader | None = None) -> dict[str, Any] | None:
         """Everything a net or pin reaches, packages included, or None when the caller sees no such net."""
         found = self._follow(document, role, {"kind": "trace", "start": _present(start, ("at", "net", "conn", "pin", "item")),
-                                              "through": list(through)})["trace"]
+                                              "through": list(through)}, reader=reader)["trace"]
         return None if found is None else {**found, "retryAfterSeconds": _retry_after(found["status"])}
 
-    def nets(self, document: Mapping[str, Any], query: str, *, role: Role, limit: int) -> dict[str, Any]:
+    def nets(self, document: Mapping[str, Any], query: str, *, role: Role, limit: int,
+             reader: Reader | None = None) -> dict[str, Any]:
         """The nets with a name, or a pin, that matches ``query``."""
-        found = self._follow(document, role, {"kind": "nets", "query": query, "limit": limit})
+        found = self._follow(document, role, {"kind": "nets", "query": query, "limit": limit}, reader=reader)
         return {"status": found["status"], "retryAfterSeconds": _retry_after(found["status"]), "nets": found["nets"],
                 "total": found["total"]}
 
@@ -631,12 +728,13 @@ class Engine:
         found = self._ask({"kind": "assembly", "document": _text(document), "placements": _text(placements)})
         return {"parts": found["parts"], "added": found["added"]}
 
-    def revision(self, document: Mapping[str, Any], system_id: str, *, role: Role) -> dict[str, Any]:
+    def revision(self, document: Mapping[str, Any], system_id: str, *, role: Role,
+                 reader: Reader | None = None) -> dict[str, Any]:
         """What exporting ``document`` would freeze: its whole ``view``, the systems it ``contains`` at any depth,
         and the ``blockers``. Someone who cannot see a board cannot export: the revision would lack it."""
         occurrences = document.get("occurrences") or []
         sources, gathering = self._gather(occurrences, role, harness=harness_parts(document),
-                                          tall=bool(document.get("harnesses")))
+                                          tall=bool(document.get("harnesses")), latest_revisions=True, reader=reader)
         result = self._ask({"kind": "revision", "document": _text(document), "sources": sources,
                             "systemId": system_id}, gathering.paths)
         blockers = list(result["blockers"])
@@ -647,11 +745,13 @@ class Engine:
             blockers.append({"reason": "restricted", "detail": "it holds a board you do not have access to"})
         return {"view": result["view"], "contains": result["contains"], "blockers": blockers}
 
-    def sees_all(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role) -> bool:
-        return _Gathering(self, role).sees_all(occurrences)
+    def sees_all(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role,
+                 reader: Reader | None = None) -> bool:
+        return _Gathering(self, role, reader=reader).sees_all(occurrences)
 
-    def unseen(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role) -> tuple[Callable[[str, str], bool], set[str]] | None:
-        return _Gathering(self, role).unseen(occurrences)
+    def unseen(self, occurrences: Iterable[Mapping[str, Any]], *, role: Role,
+               reader: Reader | None = None) -> tuple[Callable[[str, str], bool], set[str]] | None:
+        return _Gathering(self, role, reader=reader).unseen(occurrences)
 
     def parts(self, document: Mapping[str, Any], occurrence_id: str, *, role: Role) -> dict[str, Any]:
         """Every component with pins on a placed board, in the board's order. Naming one in a mate, link,

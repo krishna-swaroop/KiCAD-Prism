@@ -345,8 +345,10 @@ def get_system_view(
         default=None, description="Only findings of this severity or worse."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    view = _engine_service().view(system["document"], role=user.role, system_id=system_id, etag=system["etag"], filter={
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    view = engine.view(system["document"], role=user.role, system_id=system_id, etag=system["etag"], reader=reader, filter={
         "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
     _retry(response, view)
     # Sent as it is: a stack's view is a megabyte, and copying it through the model takes longer than deriving it.
@@ -364,8 +366,10 @@ def search_system_nets(
 ):
     """Finds a net by its name on any board, packages included, or by a wire or patch connector pin (`PC1 12`) that carries
     it. Nets that only share a name are listed apart."""
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = _engine_service().nets(system["document"], q, role=user.role, limit=limit)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = engine.nets(system["document"], q, role=user.role, limit=limit, reader=reader)
     _retry(response, found)
     return {"systemId": system_id, **found}
 
@@ -387,9 +391,11 @@ def trace_system_net(
     unless ``through`` names it."""
     if item is None and (not at or (net is None and (conn is None or pin is None))):
         raise errors.Invalid("Name a board with a net or a connector and pin, or a wire")
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
-                                    role=user.role, through=through)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = engine.trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
+                         role=user.role, through=through, reader=reader)
     if found is None:
         raise errors.NotFound("This system has no such net", code="system_net_not_found")
     _retry(response, found)
@@ -403,8 +409,10 @@ def get_system_changes(
     occurrence: str | None = Query(default=None, description="Only this occurrence's change."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    changes = _engine_service().changes(system["document"], role=user.role, occurrence=occurrence)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    changes = engine.changes(system["document"], role=user.role, occurrence=occurrence, reader=reader)
     return {"systemId": system_id, "etag": system["etag"], "changes": changes}
 
 
@@ -850,13 +858,15 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
 def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, str, str, str]:
     """The system, then the document, view, whether some of it is hidden, label and date of a revision or the working copy, and
     what its files are named for."""
-    system = _store.read(role, system_id, engine=_engine_service())
+    engine = _engine_service()
+    reader = engine.reader(role)
+    system = _store.read(role, system_id, engine=engine, reader=reader)
     if revision is None:
         document, label, date = system["document"], "", system["updatedAt"]
-        view = _engine_service().view(document, role=role)
-        partial = not _engine_service().sees_all(document.get("occurrences") or [], role=role)
+        view = engine.view(document, role=role, system_id=system_id, etag=system["etag"], reader=reader)
+        partial = not engine.sees_all(document.get("occurrences") or [], role=role, reader=reader)
     else:
-        found = _store.revision(role, system_id, revision, engine=_engine_service())
+        found = _store.revision(role, system_id, revision, engine=engine)
         document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
     # Two drafts of one day are not the same draft.
     date = date[:10] if revision is not None else f"{date[:10]} {date[11:16]} UTC"
