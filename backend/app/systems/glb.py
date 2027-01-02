@@ -6,6 +6,7 @@ one, so what is sent to it is a single node with one primitive per colour.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from typing import Any, Iterator, Mapping, Sequence
 
@@ -45,6 +46,15 @@ def _local(node: Mapping[str, Any]) -> np.ndarray:
                             [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * (node.get("scale") or (1, 1, 1))
     out[:3, 3] = node.get("translation") or (0, 0, 0)
     return out
+
+
+@contextlib.contextmanager
+def _damaged() -> Iterator[None]:
+    """Turn any structural or type error while reading a GLB into :class:`UnreadableModel`."""
+    try:
+        yield
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError) as failure:
+        raise UnreadableModel("This GLB is damaged") from failure
 
 
 def _nonneg_int(value: Any) -> int:
@@ -117,7 +127,10 @@ class Model:
         if "material" not in primitive:
             return _GREY
         look = self._json["materials"][primitive["material"]].get("pbrMetallicRoughness") or {}
-        return tuple(round(float(v), 3) for v in look.get("baseColorFactor") or (1, 1, 1, 1))
+        factor = look.get("baseColorFactor") or (1, 1, 1, 1)
+        if len(factor) != 4:
+            raise ValueError("baseColorFactor must have four channels")
+        return tuple(round(float(v), 3) for v in factor)
 
     def _placed(self) -> dict[int, list[np.ndarray]]:
         """Every mesh's world matrices."""
@@ -145,7 +158,7 @@ class Model:
             raise UnreadableModel(f"This model has over {MAX_POINTS // 10**6} million points")
 
     def positions(self, to: Sequence[float]) -> Iterator[np.ndarray]:
-        """Each placed primitive's transformed positions without reading index buffers or materials."""
+        """Each placed primitive's transformed positions, validating index accessors without building face arrays."""
         after, placed = _matrix(to), self._placed()
         self._check_points(placed)
         for mesh, places in placed.items():
@@ -153,6 +166,8 @@ class Model:
             for primitive in self._json["meshes"][mesh]["primitives"]:
                 if primitive.get("mode", 4) != 4:
                     continue
+                if "indices" in primitive:
+                    self._accessor(primitive["indices"])
                 points = self._accessor(primitive["attributes"]["POSITION"]).astype(np.float64)
                 for world in worlds:
                     yield points @ world[:3, :3].T + world[:3, 3]
@@ -178,12 +193,10 @@ class Model:
 def _triangles(data: bytes, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:
     """``Model.triangles`` of a file that may be damaged or empty."""
     empty = True
-    try:
+    with _damaged():
         for part in Model(data).triangles(to):
             empty = False
             yield part
-    except (KeyError, IndexError, TypeError, ValueError) as failure:
-        raise UnreadableModel("This GLB is damaged") from failure
     if empty:
         raise UnreadableModel("This model has no surfaces")
 
@@ -192,13 +205,11 @@ def bounds_mm(data: bytes, to: Sequence[float]) -> dict[str, list[float]]:
     """The model's box in millimetres, its metres through ``to``."""
     low, high = np.full(3, np.inf), np.full(3, -np.inf)
     empty = True
-    try:
+    with _damaged():
         for points in Model(data).positions(to):
             empty = False
             if len(points):
                 low, high = np.minimum(low, points.min(axis=0)), np.maximum(high, points.max(axis=0))
-    except (KeyError, IndexError, TypeError, ValueError) as failure:
-        raise UnreadableModel("This GLB is damaged") from failure
     if empty:
         raise UnreadableModel("This model has no surfaces")
     if not (np.isfinite(low).all() and np.isfinite(high).all()):
@@ -223,17 +234,20 @@ def merged(data: bytes, to: Sequence[float]) -> bytes:
         return len(accessors) - 1
 
     found: dict[tuple[float, ...], list[tuple[np.ndarray, np.ndarray]]] = {}
-    for colour, points, faces in _triangles(data, to):
-        found.setdefault(colour, []).append((points, faces))
-    for colour, parts in found.items():
-        starts = np.cumsum([0, *(len(p) for p, _ in parts[:-1])])
-        points = np.concatenate([p for p, _ in parts]).astype("<f4")
-        faces = np.concatenate([f.astype("<u4") + np.uint32(s) for (_, f), s in zip(parts, starts)]).reshape(-1)
-        at = add(points, 34962, componentType=5126, type="VEC3", min=points.min(axis=0).tolist(), max=points.max(axis=0).tolist())
-        order = add(faces, 34963, componentType=5125, type="SCALAR")
-        primitives.append({"attributes": {"POSITION": at}, "indices": order, "material": len(materials)})
-        materials.append({"pbrMetallicRoughness": {"baseColorFactor": list(colour), "metallicFactor": 0.1, "roughnessFactor": 0.7},
-                          **({"alphaMode": "BLEND"} if colour[3] < 1 else {})})
+    with _damaged():
+        for colour, points, faces in _triangles(data, to):
+            found.setdefault(colour, []).append((points, faces))
+        for colour, parts in found.items():
+            starts = np.cumsum([0, *(len(p) for p, _ in parts[:-1])])
+            points = np.concatenate([p for p, _ in parts]).astype("<f4")
+            if len(points) == 0:
+                raise ValueError("primitive has no points")
+            faces = np.concatenate([f.astype("<u4") + np.uint32(s) for (_, f), s in zip(parts, starts)]).reshape(-1)
+            at = add(points, 34962, componentType=5126, type="VEC3", min=points.min(axis=0).tolist(), max=points.max(axis=0).tolist())
+            order = add(faces, 34963, componentType=5125, type="SCALAR")
+            primitives.append({"attributes": {"POSITION": at}, "indices": order, "material": len(materials)})
+            materials.append({"pbrMetallicRoughness": {"baseColorFactor": list(colour), "metallicFactor": 0.1, "roughnessFactor": 0.7},
+                              **({"alphaMode": "BLEND"} if colour[3] < 1 else {})})
     head = json.dumps({"asset": {"version": "2.0", "generator": "Prism"}, "scene": 0, "scenes": [{"nodes": [0]}],
                        "nodes": [{"mesh": 0, "name": "Parts"}], "meshes": [{"primitives": primitives}], "materials": materials,
                        "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": offset}]},

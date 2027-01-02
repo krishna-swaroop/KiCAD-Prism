@@ -117,13 +117,7 @@ def _device_model_answer(component_id: str, revision_id: str, found: Mapping[str
 
 def device_model(component_id: str, revision_id: str, *, requested_by: str) -> dict[str, Any]:
     """What draws a bought-out device: the STEP file of its catalog entry."""
-    from app.services.component_catalog_service import catalog_service
-
-    found = catalog_service.part_relations.device_model(component_id, revision_id)
-    return _device_model_answer(component_id, revision_id, found, requested_by=requested_by)
-
-
-_default_device_model = device_model
+    return device_models([(component_id, revision_id)], requested_by=requested_by)[(component_id, revision_id)]
 
 
 def device_models(pairs: Iterable[tuple[str, str]], *, requested_by: str) -> dict[tuple[str, str], dict[str, Any]]:
@@ -131,8 +125,6 @@ def device_models(pairs: Iterable[tuple[str, str]], *, requested_by: str) -> dic
     unique = sorted(set(pairs))
     if not unique:
         return {}
-    if device_model is not _default_device_model:
-        return {pair: device_model(*pair, requested_by=requested_by) for pair in unique}
     from app.services.component_catalog_service import catalog_service
 
     found = catalog_service.part_relations.device_models(unique)
@@ -158,13 +150,7 @@ def _mating_model_answer(found: Mapping[str, Any] | None, *, requested_by: str) 
 def mating_model(mpn: str, *, requested_by: str) -> dict[str, Any]:
     """What draws a harness's connector: its catalog part's STEP file, and the matrix that takes that to the part's
     mating frame (:mod:`app.services.catalog.models`)."""
-    from app.services.component_catalog_service import catalog_service
-
-    found = catalog_service.part_relations.mating_model(mpn)
-    return _mating_model_answer(found, requested_by=requested_by)
-
-
-_default_mating_model = mating_model
+    return mating_models([mpn], requested_by=requested_by)[mpn]
 
 
 def mating_models(mpns: Iterable[str], *, requested_by: str) -> dict[str, dict[str, Any]]:
@@ -172,8 +158,6 @@ def mating_models(mpns: Iterable[str], *, requested_by: str) -> dict[str, dict[s
     unique = sorted(set(mpns))
     if not unique:
         return {}
-    if mating_model is not _default_mating_model:
-        return {mpn: mating_model(mpn, requested_by=requested_by) for mpn in unique}
     from app.services.component_catalog_service import catalog_service
 
     found = catalog_service.part_relations.mating_models(unique)

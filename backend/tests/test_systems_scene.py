@@ -45,7 +45,7 @@ class SystemSceneTests(StoreCase):
         self.asked: list[tuple[str, str]] = []
         self.shapes: dict[str, dict] = {}
 
-        self.mating_model = system_scene.mating_model
+        self.mating_models = system_scene.mating_models
 
         def bundle(project: str, commit: str, *, requested_by: str) -> dict:
             self.asked.append((project, commit))
@@ -53,8 +53,8 @@ class SystemSceneTests(StoreCase):
 
         for target, name, value in ((systems_api, "_models", self.models), (systems_api, "_cad_links", CadLinks(self.schema.connection)),
                                     (system_scene, "board_bundle", bundle),
-                                    (system_scene, "device_model", lambda component, revision, *, requested_by: self.shapes[component]),
-                                    (system_scene, "mating_model", lambda mpn, *, requested_by: {"status": "ready", "model": None, "matrixMm": None})):
+                                    (system_scene, "device_models", lambda pairs, *, requested_by: {p: self.shapes[p[0]] for p in pairs}),
+                                    (system_scene, "mating_models", lambda mpns, *, requested_by: {m: {"status": "ready", "model": None, "matrixMm": None} for m in mpns})):
             patcher = patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -169,17 +169,17 @@ class SystemSceneTests(StoreCase):
 
     def test_a_harness_connector_is_drawn_by_its_parts_model_once_that_is_aligned(self) -> None:
         relations = catalog_service.part_relations
-        mating_model = self.mating_model
+        mating_models = self.mating_models
         drawn = {"key": "b" * 64, "bounds": {"minMm": [0, 0, 0], "maxMm": [1, 1, 1]}}
         aligned_doc = {"componentId": "c", "assetId": "s", "name": "plug.step", "glb": drawn,
                        "alignment": {"offsetMm": [1, 2, 3], "rotationDeg": [0, 0, 0], "scale": 1, "updatedBy": "a", "updatedAt": "2026-01-01"}}
         with patch.object(type(catalog_service), "part_relations", relations):
             with patch.object(relations, "mating_models", lambda mpns: {m: None for m in mpns}):
-                self.assertIsNone(mating_model("PLUG-1", requested_by="a")["model"])
+                self.assertIsNone(mating_models(["PLUG-1"], requested_by="a")["PLUG-1"]["model"])
             with patch.object(relations, "mating_models", lambda mpns: {m: aligned_doc if m == "PLUG-1" else None for m in mpns}):
-                found = mating_model("PLUG-1", requested_by="a")
-                self.assertEqual((found["model"]["key"], found["matrixMm"][12:15]), ("b" * 64, [1, 2, 3]))
-                self.assertIsNone(mating_model("OTHER", requested_by="a")["model"])
+                found = mating_models(["PLUG-1", "OTHER"], requested_by="a")
+                self.assertEqual((found["PLUG-1"]["model"]["key"], found["PLUG-1"]["matrixMm"][12:15]), ("b" * 64, [1, 2, 3]))
+                self.assertIsNone(found["OTHER"]["model"])
 
     def test_a_cad_design_reports_places_and_never_changes_the_system(self) -> None:
         client, system = self.client("designer"), self.make(ops=[board("u1", "open")])
@@ -351,4 +351,60 @@ class GlbTests(unittest.TestCase):
                 glb.bounds_mm(bad_glb, glb.IDENTITY)
             with self.assertRaises(glb.UnreadableModel):
                 glb.merged(bad_glb, glb.IDENTITY)
+
+    def test_malformed_glb_structures_and_empty_primitives_raise_unreadable_model(self) -> None:
+        def pack(tree: dict, bin_bytes: bytes = b"") -> bytes:
+            text = json.dumps(tree).encode()
+            text += b" " * (-len(text) % 4)
+            body = struct.pack("<II", len(text), 0x4E4F534A) + text
+            if bin_bytes:
+                body += struct.pack("<II", len(bin_bytes), 0x004E4942) + bin_bytes
+            return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+
+        points = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        bad_both = [
+            pack({"asset": {"version": "2.0"}, "scenes": [1], "nodes": []}),
+            pack({"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [[]]}),
+            pack({
+                "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+                "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+                "accessors": [{"bufferView": 0, "componentType": 5126, "count": 0, "type": "VEC3"}],
+                "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 0}],
+                "buffers": [{"byteLength": 0}],
+            }),
+        ]
+        bad_colour = pack({
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "material": 0}]}],
+            "materials": [{"pbrMetallicRoughness": {"baseColorFactor": [1.0]}}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(points)}],
+            "buffers": [{"byteLength": len(points)}],
+        }, points)
+        for data in bad_both:
+            with self.assertRaises(glb.UnreadableModel):
+                glb.bounds_mm(data, glb.IDENTITY)
+            with self.assertRaises(glb.UnreadableModel):
+                glb.merged(data, glb.IDENTITY)
+        with self.assertRaises(glb.UnreadableModel):
+            glb.merged(bad_colour, glb.IDENTITY)
+
+    def test_broken_index_accessor_is_refused_by_bounds_mm(self) -> None:
+        points = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        tree = {
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 0, "componentType": 5123, "count": 9999, "type": "SCALAR"},
+            ],
+            "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(points)}],
+            "buffers": [{"byteLength": len(points)}],
+        }
+        text = json.dumps(tree).encode()
+        text += b" " * (-len(text) % 4)
+        body = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(points), 0x004E4942) + points
+        data = struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+        with self.assertRaises(glb.UnreadableModel):
+            glb.bounds_mm(data, glb.IDENTITY)
 
