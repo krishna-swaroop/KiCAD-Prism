@@ -11,7 +11,7 @@ import type { SignoffCheck } from "../signoff/signoff-model";
 import { RegulatorEditor } from "../pi/regulator-editor";
 import { joiningKind, withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
-import type { Converter, Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
+import type { Converter, Efficiency, PiAcAnalysis, SetupWarning, SimSetup, Source } from "../types";
 
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
@@ -23,6 +23,7 @@ import { filterItems, PickList, useListKeys } from "./pick-list";
 import { ModelSource, RailCapacitors } from "./rail-capacitors";
 import { dcAnalysis } from "./settings";
 import { factKey, NEED_LABELS, netOf, withSense, type ElementPatch, type TreeElement } from "./power-tree-model";
+import { WarningRow } from "./WarningRow";
 
 type Props = {
     element: TreeElement;
@@ -31,6 +32,7 @@ type Props = {
     candidates: Candidates;
     canEdit: boolean;
     checks: SignoffCheck[];
+    warnings?: SetupWarning[];
     onCheck: (check: SignoffCheck) => void;
     onPatch: (patch: ElementPatch) => void;
     onSolved: (solved: boolean) => void;
@@ -41,7 +43,7 @@ type Props = {
 const TITLES = { source: "Source", rail: "Rail", converter: "Converter", load: "Load" } as const;
 
 /** The selected element: its part, net and rails, then every fact that belongs to it. Floats over the canvas. */
-export function ElementInspector({ element, setup, board, candidates, canEdit, checks, onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
+export function ElementInspector({ element, setup, board, candidates, canEdit, checks, warnings = [], onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
     const rails = setup.rails.map((rail) => ({ id: rail.id, label: `${netLeaf(rail.net.slice(rail.net.indexOf(":") + 1))} · ${rail.voltage_v} V` }));
     // The kind's candidates, those on the element's rail first, then every part or net.
     const partRows = useMemo(() => partItems(element.kind, candidates, board, setup, element), [element, candidates, board, setup]);
@@ -85,6 +87,11 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
                     {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check)} />)}
                 </div>
             )}
+            {warnings.length > 0 && (
+                <ul className="shrink-0 space-y-2 border-b bg-warning/10 px-3 py-2 text-xs" aria-label="Element warnings">
+                    {warnings.map((warning) => <WarningRow key={warning.key} warning={warning} />)}
+                </ul>
+            )}
             {/* Outside the scrolling part, so an open pick list is not clipped. */}
             <div className="relative z-10 shrink-0 space-y-2 p-3">
                 {element.needs.length > 0 && (
@@ -104,7 +111,7 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
                     <>
                         <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
                         <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
-                        <Row label="Type" wide>
+                        <Row label="Type" facts={[factKey("converter", element.id, "kind")]} wide>
                             <Choice<"switching" | "linear"> label="Type" value={element.values.converter_kind ?? "switching"} disabled={!canEdit}
                                 options={[["switching", "Switching (efficiency)"], ["linear", "Linear (passes its current)"]]}
                                 onChange={(converter_kind) => onPatch({ values: { converter_kind } })} />

@@ -54,13 +54,15 @@ type Props = {
     /** What the tree lacks, for the loads nothing judged, and how to open such a fact. */
     report: SetupReadiness | null;
     onFact: (fact: MissingFact) => void;
+    /** Jump back to the power tree to inspect a load's or rail's currents. */
+    onEditCurrent?: (load: LoadRow) => void;
 };
 
 /**
  * One run's results: the board under its toolbar, the loads and what was found
  * beside it, and a drawer of tables and plots below.
  */
-export function ResultsView({ projectId, run, canMutate, onViewer, visible = true, report, onFact }: Props) {
+export function ResultsView({ projectId, run, canMutate, onViewer, visible = true, report, onFact, onEditCurrent }: Props) {
     const [data, setData] = useState<{ result: RunResult; setup: SimSetup } | null>(null);
     const [failed, setFailed] = useState<string | null>(null);
     useEffect(() => {
@@ -169,7 +171,7 @@ export function ResultsView({ projectId, run, canMutate, onViewer, visible = tru
                 </div>
                 <ResizablePanel side="left" storageKey="prism.sim.dc.results-side" defaultWidth={380} minWidth={300} maxWidth={640}
                     aria-label="Loads" className="border-l">
-                    <LoadPanel model={model} setup={data.setup} load={load} warnings={data.result.warnings} report={report} mark={mark} onMark={showMark} onFact={onFact} onFocus={focus} onShow={showFinding}
+                    <LoadPanel model={model} setup={data.setup} load={load} warnings={data.result.warnings} report={report} mark={mark} onMark={showMark} onFact={onFact} onFocus={focus} onShow={showFinding} onEditCurrent={onEditCurrent}
                         onLoad={(id) => {
                             setPicked(id);
                             const next = loads.find((item) => item.id === id);

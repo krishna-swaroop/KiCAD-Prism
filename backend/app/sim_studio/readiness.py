@@ -15,14 +15,16 @@ from typing import Any, Iterable, Iterator, Literal, Mapping, Optional
 from pydantic import Field
 
 from app.services.supply.bom_fields import identity_of as part_identity
-from app.sim_studio import derivation, validation
+from app.sim_studio import derivation, setup_warnings, validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
+from app.sim_studio.copper_connectivity import NetCopper
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import Converter, Load, PiAcAnalysis, Rail, SetupIssue, SimSetup, Source
 from app.sim_studio.pi_validation import DEFAULT_REFERENCE, judged, only_regulated, sites, steps
 from app.sim_studio.power_tree import _is_connector, _prefix
 from app.sim_studio.rail_links import Supplies, joins, unknown
 from app.sim_studio.readiness_facts import Facts, MissingFact, Need, NeededFor, PatchOperation, QuestionId
+from app.sim_studio.setup_warnings import SetupWarning
 from app.sim_studio.supply_currents import Overload, overloads
 from app.sim_studio.tree_names import phrase
 from app.sim_studio.tree_validation import has_heat_path
@@ -77,6 +79,8 @@ class SetupReadiness(Strict):
     unconfirmed: list[str]
     #: Supplies whose loads already draw more than their rating.
     overloads: list[Overload] = Field(default_factory=list)
+    #: Pre-run setup checks that look wrong and can be fixed or confirmed once with a note.
+    warnings: list[SetupWarning] = Field(default_factory=list)
 
     def lacking(self) -> dict[Need, int]:
         """How many facts are missing, by what each is needed for at most."""
@@ -112,6 +116,8 @@ class TreeUpdate(Strict):
     problems: list[str]
     #: Supplies whose loads already draw more than their rating.
     overloads: list[str] = Field(default_factory=list)
+    #: Pre-run setup warnings.
+    warnings: list[str] = Field(default_factory=list)
     #: Facts that could not be entered, by the key they were given at, and why. The others were.
     refused: dict[str, str] = Field(default_factory=dict)
 
@@ -337,7 +343,7 @@ class _Reader:
         else:
             ref = f"{self.board.board_id}:{analysis.vrm}"
             item = self.setup.components.get(ref)
-            if not (item and item.model and item.model.ac):
+            if not (item and item.source != "ignored" and item.model and item.model.ac):
                 converter = next((item for item in self.setup.converters if self.stepping_down(item, source, fed)), None)
                 wanted += self._converter(converter) if converter else [("answer", self.facts.regulator_model(ref, self._supply(source)))]
         for question in questions:
@@ -590,7 +596,8 @@ def _parts(missing: Iterable[MissingFact], board: BoardFacts) -> dict[str, PartN
 
 
 def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, Any],
-         setup_id: str = "", revision: int = 0, etag: str = "") -> SetupReadiness:
+         setup_id: str = "", revision: int = 0, etag: str = "",
+         copper: Mapping[str, NetCopper] | None = None) -> SetupReadiness:
     """The readiness of one setup; ``inferred`` is ``power_tree.infer`` of its board, for proposals."""
 
     reader = _Reader(document, board, inferred)
@@ -613,5 +620,5 @@ def read(document: Mapping[str, Any], board: BoardFacts, inferred: Mapping[str, 
     return SetupReadiness(
         setup_id=setup_id, revision=revision, etag=etag, questions=questions, missing=list(ledger.facts.values()), parts=_parts(ledger.facts.values(), board),
         prepare=reader.facts.prepare(), unconfirmed=sorted(key for key, item in reader.provenance.items() if item.source == "assumed"),
-        overloads=overloads(reader.setup),
+        overloads=overloads(reader.setup), warnings=setup_warnings.check(reader.setup, board, copper),
     )

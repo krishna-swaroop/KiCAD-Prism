@@ -1,3 +1,7 @@
+import { ArrowUpRight, TriangleAlert } from "lucide-react";
+
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 import { Bar } from "../../suite/bar";
@@ -11,10 +15,10 @@ import type { MissingFact, SetupReadiness, SimSetup } from "../../types";
 
 import { budgetRows, leaf, spotId } from "./checks-model";
 import { amps, percent, volts } from "./format";
-import type { Focus, LoadRow, ResultsModel } from "./results-model";
+import { largeDropHint, type Focus, type LoadRow, type ResultsModel } from "./results-model";
 
 /** Beside the board: every load's drop against its limit by rail, where the picked one's millivolts go, the hot spots and what was found. */
-export function LoadPanel({ model, setup, load, onLoad, warnings, report, mark, onMark, onFact, onFocus, onShow }: {
+export function LoadPanel({ model, setup, load, onLoad, warnings, report, mark, onMark, onFact, onFocus, onShow, onEditCurrent }: {
     model: ResultsModel;
     /** The setup the run froze. */
     setup: SimSetup;
@@ -28,11 +32,30 @@ export function LoadPanel({ model, setup, load, onLoad, warnings, report, mark, 
     onFact: (fact: MissingFact) => void;
     onFocus: (focus: Focus) => void;
     onShow: (finding: ShownFinding) => void;
+    onEditCurrent?: (load: LoadRow) => void;
 }) {
     const { checks } = model;
     const budget = load && checks.budgets.find((item) => item.rail === load.rail && item.load === load.id);
+    const largeDrop = largeDropHint(model, load);
     return (
         <div className="h-full space-y-5 overflow-y-auto p-3 text-xs">
+            {largeDrop && (
+                <Alert variant="warning" className="py-2 text-xs">
+                    <TriangleAlert aria-hidden />
+                    <AlertDescription className="space-y-1.5 text-foreground">
+                        <p>
+                            <span className="font-mono font-medium">{largeDrop.load.part ?? largeDrop.load.id}</span> loses{" "}
+                            {percent(largeDrop.share, 0)} of <span className="font-mono">{largeDrop.rail.net}</span>{" "}
+                            ({volts(largeDrop.load.dropV)} of {largeDrop.rail.voltageV} V) — check the rail's load currents.
+                        </p>
+                        {onEditCurrent && (
+                            <Button variant="outline" size="xs" onClick={() => onEditCurrent(largeDrop.load)}>
+                                Check currents <ArrowUpRight className="size-3" aria-hidden />
+                            </Button>
+                        )}
+                    </AlertDescription>
+                </Alert>
+            )}
             <ItemList head={["Load", "Current", "Drop", "Limit", "Left"]} selected={load?.id} onSelect={(id) => id && onLoad(id)}
                 groups={model.rails.map((rail) => ({
                     id: rail.id, title: rail.net, detail: `${rail.voltageV} V`,

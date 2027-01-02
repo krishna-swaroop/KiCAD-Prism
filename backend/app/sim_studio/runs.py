@@ -26,7 +26,9 @@ from app.core import errors
 from app.core.config import settings
 from app.services.job_kinds import JobKind, JobSubject, memory_units
 from app.services.job_runtime import JobCancelled, JobContext, JobResult
-from app.sim_studio import board_source, model_files, validation
+from app.sim_studio import board_source, copper_connectivity, model_files, pi_validation, validation
+from app.sim_studio.models import PiAcAnalysis, SetupIssue
+from app.sim_studio.pi_models import PdnTransientAnalysis
 from app.sim_studio.run_store import TERMINAL, RunStore, public
 from app.sim_studio.service import canonical_sha256, parse_setup
 from app.sim_studio.store import SetupStore
@@ -129,8 +131,23 @@ def submit(
     setup = parse_setup(row["document"])
     if setup.document()["analyses"] and not any(item.id == analysis_id for item in setup.analyses):
         raise errors.Invalid(f"The setup has no analysis {analysis_id!r}.", code="sim_unknown_analysis")
-    found = validation.preflight(setup, facts_loader(project, row.get("source_commit")))
+    facts = facts_loader(project, row.get("source_commit"))
+    copper = copper_connectivity.load_for_revision(
+        str(project.id), row.get("source_commit"), copper_connectivity.nets_to_check(setup, facts),
+    )
+    found = validation.preflight(setup, facts, copper=copper)
     issues = validation.concerning(setup, analysis_id, found)
+    # Submitting a droop run directly requires a modelled regulator and links, even though
+    # whole-setup preflight keeps that a warning so DC drop and impedance can run first.
+    target = next((item for item in setup.analyses if item.id == analysis_id), None)
+    if isinstance(target, PdnTransientAnalysis):
+        impedance = next((item for item in setup.analyses if isinstance(item, PiAcAnalysis) and item.id == target.impedance), None)
+        if impedance is not None and (problem := pi_validation.droop_unmodelled(setup, impedance)):
+            pos = next(index for index, item in enumerate(setup.analyses) if item is target)
+            issues = [
+                *[item for item in issues if item.code != "regulator-unmodelled"],
+                SetupIssue(severity="error", code="regulator-unmodelled", path=f"/analyses/{pos}/impedance", message=problem[0], refs=problem[1] or None),
+            ]
     report = validation.report("preflight", canonical_sha256(row["document"]), issues)
     if not report["ok"]:
         raise SetupNotReady("Preflight found errors; fix them before running.", report=report)

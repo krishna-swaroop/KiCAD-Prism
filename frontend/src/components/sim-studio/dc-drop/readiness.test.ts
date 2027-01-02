@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { MissingFact, SetupReadiness, SimSetup } from "../types";
+import type { MissingFact, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
-import { answers, groupsOf, inlineFields, inlineValues, subjectOf, withAnswers, withTypical } from "./readiness";
+import { answers, gapsByNode, groupsOf, inlineFields, inlineValues, subjectOf, warningsForNode, withAnswers, withTypical, withWarningConfirmed, withWarningFix } from "./readiness";
 
 const setup = {
     rails: [{ id: "3v3", net: "main:/power/+3V3", voltage_v: 3.3 }],
@@ -90,5 +90,25 @@ describe("the missing list", () => {
         expect(next.loads[0].step).toBeUndefined();
         expect(inlineValues(step, next)).toEqual({ amplitude_a: 0 });
         expect(withAnswers(setup, [step], { amplitude_a: 1, rise_time_s: 1e-7 }).loads[0].step).toEqual({ amplitude_a: 1, rise_time_s: 1e-7 });
+    });
+
+    it("counts warnings on canvas nodes, applies fixes only on request, and confirms with a note", () => {
+        const warning: SetupWarning = {
+            key: "connector-heat/J2", code: "connector-heat", node: "load:u2-3v3",
+            fact_key: "part_facts/main:J2/dissipation_w", message: "J2 is a connector.",
+            fix: { label: "Set heat to 0 W", fact_key: "part_facts/main:J2/dissipation_w", value: 0, source: "user" },
+        };
+        const withWarn = { ...report([]), warnings: [warning] } as unknown as SetupReadiness;
+        expect(gapsByNode(withWarn).get("load:u2-3v3")).toBe(1);
+        expect(warningsForNode(withWarn, "load:u2-3v3")).toEqual([warning]);
+
+        const fixed = withWarningFix(setup, warning);
+        expect(fixed.part_facts?.["main:J2"]?.dissipation_w).toBe(0);
+        expect(fixed.provenance?.["part_facts/main:J2/dissipation_w"]).toEqual({ source: "user" });
+
+        // Blank note does nothing; non-empty note records confirmation.
+        expect(withWarningConfirmed(setup, warning, "   ")).toBe(setup);
+        const confirmed = withWarningConfirmed(setup, warning, "  On-board heater plug  ");
+        expect(confirmed.provenance?.["confirmed/connector-heat/J2"]).toEqual({ source: "user", note: "On-board heater plug" });
     });
 });

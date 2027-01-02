@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 
-import type { FactNeed, MissingFact, QuestionId, ReadinessQuestion, ReadinessStatus, SetupIssue, SetupReadiness } from "../types";
+import type { FactNeed, MissingFact, QuestionId, ReadinessQuestion, ReadinessStatus, SetupIssue, SetupReadiness, SetupWarning } from "../types";
 
 import { useFacts } from "./fact-context";
 import { NumberInput } from "./fact-fields";
 import { answers, groupsOf, inlineFields, inlineValues, isProposal, missingFor, needOf, subjectOf, withAnswers, withTypical, type FactGroup, type InlineField } from "./readiness";
+import { WarningRow } from "./WarningRow";
 
 const STATUS: Record<ReadinessStatus, { label: string; icon: LucideIcon; tone: string }> = {
     ready: { label: "Ready", icon: CheckCircle2, tone: "text-success" },
@@ -26,7 +27,7 @@ const NEEDS: Record<FactNeed, { label: string; variant: "destructive" | "warning
 };
 
 /** What each question can answer now, and the facts it lacks: grouped by what they ask, a number is typed in place. */
-export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, onIssue }: {
+export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, onIssue, onWarning }: {
     report: SetupReadiness | null;
     error: string | null;
     /** The tree was saved since; its report is on the way. */
@@ -36,6 +37,7 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
     /** Take a value the project itself proposes. */
     onAccept: (fact: MissingFact) => void;
     onIssue: (issue: SetupIssue) => void;
+    onWarning: (warning: SetupWarning) => void;
 }) {
     const { onSetup } = useFacts();
     const [question, setQuestion] = useState<QuestionId | null>(null);
@@ -56,6 +58,9 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
     }
     const picked = report.questions.find((item) => item.question === question) ?? null;
     const groups = groupsOf(report, question, kept);
+    const overloads = report.overloads ?? [];
+    const warnings = report.warnings ?? [];
+    const hasWarnings = overloads.length > 0 || warnings.length > 0;
     /** An answered row stays where it is, so the list does not move under someone typing down it. */
     const keep = (facts: MissingFact[]) => setKept((current) => [...current, ...facts.filter((fact) => !current.some((item) => item.key === fact.key))]);
     const answer = (facts: MissingFact[], values: Record<string, number>) => {
@@ -70,20 +75,25 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
                         onPick={() => setQuestion((current) => (current === item.question ? null : item.question))} />
                 ))}
             </ul>
-            {!!report.overloads?.length && (
-                <ul className="space-y-1.5 border-b px-4 py-2 text-xs" aria-label="Overloaded supplies">
-                    {report.overloads.map((item) => (
+            {hasWarnings && (
+                <ul className="space-y-2 border-b px-4 py-2.5 text-xs" aria-label="Setup warnings">
+                    {overloads.map((item) => (
                         <li key={item.node} className="flex items-start gap-2">
                             <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />{item.message}
                         </li>
+                    ))}
+                    {warnings.map((item) => (
+                        <WarningRow key={item.key} warning={item} onOpen={onWarning} />
                     ))}
                 </ul>
             )}
             {picked && <Reasons item={picked} onIssue={onIssue} />}
             {groups.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 p-6 text-sm text-muted-foreground">
-                    <CircleDashed className="size-5" aria-hidden /> Nothing missing
-                </div>
+                !hasWarnings && (
+                    <div className="flex flex-col items-center gap-2 p-6 text-sm text-muted-foreground">
+                        <CircleDashed className="size-5" aria-hidden /> Nothing missing
+                    </div>
+                )
             ) : (
                 <ul className="divide-y" aria-label="Missing facts">
                     {groups.map((group, index) => (

@@ -449,6 +449,25 @@ export interface ReadinessQuestion {
     problems: SetupIssue[];
 }
 
+export interface WarningFix {
+    label: string;
+    fact_key: string;
+    value: unknown;
+    source?: "user" | "project" | "assumed";
+}
+
+export interface SetupWarning {
+    /** Stable identifier; confirmed under `provenance["confirmed/<key>"]`. */
+    key: string;
+    code: string;
+    /** Canvas element (`rail:3v3`, `load:u7`, `converter:u3`, `source:j1`) or `board`. */
+    node: string;
+    /** Fact key where the value is edited. */
+    fact_key: string;
+    message: string;
+    fix?: WarningFix | null;
+}
+
 export interface SetupReadiness {
     setup_id: string;
     revision: number;
@@ -463,4 +482,6 @@ export interface SetupReadiness {
     unconfirmed: string[];
     /** Supplies whose loads already draw more than their rating. */
     overloads?: { node: string; current_a: number; rating_a: number; message: string }[];
+    /** Pre-run setup warnings that can be fixed or confirmed once with a note. */
+    warnings?: SetupWarning[];
 }

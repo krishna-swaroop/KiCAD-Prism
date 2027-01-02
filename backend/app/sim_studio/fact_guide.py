@@ -158,7 +158,7 @@ GUIDE: tuple[GuideTopic, ...] = (
         ("settings/mesh", None, "dc: max_element_um, min_element_um, max_adaptive_passes; thermal: min_cells_across_footprint"),
     ),
     _topic(
-        "sources", "source and note", "Where a value came from, given beside it. Sign-off lists every assumed one, so an honest guess is better than an unmarked one.",
+        "sources", "source and note", "Where a value came from, given beside it. Sign-off lists every assumed one, so an honest guess is better than an unmarked one. Confirm a readiness warning with key confirmed/<warning>, value true and a note.",
         '{"key":"loads/u9-1v8/current_a","value":0.05,"source":"assumed","note":"Typical for its class; datasheet gives no figure"}',
         ("user", None, "the person said so"),
         ("datasheet", None, "read in the part's datasheet; name the page or table in note"),

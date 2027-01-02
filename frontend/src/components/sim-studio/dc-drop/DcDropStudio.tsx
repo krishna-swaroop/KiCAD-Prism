@@ -24,7 +24,7 @@ import { checksByNode, elementOfFact, elementOfPart, outdatedRuns, runAllText, t
 import { useSignoff } from "../signoff/use-signoff";
 import { useLatest } from "../use-latest";
 import * as api from "../api";
-import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SimRun, SimSetup } from "../types";
+import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SetupWarning, SimRun, SimSetup } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
@@ -381,6 +381,25 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         else selectNodes([fact.node]);
         setFactFocus((current) => ({ key: fact.key, seq: (current?.seq ?? 0) + 1 }));
     };
+    /** Open the element and field where a readiness warning's value is edited. */
+    const openWarning = (warning: SetupWarning) => {
+        onTabChange("setup");
+        if (warning.node === "board") setPanel("board");
+        else selectNodes([warning.node]);
+        setFactFocus((current) => ({ key: warning.fact_key, seq: (current?.seq ?? 0) + 1 }));
+    };
+    /** Jump from a large DC drop back to the load's current (or its rail) on the power tree. */
+    const openDropCurrent = (load: { id: string; rail: string }) => {
+        onTabChange("setup");
+        const setup = record?.setup;
+        const own = setup?.loads.find((item) => item.id === load.id);
+        if (own) {
+            selectNodes([nodeId("load", own.id)]);
+            setFactFocus((current) => ({ key: `loads/${own.id}/current_a`, seq: (current?.seq ?? 0) + 1 }));
+        } else {
+            selectNodes([nodeId("rail", load.rail)]);
+        }
+    };
     // Its paths count positions in the lists of the revision it was read from.
     const acceptFact = (fact: MissingFact) => void edit((state) => (
         report && treeRef.current?.record.revision === report.revision ? { ...state, setup: acceptProposal(state.setup, report, fact) } : state
@@ -532,6 +551,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             inferring={inferring}
                             focus={focus}
                             gaps={gaps}
+                            warnings={report?.warnings ?? []}
                             checks={signoffChecks}
                             onCheck={(item, element) => openCheck(item, element.kind === "rail" ? parseNode(element.node).id : element.rail ?? element.output_rail)}
                         />
@@ -539,7 +559,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={340} maxWidth={720}
                         aria-label="Power tree facts and settings">
                         <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
-                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}
+                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue} onWarning={openWarning}
                             onChange={(setup) => editSetup(() => setup)}
                             signoff={{
                                 projectId, signoff, canRun: canMutate, starting: submitting,
@@ -570,7 +590,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <div className={cn("flex min-h-0 flex-1 flex-col", tab !== "results" && "hidden")}>
                         {shownRun?.status === "succeeded"
                             ? <ResultsView key={shownRun.run_id} projectId={projectId} run={shownRun} canMutate={canMutate} onViewer={setResultsViewer}
-                                visible={tab === "results"} report={report} onFact={openFact} />
+                                visible={tab === "results"} report={report} onFact={openFact} onEditCurrent={openDropCurrent} />
                             : shownRun?.status === "failed" || shownRun?.status === "cancelled"
                                 ? <FailedRun run={shownRun} onSetup={() => onTabChange("setup")} />
                                 : <NoResult runs={setupRuns} />}

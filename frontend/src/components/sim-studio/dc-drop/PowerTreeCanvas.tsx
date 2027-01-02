@@ -16,6 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { SignoffCheck } from "../signoff/signoff-model";
+import type { SetupWarning } from "../types";
 import { useLatest } from "../use-latest";
 
 import type { BoardIndex } from "./board-index";
@@ -50,6 +51,8 @@ type Props = {
     focus: { nodes: string[]; seq: number } | null;
     /** Per element, how many facts it lacks. */
     gaps: Map<string, number>;
+    /** Active readiness warnings on the setup. */
+    warnings?: SetupWarning[];
     /** Per element, its sign-off checks. */
     checks: Map<string, SignoffCheck[]>;
     onCheck: (check: SignoffCheck, element: TreeElement) => void;
@@ -81,7 +84,7 @@ interface PaletteState {
     from?: string;
 }
 
-function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, checks, onCheck }: Props) {
+function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, warnings = [], checks, onCheck }: Props) {
     const flow = useReactFlow();
     const wrapper = useRef<HTMLDivElement>(null);
     const { elements, edges } = useMemo(() => treeOf(state), [state]);
@@ -347,6 +350,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                             candidates={candidates}
                             canEdit={canEdit}
                             checks={checks.get(element.node) ?? NO_CHECKS}
+                            warnings={warnings.filter((item) => item.node === element.node)}
                             onCheck={(check) => onCheck(check, element)}
                             onPatch={(patch) => void onEdit((current, b) => updateElement(current, b, element.node, patch))
                                 .catch(() => undefined)}

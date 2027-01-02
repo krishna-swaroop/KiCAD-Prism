@@ -41,6 +41,7 @@ from app.sim_studio.drafting import _BAR, _BELOW, _CONTROL, _GROUND, _SIGNAL, _s
 _PREFIX = re.compile(r"^[A-Za-z]+")
 _PASSIVE = frozenset({"R", "C", "L", "FB", "D", "LED", "TP", "H", "MH", "FID", "JP", "F", "Y", "NT", "SW", "RN", "RV"})
 _CONNECTOR = frozenset({"J", "P", "CN", "CON", "X"})
+_OSCILLATOR = re.compile(r"osc|xtal|crystal|tcxo|vcxo|\bxo\b|\d+(?:\.\d+)?\s*[mk]hz", re.IGNORECASE)
 _SERIES = frozenset({"L", "FB"})
 _OUTPUT_PIN = re.compile(
     r"^(?:P?SW\d*|SW_\w+|LX\d*|LX_\w+|PH\d*|PHASE\w*|V?OUT[_\d]*|VDD_?OUT|VO|VO_\w+|REG_?OUT|.*_SW|.*_RG|VREG\w*|(?:HV)?LDO\d*)$",
@@ -107,16 +108,21 @@ def _prefix(ref: str) -> str:
 
 def _is_connector(ref: str, part: dict[str, str]) -> bool:
     library = part.get("library_ref", "")
-    if _prefix(ref) == "TP" or "testpoint" in library.lower().replace("_", ""):
+    prefix = _prefix(ref)
+    if prefix == "TP" or "testpoint" in library.lower().replace("_", ""):
+        return False
+    # An IC whose symbol happens to live in a Connector_* library is still an IC.
+    if prefix in {"U", "IC"}:
         return False
     if "connector" in library.lower():
         return True
-    # "X" is a connector in some libraries and an oscillator in others.
+    # "X" is a connector in some libraries and an oscillator or crystal in others.
     # "J" refdes variants ("JFBP1", "JTAG1") are connectors too; "JP" is a jumper.
-    prefix = _prefix(ref)
     if prefix.startswith("J") and not prefix.startswith("JP"):
         return True
-    return prefix in _CONNECTOR and not (_prefix(ref) == "X" and "osc" in (library + part.get("description", "")).lower())
+    if prefix == "X" and _OSCILLATOR.search(" ".join((part.get("value", ""), library, part.get("description", "")))):
+        return False
+    return prefix in _CONNECTOR
 
 
 def _is_passive(ref: str) -> bool:

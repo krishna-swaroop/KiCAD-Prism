@@ -5,7 +5,7 @@ import type { MissingFact, SetupReadiness, SimSetup } from "../types";
 
 import { logTicks, niceTicks, resample, spread, valueAlong } from "./curves";
 import { fixValue, rankFindings } from "./finding-list";
-import { factNames, factsBehind, gapsFor, loadNodes } from "./gaps";
+import { factNames, factsBehind, gapsFor, loadNodes, railNodes } from "./gaps";
 import { nearestOn, placeTags } from "./label-places";
 import { celsius, describePi, formatFarad, formatHenry, formatTime, formatUnit } from "./quantities";
 import { factLabel } from "./verdict";
@@ -40,6 +40,16 @@ describe("missing facts", () => {
     it("finds the tree's load behind the id an analysis gives it", () => {
         const setup = { loads: [{ id: "u1-core", rail: "1v1", component: "main:U1" }, { id: "u1-io", rail: "3v3", component: "main:U1" }] } as unknown as SimSetup;
         expect(loadNodes(setup, { id: "l-u1", part: "U1", rail: "1v1" })).toEqual(["load:u1-core", "rail:1v1"]);
+    });
+
+    it("includes the rail's supply converter and source in railNodes so droop links to missing regulator models", () => {
+        const setup = {
+            sources: [{ id: "u5-out", rail: "3v3" }, { id: "j1-in", rail: "5v" }],
+            converters: [{ id: "u5", input_rail: "5v", output_source: "u5-out" }],
+            loads: [{ id: "u1-3v3", rail: "3v3" }],
+        } as unknown as SimSetup;
+        expect(railNodes(setup, "3v3")).toEqual(["rail:3v3", "converter:u5", "load:u1-3v3"]);
+        expect(railNodes(setup, "5v")).toEqual(["rail:5v", "source:j1-in", "converter:u5"]);
     });
 
     it("links a finding about a missing model to its fact, and no other finding", () => {

@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from app.core import errors, preconditions
 from app.services.design_bundle.errors import DesignDataFailed, DesignDataPending
-from app.sim_studio import derivation, drafting, fact_edit, part_bodies, power_tree, readiness, tree_edit, validation
+from app.sim_studio import copper_connectivity, derivation, drafting, fact_edit, part_bodies, power_tree, readiness, tree_edit, validation
 from app.sim_studio.board_facts import BoardFacts, from_semantic_index
 from app.sim_studio.json_patch import PatchError, apply_patch
 from app.sim_studio.models import DraftSetupRequest, SimSetup
@@ -371,6 +371,7 @@ class SimStudioService:
             setup_id=setup_id, revision=report.revision, etag=report.etag, changed=changed,
             questions={item.question: item.status for item in report.questions}, missing=report.lacking(), problems=list(problems),
             overloads=[item.message for item in report.overloads],
+            warnings=[item.message for item in report.warnings],
         )
 
     def power_tree(self, project: Any, commit: Optional[str]) -> dict[str, Any]:
@@ -404,12 +405,20 @@ class SimStudioService:
     def delete(self, project_id: str, setup_id: str, expected_revision: Optional[int]) -> None:
         self.store.delete(project_id, setup_id, expected_revision=expected_revision)
 
+    def _copper(self, project: Any, commit: Optional[str], setup: SimSetup, facts: BoardFacts) -> dict[str, copper_connectivity.NetCopper]:
+        nets = copper_connectivity.nets_to_check(setup, facts)
+        return copper_connectivity.load_for_revision(str(project.id), commit, nets)
+
     def check(self, project: Any, setup_id: str, stage: str) -> dict[str, Any]:
         row = self.store.read(str(project.id), setup_id)
         setup = parse_setup(row["document"])
-        facts = self._facts(project, row.get("source_commit"))
-        run = validation.preflight if stage == "preflight" else validation.validate
-        return validation.report(stage, canonical_sha256(row["document"]), run(setup, facts))
+        commit = row.get("source_commit")
+        facts = self._facts(project, commit)
+        if stage == "preflight":
+            issues = validation.preflight(setup, facts, copper=self._copper(project, commit, setup, facts))
+        else:
+            issues = validation.validate(setup, facts)
+        return validation.report(stage, canonical_sha256(row["document"]), issues)
 
     def submit(
         self, project: Any, setup_id: str, expected_revision: Optional[int], analysis_id: str, actor: str,
@@ -459,9 +468,12 @@ class SimStudioService:
 
         row = self.store.read(str(project.id), setup_id)
         commit = row.get("source_commit")
+        facts = self._facts(project, commit)
+        setup = parse_setup(row["document"])
         return readiness.read(
-            row["document"], self._facts(project, commit), self.power_tree(project, commit), setup_id=setup_id,
+            row["document"], facts, self.power_tree(project, commit), setup_id=setup_id,
             revision=int(row["revision"]), etag=preconditions.etag(ETAG_KIND, setup_id, row["revision"]),
+            copper=self._copper(project, commit, setup, facts),
         )
 
     @property

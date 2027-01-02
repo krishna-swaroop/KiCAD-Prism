@@ -4,7 +4,7 @@ import { StudioTabsList, StudioTabsTrigger } from "@/components/ui/studio-tabs";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 
 import { SignoffPanel, type SignoffPanelProps } from "../signoff/SignoffPanel";
-import type { MissingFact, SetupIssue, SetupReadiness, SimSetup } from "../types";
+import type { MissingFact, SetupIssue, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
 import { BoardPanel } from "./BoardPanel";
 import { useFactJump, useFacts } from "./fact-context";
@@ -14,7 +14,7 @@ import { SetupSettingsPane } from "./SetupSettingsPane";
 export type SetupPanelTab = "signoff" | "missing" | "board" | "settings";
 
 /** Beside the power tree: its verdict, what it lacks, the facts of the whole board, and the run's settings. */
-export function SetupPanel({ tab, onTab, setup, canEdit, readiness, stale, onOpen, onAccept, onIssue, onChange, signoff }: {
+export function SetupPanel({ tab, onTab, setup, canEdit, readiness, stale, onOpen, onAccept, onIssue, onWarning, onChange, signoff }: {
     tab: SetupPanelTab;
     onTab: (tab: SetupPanelTab) => void;
     setup: SimSetup;
@@ -25,12 +25,13 @@ export function SetupPanel({ tab, onTab, setup, canEdit, readiness, stale, onOpe
     onOpen: (fact: MissingFact) => void;
     onAccept: (fact: MissingFact) => void;
     onIssue: (issue: SetupIssue) => void;
+    onWarning: (warning: SetupWarning) => void;
     onChange: (setup: SimSetup) => void;
     signoff: SignoffPanelProps;
 }) {
     const container = useRef<HTMLDivElement>(null);
     useFactJump(container, useFacts().focus);
-    const count = readiness.report?.missing.length ?? 0;
+    const count = (readiness.report?.missing.length ?? 0) + (readiness.report?.warnings?.length ?? 0) + (readiness.report?.overloads?.length ?? 0);
     return (
         <div ref={container} className="h-full min-h-0">
         <Tabs value={tab} onValueChange={(value) => onTab(value as SetupPanelTab)} className="flex h-full min-h-0 flex-col gap-0 bg-background">
@@ -45,7 +46,7 @@ export function SetupPanel({ tab, onTab, setup, canEdit, readiness, stale, onOpe
             <TabsContent value="signoff" className="flex min-h-0 flex-1 flex-col"><SignoffPanel {...signoff} /></TabsContent>
             <TabsContent value="missing" className="flex min-h-0 flex-1 flex-col">
                 <MissingPanel report={readiness.report} error={readiness.error} stale={stale} onRetry={readiness.retry}
-                    onOpen={onOpen} onAccept={onAccept} onIssue={onIssue} />
+                    onOpen={onOpen} onAccept={onAccept} onIssue={onIssue} onWarning={onWarning} />
             </TabsContent>
             <TabsContent value="board" className="themed-scrollbar min-h-0 flex-1 overflow-y-auto"><BoardPanel /></TabsContent>
             <TabsContent value="settings" className="min-h-0 flex-1">

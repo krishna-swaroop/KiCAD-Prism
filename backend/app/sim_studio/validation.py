@@ -7,11 +7,13 @@ setup UI can attach it to the field and a script can act on it.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
-from app.sim_studio import model_files, pi_validation, tree_validation
+from app.sim_studio import copper_connectivity, model_files, pi_validation, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
+from app.sim_studio.copper_connectivity import NetCopper
 from app.sim_studio.models import Converter, DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
+from app.sim_studio.pi_models import PdnTransientAnalysis
 from app.sim_studio.tree_validation import escape as _escape
 
 
@@ -236,24 +238,42 @@ def _check_analyses(setup: SimSetup, issues: _Issues) -> None:
             issues.error("mesh-size-order", f"{path}/settings/mesh", "min_element_um is larger than max_element_um.")
 
 
-def preflight(setup: SimSetup, facts: BoardFacts) -> list[SetupIssue]:
+def preflight(
+    setup: SimSetup, facts: BoardFacts, copper: Mapping[str, NetCopper] | None = None,
+) -> list[SetupIssue]:
     """``validate``, then whether each solved rail is a complete power tree."""
 
     issues = _Issues()
     issues.items.extend(validate(setup, facts))
     _model_files(setup, issues)
     rail_nets = {rail.id: split_ref(rail.net)[1] for rail in setup.rails}
+    pi_by_id = {analysis.id: analysis for analysis in setup.analyses if isinstance(analysis, PiAcAnalysis)}
     dc = False
     for position, analysis in enumerate(setup.analyses):
         if isinstance(analysis, PiAcAnalysis):
             pi_validation.preflight(setup, analysis, f"/analyses/{position}", rail_nets, facts, issues.warning)
+        elif isinstance(analysis, PdnTransientAnalysis):
+            impedance = pi_by_id.get(analysis.impedance)
+            if impedance is not None and (problem := pi_validation.droop_unmodelled(setup, impedance)):
+                issues.warning("regulator-unmodelled", f"/analyses/{position}/impedance", problem[0], *problem[1])
         elif isinstance(analysis, DcDropAnalysis):
             dc = True
             _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
     if dc:
-        issues.warning("connectivity-not-checked", "/analyses",
-                       "Copper connectivity from loads to sources is checked when the engine meshes the board; "
-                       "this preflight checks nets and the power tree only.")
+        dc_pos = next(pos for pos, analysis in enumerate(setup.analyses) if isinstance(analysis, DcDropAnalysis))
+        if copper:
+            for item in copper_connectivity.disconnected(setup, facts, copper):
+                part = split_ref(item.component)[1] if ":" in item.component else item.component
+                issues.error(
+                    "disconnected-copper",
+                    f"/analyses/{dc_pos}/rails",
+                    f"{part}'s {item.side} pad on {item.net.rsplit('/', 1)[-1]} is not joined by copper to any source.",
+                    item.component,
+                )
+        else:
+            issues.warning("connectivity-not-checked", "/analyses",
+                           "Copper connectivity from loads to sources is checked when the engine meshes the board; "
+                           "this preflight checks nets and the power tree only.")
     return issues.items
 
 

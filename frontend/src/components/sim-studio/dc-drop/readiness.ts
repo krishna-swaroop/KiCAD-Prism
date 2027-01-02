@@ -1,7 +1,7 @@
-import type { ComponentAssignment, FactField, FactNeed, MissingFact, QuestionId, SetupReadiness, SimSetup } from "../types";
+import type { ComponentAssignment, FactField, FactNeed, MissingFact, QuestionId, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
 import { compareNatural } from "./board-index";
-import { factAt, putFact, withSteadyCurrent } from "./tree-facts";
+import { factAt, putFact, putProvenance, withSteadyCurrent } from "./tree-facts";
 
 /** What the canvas and the "Missing" list read from a readiness report. */
 
@@ -27,13 +27,41 @@ export function missingFor(report: SetupReadiness, question: QuestionId | null):
         .map((item) => item.fact);
 }
 
-/** Per canvas element, how many facts it lacks that stop a question or leave it unjudged. */
+/** Per canvas element, how many facts it lacks or warnings it carries. */
 export function gapsByNode(report: SetupReadiness | null): Map<string, number> {
     const gaps = new Map<string, number>();
     for (const fact of report?.missing ?? []) {
         if (needOf(fact) !== "accuracy") gaps.set(fact.node, (gaps.get(fact.node) ?? 0) + 1);
     }
+    for (const warning of report?.warnings ?? []) {
+        gaps.set(warning.node, (gaps.get(warning.node) ?? 0) + 1);
+    }
+    for (const overload of report?.overloads ?? []) {
+        gaps.set(overload.node, (gaps.get(overload.node) ?? 0) + 1);
+    }
     return gaps;
+}
+
+/** Active readiness warnings belonging to one canvas element. */
+export function warningsForNode(report: SetupReadiness | null, node: string): SetupWarning[] {
+    return (report?.warnings ?? []).filter((item) => item.node === node);
+}
+
+/** The setup with a warning's offered fix applied (only when the user asks). */
+export function withWarningFix(setup: SimSetup, warning: SetupWarning): SimSetup {
+    if (!warning.fix) return setup;
+    const next = structuredClone(setup);
+    putFact(next, warning.fix.fact_key, structuredClone(warning.fix.value), { source: warning.fix.source ?? "user" });
+    return next;
+}
+
+/** The setup with a warning confirmed once as right, with the user's note. */
+export function withWarningConfirmed(setup: SimSetup, warning: SetupWarning, note: string): SimSetup {
+    const trimmed = note.trim();
+    if (!trimmed) return setup;
+    const next = structuredClone(setup);
+    putProvenance(next, `confirmed/${warning.key}`, { source: "user", note: trimmed });
+    return next;
 }
 
 /** The keys of every missing fact; one that covers like parts counts for each of them. */

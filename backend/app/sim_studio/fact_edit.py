@@ -35,7 +35,7 @@ _OPEN = {"library", "targets", "stimuli", "ports", "mounts", "attachments", "pha
 #: Elements whose fields are facts of their own.
 _ELEMENTS = {"rails": 2, "loads": 2, "converters": 2, "part_facts": 2, "limits": 1}
 #: What says where it came from.
-_STATED = {"rails", "sources", "loads", "converters", "part_facts", "limits", "library", "thermal_environment", "components"}
+_STATED = {"rails", "sources", "loads", "converters", "part_facts", "limits", "library", "thermal_environment", "components", "confirmed"}
 
 
 class FactEntry(Strict):
@@ -148,6 +148,16 @@ def _said(entry: FactEntry) -> dict[str, Any]:
 
 def _enter(document: dict[str, Any], entry: FactEntry, fact: MissingFact | None, board: BoardFacts) -> list[str]:
     collection, *rest = entry.key.split("/")
+    if collection == "confirmed":
+        if not rest or not "/".join(rest).strip():
+            raise FactError("name the warning to confirm, as confirmed/<warning-key>.")
+        if entry.value is None:
+            _record(document, entry.key, None)
+            return [entry.key]
+        if not (entry.note or "").strip():
+            raise FactError("confirming a warning requires a note explaining why it is right.")
+        _record(document, entry.key, _said(entry))
+        return [entry.key]
     if collection in ("sources", "loads") and fact is not None and fact.path.endswith("/-"):
         raise FactError("add the element itself with an edit of the tree; its facts follow.")
     keys = [entry.key]

@@ -7,11 +7,13 @@ reference: the engine puts a port on every one, populated or not.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any, Callable
 
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.models import LoadStep, PiAcAnalysis, SimSetup
 from app.sim_studio.pi_models import PiAcLoad
+from app.sim_studio.rail_links import Supplies, unknown
 
 Report = Callable[..., None]
 
@@ -125,6 +127,69 @@ def steps(setup: SimSetup, load: PiAcLoad) -> list[LoadStep]:
     return [step for component, rail, step in drawn if step and component and split_ref(component)[1] == load.part and rail == load.rail]
 
 
+def _has_averaged_model(setup: SimSetup, supplies: Supplies, analysis: PiAcAnalysis) -> bool:
+    """Whether the rail's root supply is a step-down switcher with inductance and switching frequency."""
+
+    if not analysis.rails:
+        return False
+    rails = {rail.id: rail for rail in setup.rails}
+    root_rail = rails.get(supplies.root(analysis.rails[0]))
+    source = supplies.source(analysis.rails[0])
+    if root_rail is None or source is None:
+        return False
+    for converter in setup.converters:
+        in_rail = rails.get(converter.input_rail)
+        if (
+            converter.output_source == source.id
+            and converter.kind != "linear"
+            and in_rail is not None
+            and in_rail.voltage_v > root_rail.voltage_v
+            and converter.output_inductance_h is not None
+            and converter.switching_hz is not None
+        ):
+            return True
+    return False
+
+
+def droop_unmodelled(setup: SimSetup, analysis: PiAcAnalysis) -> tuple[str, list[str]] | None:
+    """Why a droop run on ``analysis`` cannot settle: missing regulator or rail-link model, or ``None``."""
+
+    if not analysis.rails:
+        return None
+    supplies = Supplies(setup)
+    root_rail = supplies.root(analysis.rails[0])
+    source = supplies.source(analysis.rails[0])
+    if not analysis.vrm:
+        name = split_ref(source.component)[1] if source and source.component else analysis.rails[0]
+        return f"Regulator {name!r} has no ground reference on this rail, so droop cannot run.", (
+            [source.component] if source and source.component else []
+        )
+    ref = f"{setup.bundle.board_id}:{analysis.vrm}"
+    item = setup.components.get(ref)
+    has_ac = bool(item and item.source != "ignored" and _has_ac(item.model))
+    if not has_ac and not _has_averaged_model(setup, supplies, analysis):
+        return f"Regulator {analysis.vrm!r} has no output model; add its output impedance or inductor and switching frequency before running droop.", [ref]
+    links = supplies.between(analysis.rails)
+    adjacency: dict[str, list[str]] = defaultdict(list)
+    for link in links:
+        if not unknown(setup, link):
+            adjacency[link.input_rail].append(link.output_rail)
+            adjacency[link.output_rail].append(link.input_rail)
+    reached = {root_rail}
+    queue = [root_rail]
+    while queue:
+        here = queue.pop()
+        for nxt in adjacency[here]:
+            if nxt not in reached:
+                reached.add(nxt)
+                queue.append(nxt)
+    if {load.rail for load in analysis.loads} - reached:
+        missing = sorted({part for link in links for part in unknown(setup, link)})
+        names = ", ".join(split_ref(part)[1] for part in missing)
+        return f"Series link {names} has no model, leaving loads disconnected from the regulator for droop.", missing
+    return None
+
+
 def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dict[str, str], facts: BoardFacts,
               warning: Report) -> None:
     """What the run will assume: loads with no target, sites with no model."""
@@ -136,7 +201,7 @@ def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dic
                 + ("..." if len(untargeted) > 12 else "."))
     reference = analysis.reference or DEFAULT_REFERENCE
     named = {load.part for load in analysis.loads} | {analysis.vrm or ""} | set(analysis.probes or [])
-    modelled = {ref.partition(":")[2] for ref, item in setup.components.items() if _has_ac(item.model)}
+    modelled = {ref.partition(":")[2] for ref, item in setup.components.items() if item.source != "ignored" and _has_ac(item.model)}
     for rail in analysis.rails:
         net = rail_nets.get(rail)
         if not net:
@@ -146,7 +211,7 @@ def preflight(setup: SimSetup, analysis: PiAcAnalysis, path: str, rail_nets: dic
             warning("sites-without-model", f"{path}/rails",
                     f"{len(bare)} site(s) on {net} have no AC model and are left open: {', '.join(bare[:12])}"
                     + ("..." if len(bare) > 12 else "."), *[f"{facts.board_id}:{part}" for part in bare])
-    if analysis.vrm and analysis.vrm not in modelled:
+    if analysis.vrm and analysis.vrm not in modelled and not _has_averaged_model(setup, Supplies(setup), analysis):
         warning("vrm-without-model", f"{path}/vrm", f"Regulator {analysis.vrm!r} has no AC model; its port is left open.")
 
 
