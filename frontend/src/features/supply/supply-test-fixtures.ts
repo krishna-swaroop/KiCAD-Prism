@@ -276,7 +276,7 @@ export function reviewListingFixture(overrides: Partial<SupplyReviewListing> = {
 
 export function reviewQueueFixture(overrides: Partial<SupplyReviewQueue> = {}): SupplyReviewQueue {
   return {
-    listings: [], other_numbers: [], choices: [], matched: { aliases: [], parts: [], listings: [] }, to_approve: toApproveFixture(),
+    listings: [], other_numbers: [], choices: [], matched: { total: 0, aliases: [], parts: [], listings: [] }, to_approve: toApproveFixture(),
     counts: { unresolved: 0, near: 0 }, ...overrides,
   };
 }

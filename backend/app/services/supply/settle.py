@@ -192,6 +192,68 @@ def settle_part(conn, part_id: str, actor: str = SYSTEM) -> str:
     return _apply(conn, part, clusters, leader, actor_text(actor))
 
 
+LEAVE = "part.choice_leave"
+
+
+def _left(conn, part_ids: list[str]) -> dict[str, set[str]]:
+    """The makers and numbers a person was asked about for each part and left off it, as option keys: they are not asked about again."""
+
+    found: dict[str, set[str]] = {}
+    for row in conn.execute(
+        "SELECT subject_id, detail FROM supply_audit_events WHERE subject_kind = 'part' AND action = %s AND subject_id = ANY(%s)", (LEAVE, part_ids)
+    ).fetchall():
+        found.setdefault(row["subject_id"], set()).update((row["detail"] or {}).get("keys") or [])
+    return found
+
+
+def _not_left(clusters: list[dict[str, Any]], left: set[str]) -> list[dict[str, Any]]:
+    return [item for item in clusters if not any(alias_key(spelling) in left for spelling in item["spellings"])] if left else clusters
+
+
+def leave(conn, part_id: str, actor: str) -> int:
+    """A person says none of the makers or numbers the part is asked about are it. The part keeps its maker and the listings stay
+    with it as another maker's or number's, not counted. Only a maker or number not seen yet asks again. Returns how many were left."""
+
+    actor = actor_text(actor)
+    asked = needs_choice(conn, {part_id})
+    if not asked:
+        return 0
+    keys = sorted({key for item in asked for option in item["options"] for key in (
+        [option["key"]] if item["kind"] == "number" else [alias_key(spelling) for spelling in option["spellings"]])})
+    part = parts.get_part(conn, part_id)
+    if part.provisional and _written(part.manufacturer_name):
+        conn.execute("UPDATE supply_manufacturers SET provisional = FALSE WHERE id = %s", (part.manufacturer_id,))
+    write_audit(conn, actor, LEAVE, part_id, {"keys": keys}, subject_kind="part")
+    return len(keys)
+
+
+def decide_many(conn, decisions: list[dict[str, Any]], actor: str) -> tuple[int, list[dict[str, str]]]:
+    """Several answers at once: ``{part_id, action, keys}`` with action ``maker`` (one key), ``numbers`` or ``leave``. Each stands
+    alone: one that cannot be made is reported, with why, and the others are kept."""
+
+    done, failed = 0, []
+    for item in decisions:
+        part_id, keys = item["part_id"], list(item.get("keys") or [])
+        try:
+            with conn.transaction():
+                if item["action"] == "leave":
+                    made = leave(conn, part_id, actor) > 0
+                elif item["action"] == "numbers":
+                    made = use_numbers(conn, part_id, keys, actor) > 0
+                elif len(keys) != 1:
+                    raise ValueError("Name one maker.")
+                elif choose(conn, part_id, keys[0], actor) == "conflict":
+                    raise ValueError("The library has another part with this number and maker.")
+                else:
+                    made = True
+                if not made:
+                    raise ValueError("Nothing is asked about this part any more.")
+            done += 1
+        except (ValueError, LookupError) as exc:
+            failed.append({"part_id": part_id, "reason": str(exc) or "Not found."})
+    return done, failed
+
+
 def _worth_asking(clusters: list[dict[str, Any]], maker: str) -> bool:
     """Whether a maker other than the part's is plausibly the same one: its name shares a distinctive word with the part's, or two
     distributors list the number under it and more than under any other. Several unrelated makers with no clear first are second
@@ -231,8 +293,9 @@ def needs_choice(conn, part_ids: set[str] | None = None) -> list[dict[str, Any]]
         (list(part_ids),) if part_ids is not None else (),
     ).fetchall()
     evidence = _evidence_of(conn, {part["id"]: part["match_key"] for part in rows})
+    left = _left(conn, [part["id"] for part in rows])
     for part in rows:
-        clusters = _clusters(evidence.get(part["id"], []), canon)
+        clusters = _not_left(_clusters(evidence.get(part["id"], []), canon), left.get(part["id"], set()))
         if not clusters:
             continue
         if part["provisional"]:
@@ -259,6 +322,7 @@ def _number_questions(conn, canon, part_ids: set[str] | None = None) -> list[dic
         """,
         (list(part_ids),) if part_ids is not None else (),
     ).fetchall()
+    left = _left(conn, [part["id"] for part in rows])
     near: dict[str, list[dict[str, Any]]] = {}
     for listing in conn.execute(
         "SELECT l.part_id, l.raw_mpn, l.raw_manufacturer, c.display_name AS connector FROM supply_listings l JOIN supply_connectors c ON c.id = l.connector_id "
@@ -269,7 +333,7 @@ def _number_questions(conn, canon, part_ids: set[str] | None = None) -> list[dic
         seen: dict[str, dict[str, Any]] = {}
         for listing in near.get(part["id"], []):
             key = match_key(listing["raw_mpn"] or "")
-            if key and key != part["match_key"] and key.startswith(part["match_key"]) and sold_as(listing["raw_manufacturer"] or "", part["maker"], canon):
+            if key and key not in left.get(part["id"], ()) and key != part["match_key"] and key.startswith(part["match_key"]) and sold_as(listing["raw_manufacturer"] or "", part["maker"], canon):
                 item = seen.setdefault(key, {"key": key, "spelling": listing["raw_mpn"], "spellings": [listing["raw_mpn"]], "connectors": set(), "listings": 0})
                 item["connectors"].add(listing["connector"])
                 item["listings"] += 1

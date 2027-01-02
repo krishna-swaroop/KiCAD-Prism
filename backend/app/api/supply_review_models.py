@@ -22,6 +22,21 @@ class NumbersRequest(BaseModel):
     keys: list[str] = Field(min_length=1, max_length=50)
 
 
+class ReviewDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    part_id: str = Field(min_length=1, max_length=64)
+    action: Literal["maker", "numbers", "leave"] = Field(
+        description="maker: the listed maker behind the key is the part's. numbers: the part is also sold as these. leave: none of them are it.")
+    keys: list[str] = Field(default_factory=list, max_length=50)
+
+
+class DecideManyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decisions: list[ReviewDecision] = Field(min_length=1, max_length=500)
+
+
 class PinRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -113,6 +128,7 @@ class MatchedNumber(SupplyModel):
 class SupplyMatched(SupplyModel):
     """What Prism decided by itself and a person may undo."""
 
+    total: int = Field(description="All of them; the lists hold the first.")
     aliases: list[LearnedAlias]
     parts: list[SettledPart]
     listings: list[MatchedNumber]
@@ -199,6 +215,16 @@ class MakerChosen(SupplyModel):
 
 class NumbersCounted(SupplyModel):
     counted: int
+
+
+class ReviewDecisionFailed(SupplyModel):
+    part_id: str
+    reason: str
+
+
+class ChoicesDecided(SupplyModel):
+    decided: int
+    failed: list[ReviewDecisionFailed]
 
 
 class ListingsRejected(SupplyModel):

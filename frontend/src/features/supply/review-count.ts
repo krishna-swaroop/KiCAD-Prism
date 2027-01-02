@@ -12,7 +12,7 @@ export function reviewCountOf(review: SupplyReviewQueue): number {
       + (review.to_approve.mutes?.length ?? 0)
     : 0;
   const pinned = (review.other_numbers ?? []).length;
-  const matched = review.matched ? review.matched.aliases.length + review.matched.parts.length : 0;
+  const matched = review.matched?.total ?? 0;
   return review.counts.unresolved + review.counts.near + (review.choices?.length ?? 0) + approve + pinned + matched;
 }
 

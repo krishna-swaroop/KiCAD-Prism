@@ -4,7 +4,7 @@ import type {
   AlertRules, BudgetConnector, PartAlertRules, RulesRequest, CheckProgress, CheckStarted, JobProgress, SupplyChoice, PartTracking, ProjectTrackingState, ScheduleSettings, SupplyComponentWatch, SupplyWatch,
   TrackProgress, TrackingPreview, TrackingRoom, WatchPackaging,
 } from "@/types/supply";
-import type { Items, ProjectTrackingPreview } from "@/types/supply.generated";
+import type { Items, ProjectTrackingPreview, UntrackedPrices } from "@/types/supply.generated";
 import { changesSupply } from "./supply-writes";
 
 const BASE = "/api/supply/tracking";
@@ -120,6 +120,10 @@ async function stopFollowingComponentRequest(componentId: string): Promise<void>
 
 export function getBudget(signal?: AbortSignal): Promise<BudgetConnector[]> {
   return fetchJson<Items<BudgetConnector>>("/api/supply/budget", { signal }, "Could not load the call budget").then((list) => list.items);
+}
+
+export function getUntrackedPrices(signal?: AbortSignal): Promise<UntrackedPrices> {
+  return fetchJson<UntrackedPrices>("/api/supply/untracked-prices", { signal }, "Could not load the untracked prices");
 }
 
 export function getTrackingRoom(signal?: AbortSignal): Promise<TrackingRoom> {

@@ -8,9 +8,9 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from app.api import supply_connectors
-from app.api.supply_health_models import SupplyHealth
-from app.core.security import AuthenticatedUser, require_admin
-from app.services.supply import connector_health, tasks
+from app.api.supply_health_models import SupplyHealth, UntrackedPrices
+from app.core.security import AuthenticatedUser, require_admin, require_supply_reader
+from app.services.supply import connector_health, library_match, tasks
 
 router = APIRouter(prefix="/api/supply", tags=["supply"])
 
@@ -23,3 +23,13 @@ async def supply_health(_admin: AuthenticatedUser = Depends(require_admin)) -> d
 
     return await asyncio.to_thread(read)
 
+
+@router.get("/untracked-prices", response_model=UntrackedPrices)
+async def untracked_prices(_user: AuthenticatedUser = Depends(require_supply_reader)) -> dict[str, Any]:
+    """How many library parts nothing follows have a price, in all and per connector."""
+
+    def read() -> dict[str, Any]:
+        with supply_connectors.service.store.connection() as conn:
+            return library_match.priced(conn)
+
+    return await asyncio.to_thread(read)

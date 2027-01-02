@@ -134,6 +134,28 @@ class Progress:
         }
 
 
+def priced(conn) -> dict[str, Any]:
+    """The library parts nothing follows, how many have a price, and how many each connector prices."""
+
+    if not component_parts.library_present(conn):
+        return {"parts": 0, "priced": 0, "connectors": {}}
+    rows = conn.execute(
+        """
+        WITH lib AS MATERIALIZED (
+            SELECT DISTINCT cp.part_id FROM component_parts cp WHERE cp.approval = 'approved' AND cp.part_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM supply_part_tiers pt WHERE pt.part_id = cp.part_id)
+        ), offered AS MATERIALIZED (
+            SELECT DISTINCT l.part_id, l.connector_id FROM supply_listings l JOIN supply_offers o ON o.listing_id = l.id JOIN lib ON lib.part_id = l.part_id
+            WHERE supply_counted(l.match_state) AND o.price_breaks <> '[]'::jsonb
+        )
+        SELECT NULL AS connector_id, (SELECT COUNT(*) FROM lib) AS parts, COUNT(DISTINCT part_id) AS priced FROM offered
+        UNION ALL SELECT connector_id, 0, COUNT(*) FROM offered GROUP BY connector_id
+        """
+    ).fetchall()
+    whole = next(row for row in rows if row["connector_id"] is None)
+    return {"parts": int(whole["parts"]), "priced": int(whole["priced"]), "connectors": {row["connector_id"]: int(row["priced"]) for row in rows if row["connector_id"]}}
+
+
 def progress(conn, connector_id: str, provider: str, now: datetime, calls_a_day: int) -> Progress | None:
     """How far the library pass is at this connector. ``calls_a_day`` is what spare budget is expected to give it; the days
     left are the waiting parts over the parts that many calls search. None when there is no library."""

@@ -1,11 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import type { SupplyChoice, SupplyChoiceOption } from "@/types/supply";
+import { Checkbox } from "@/components/ui/checkbox";
+import type { ReviewDecision, SupplyChoice, SupplyChoiceOption } from "@/types/supply";
 import { partHref } from "./supply-views";
 import { CollapsibleSection } from "./collapsible-section";
-import { chooseSupplyMaker, otherSupplyMaker, markPartNumbers } from "./supply-api";
+import { chooseSupplyMaker, decideChoices, otherSupplyMaker, markPartNumbers } from "./supply-api";
 import { useConnectorSubmit } from "./use-connector-submit";
 
 function NumberQuestion({ choice, onDecided }: { choice: SupplyChoice; onDecided: () => Promise<void> }) {
@@ -65,15 +67,67 @@ function Option({ choice, option, onDecided }: { choice: SupplyChoice; option: S
   );
 }
 
-/** Parts whose maker the distributors' answers do not settle: one question each, answered with one click. */
+const idOf = (choice: SupplyChoice) => `${choice.part_id}:${choice.kind}`;
+
+/** The answer that takes what the distributors say, where there is only one: every number, or the one maker. */
+function accepted(choice: SupplyChoice): ReviewDecision | null {
+  if (choice.kind === "number") return { part_id: choice.part_id, action: "numbers", keys: choice.options.map((option) => option.key) };
+  return choice.options.length === 1 ? { part_id: choice.part_id, action: "maker", keys: [choice.options[0].key] } : null;
+}
+
+// The most answers the server takes in one request.
+const AT_ONCE = 500;
+
+function BulkBar({ choices, selected, onSelect, onDecided }: {
+  choices: readonly SupplyChoice[]; selected: ReadonlySet<string>; onSelect: (ids: Set<string>) => void; onDecided: () => Promise<void>;
+}) {
+  const { busy, error, run } = useConnectorSubmit();
+  const picked = choices.filter((choice) => selected.has(idOf(choice)));
+  const accepts = picked.map(accepted).filter((item): item is ReviewDecision => item !== null);
+  const leaves = [...new Set(picked.map((choice) => choice.part_id))].map((part_id): ReviewDecision => ({ part_id, action: "leave" }));
+  const decide = (decisions: ReviewDecision[]) => run(async () => {
+    let failed = 0;
+    for (let start = 0; start < decisions.length; start += AT_ONCE) {
+      failed += (await decideChoices(decisions.slice(start, start + AT_ONCE))).failed.length;
+    }
+    if (failed) toast.error(`${failed.toLocaleString()} of ${decisions.length.toLocaleString()} not recorded`);
+    onSelect(new Set());
+    await onDecided();
+  });
+  const all = picked.length === choices.length;
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
+      <Checkbox
+        aria-label="Select all" checked={all ? true : picked.length > 0 ? "indeterminate" : false}
+        onCheckedChange={() => onSelect(all ? new Set() : new Set(choices.map(idOf)))}
+      />
+      <span className="flex-1 text-xs tabular-nums text-muted-foreground">{picked.length.toLocaleString()} selected</span>
+      <Button size="sm" disabled={busy || accepts.length === 0} onClick={() => void decide(accepts)}>Accept ({accepts.length.toLocaleString()})</Button>
+      <Button size="sm" variant="outline" disabled={busy || leaves.length === 0} onClick={() => void decide(leaves)}>None of these ({leaves.length.toLocaleString()})</Button>
+      {error ? <p role="alert" className="basis-full text-xs text-destructive">{error}</p> : null}
+    </div>
+  );
+}
+
+/** Parts whose maker the distributors' answers do not settle: one question each, answered one by one or several at once. */
 export function MakerChoices({ choices, onDecided }: { choices: readonly SupplyChoice[]; onDecided: () => Promise<void> }) {
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  // Only what is still asked about counts as selected, whatever was answered since.
+  const selected = useMemo(() => new Set(choices.map(idOf).filter((id) => picked.has(id))), [choices, picked]);
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setPicked(next);
+  };
   if (choices.length === 0) return null;
   return (
     <CollapsibleSection id="review-choices" title="Needs a choice" count={choices.length}>
+      {choices.length > 1 ? <BulkBar choices={choices} selected={selected} onSelect={setPicked} onDecided={onDecided} /> : null}
       <ul className="divide-y">
         {choices.map((choice) => (
-          <li key={`${choice.part_id}:${choice.kind}`} aria-label={`Choice for ${choice.mpn}`}>
+          <li key={idOf(choice)} aria-label={`Choice for ${choice.mpn}`}>
             <div className="flex flex-wrap items-center gap-2 bg-muted/20 px-3 py-2">
+              {choices.length > 1 ? <Checkbox aria-label={`Select ${choice.mpn}`} checked={selected.has(idOf(choice))} onCheckedChange={() => toggle(idOf(choice))} /> : null}
               <Link to={partHref(choice.part_id)} className="text-sm font-medium text-primary hover:underline">{choice.mpn}</Link>
               <span className="text-xs text-muted-foreground">
                 {choice.kind === "number"

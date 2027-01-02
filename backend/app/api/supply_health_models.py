@@ -46,3 +46,11 @@ class SupplyHealth(SupplyModel):
 
     connectors: list[ConnectorHealth]
     tasks: list[TaskRun]
+
+
+class UntrackedPrices(SupplyModel):
+    """Library parts nothing follows, and how many of them have a price."""
+
+    parts: int
+    priced: int
+    connectors: dict[str, int] = Field(description="Of the priced ones, how many each connector prices, by connector id.")

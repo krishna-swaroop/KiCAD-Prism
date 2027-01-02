@@ -129,6 +129,17 @@ class LibraryPriceTests(unittest.TestCase):
         self.assertEqual(self.due(cid, NOW + timedelta(days=14)), [])
         self.assertEqual(self.due(cid, NOW + timedelta(days=46)), ["S-FREE"])
 
+    def test_the_untracked_parts_with_a_price_are_counted_once_and_per_connector(self) -> None:
+        one, two = self.connector("batching"), self.connector("one_by_one")
+        part_id = self.part("FREE")
+        self.part("BARE")
+        for cid in (one, two):
+            self.listing(part_id, cid, f"S-{cid[:4]}")
+        with self.store.connection() as conn:
+            conn.execute("INSERT INTO supply_offers (listing_id, fetched_at, stock, currency, price_breaks) SELECT id, %s, 5, 'EUR', '[[1, \"2\"]]'::jsonb FROM supply_listings", (NOW,))
+            found = self.library_match.priced(conn)
+        self.assertEqual(found, {"parts": 2, "priced": 1, "connectors": {one: 1, two: 1}})
+
     def test_the_switch_turns_the_reads_off(self) -> None:
         cid = self.connector("batching")
         self.listing(self.part("FREE"), cid, "S-FREE")

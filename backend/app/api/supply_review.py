@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends
 from app.api.supply_store import store as _store
 from app.api.supply_call import run_supply
 from app.api.supply_review_models import (
-    AcceptMatchedRequest, AliasUndone, ChoiceRequest, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, NumbersRequest, PinRequest,
+    AcceptMatchedRequest, AliasUndone, ChoiceRequest, ChoicesDecided, DecideManyRequest, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, NumbersRequest, PinRequest,
     RejectManyRequest, SettleUndone, SupplyReviewQueue,
 )
 from app.core.security import AuthenticatedUser, require_supply_approver, require_supply_reader, require_supply_tracker
@@ -31,6 +31,18 @@ async def get_review_queue(_user: AuthenticatedUser = Depends(require_supply_rea
             return review.review_queue(conn)
 
     return await _run(read)
+
+
+@router.post("/choices/decide-many", response_model=ChoicesDecided)
+async def decide_choices(body: DecideManyRequest, user: AuthenticatedUser = Depends(require_supply_tracker)) -> dict[str, Any]:
+    """Answer many of Needs a choice at once. An answer that cannot be made is reported and the others are kept."""
+
+    def run() -> dict[str, Any]:
+        with _store().connection() as conn:
+            decided, failed = settle.decide_many(conn, [item.model_dump() for item in body.decisions], user.email)
+            return {"decided": decided, "failed": failed}
+
+    return await _run(run)
 
 
 @router.post("/choices/{part_id}/choose", response_model=MakerChosen)
@@ -93,6 +105,17 @@ async def accept_matched(body: AcceptMatchedRequest, approver: AuthenticatedUser
     def run() -> dict[str, int]:
         with _store().connection() as conn:
             return {"accepted": settle.accept_matched(conn, approver.email, body.alias_keys, body.part_ids, body.listing_ids)}
+
+    return await _run(run)
+
+
+@router.post("/matched/accept-all", response_model=MatchedAccepted)
+async def accept_all_matched(approver: AuthenticatedUser = Depends(require_supply_approver)) -> dict[str, int]:
+    """Keep everything in Matched by Prism, beyond the first ones the queue lists too."""
+
+    def run() -> dict[str, int]:
+        with _store().connection() as conn:
+            return {"accepted": review.accept_all_matched(conn, approver.email)}
 
     return await _run(run)
 

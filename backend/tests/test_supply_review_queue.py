@@ -126,5 +126,54 @@ class ReviewQueueTests(unittest.TestCase):
             self.assertIn("pa", {part["part_id"] for part in review.matched_by_prism(conn)["parts"]}, "settled again after the accept")
 
 
+    def test_several_choices_are_answered_at_once_and_one_that_fails_keeps_the_others(self) -> None:
+        from app.services.supply import settle
+
+        self.part("pa", "FAM-1")
+        self.listing("pa", "FAM-1-TR", "Acme")
+        self.part("pb", "ASK-1", "pm", ask=True)
+        self.listing("pb", "ASK-1", "Acme")
+        self.listing("pb", "ASK-1", "Other Co")
+        with self.store.connection() as conn:
+            done, failed = settle.decide_many(conn, [
+                {"part_id": "pa", "action": "numbers", "keys": ["FAM1TR"]},
+                {"part_id": "gone", "action": "maker", "keys": ["acme"]},
+                {"part_id": "pb", "action": "maker", "keys": ["nobody"]},
+            ], "qa@example.com")
+            self.assertEqual((done, [item["part_id"] for item in failed]), (1, ["gone", "pb"]))
+            self.assertEqual([item["part_id"] for item in settle.needs_choice(conn)], ["pb"])
+
+    def test_none_of_these_is_not_asked_again_until_something_new_is_listed(self) -> None:
+        from app.services.supply import settle
+
+        self.part("pa", "FAM-1")
+        self.listing("pa", "FAM-1-TR", "Acme")
+        self.part("pb", "ASK-1", "pm", ask=True)
+        self.listing("pb", "ASK-1", "Acme")
+        with self.store.connection() as conn:
+            self.assertEqual(settle.decide_many(conn, [{"part_id": part, "action": "leave"} for part in ("pa", "pb")], "qa@example.com"), (2, []))
+            self.assertEqual(settle.needs_choice(conn), [])
+            states = {row["match_state"] for row in conn.execute("SELECT match_state FROM supply_listings").fetchall()}
+            self.assertEqual(states, {"near"}, "kept on the part, not counted")
+        self.listing("pa", "FAM-1-CT", "Acme")
+        with self.store.connection() as conn:
+            (asked,) = settle.needs_choice(conn)
+            self.assertEqual([option["key"] for option in asked["options"]], ["FAM1CT"])
+
+    def test_accept_all_keeps_what_the_list_does_not_show(self) -> None:
+        from app.services.supply import review, settle
+        from app.services.supply.audit import write_audit
+
+        for index in range(3):
+            self.part(f"pa{index}", f"SET-{index}")
+            with self.store.connection() as conn:
+                write_audit(conn, settle.SYSTEM, "part.settle", f"pa{index}", {}, subject_kind="part")
+        with self.store.connection() as conn:
+            shown = review.matched_by_prism(conn, limit=1)
+            self.assertEqual((len(shown["parts"]), shown["total"]), (1, 3))
+            self.assertEqual(review.accept_all_matched(conn, "qa@example.com"), 3)
+            self.assertEqual(review.matched_by_prism(conn)["total"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

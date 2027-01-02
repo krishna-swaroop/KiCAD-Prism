@@ -17,7 +17,7 @@ const listings = [{ part_id: "p", mpn: "AD587JN", manufacturer: "Analog Devices"
 const onDecided = vi.fn(async () => undefined);
 
 function show(canDecide = true) {
-  render(<MemoryRouter><MatchedByPrism matched={{ aliases: [], parts: [], listings }} canDecide={canDecide} onDecided={onDecided} /></MemoryRouter>);
+  render(<MemoryRouter><MatchedByPrism matched={{ total: listings.length, aliases: [], parts: [], listings }} canDecide={canDecide} onDecided={onDecided} /></MemoryRouter>);
   fireEvent.click(screen.getByRole("button", { name: /Matched by Prism/ }));
 }
 

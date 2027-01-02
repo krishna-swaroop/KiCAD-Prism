@@ -173,10 +173,10 @@ class ApprovalState(TypedDict, total=True):
     can_approve_qa: bool
     can_publish: bool
     can_withdraw: bool
-    designer: ReviewDecision | None
+    designer: ReviewDecision_Output | None
     electrical_errors: list[str]
     published: PublishRecord | None
-    qa: ReviewDecision | None
+    qa: ReviewDecision_Output | None
     unpinned_models: list[UnpinnedModel]
 
 
@@ -1094,6 +1094,11 @@ class ChoiceRequest(TypedDict, total=True):
     key: str
 
 
+class ChoicesDecided(TypedDict, total=True):
+    decided: int
+    failed: list[ReviewDecisionFailed]
+
+
 class ClaimAttemptOut(TypedDict, total=False):
     ended_at: str | None
     fence: int | None
@@ -1969,6 +1974,10 @@ class DebugLoggingWindow(TypedDict, total=True):
     """The DEBUG window currently in force."""
     loggers: list[str]
     until: str
+
+
+class DecideManyRequest(TypedDict, total=True):
+    decisions: list[ReviewDecision_Input]
 
 
 class DecisionRequest(TypedDict, total=True):
@@ -6618,7 +6627,24 @@ class ReviewCounts(TypedDict, total=True):
     unresolved: int
 
 
-class ReviewDecision(TypedDict, total=True):
+class ReviewDecisionFailed(TypedDict, total=True):
+    part_id: str
+    reason: str
+
+
+class ReviewDecisionRequest(TypedDict, total=False):
+    acknowledged_models: list[str]
+    note: str
+    slot: str
+
+
+class ReviewDecision_Input(TypedDict, total=False):
+    action: str
+    keys: list[str]
+    part_id: str
+
+
+class ReviewDecision_Output(TypedDict, total=True):
     acknowledged_models: list[str]
     actor: str
     build_id: str
@@ -6628,12 +6654,6 @@ class ReviewDecision(TypedDict, total=True):
     id: str
     note: str
     project_id: str
-    slot: str
-
-
-class ReviewDecisionRequest(TypedDict, total=False):
-    acknowledged_models: list[str]
-    note: str
     slot: str
 
 
@@ -7807,6 +7827,7 @@ class SupplyMatched(TypedDict, total=True):
     aliases: list[LearnedAlias]
     listings: list[MatchedNumber]
     parts: list[SettledPart]
+    total: int
 
 
 class SupplyNotice(TypedDict, total=True):
@@ -8470,6 +8491,13 @@ class UnpinnedModel(TypedDict, total=True):
     source_path: str
 
 
+class UntrackedPrices(TypedDict, total=True):
+    """Library parts nothing follows, and how many of them have a price."""
+    connectors: dict[str, int]
+    parts: int
+    priced: int
+
+
 class UpdateCommentRequest(TypedDict, total=False):
     commentClass: str | None
     content: str | None
@@ -9020,6 +9048,13 @@ class GeneratedClient:
         return self._request(
             "GET",
             "/api/v1/health/about",
+        )
+
+    def accept_all_matched(self) -> MatchedAccepted:
+        """Accept All Matched"""
+        return self._request(
+            "POST",
+            "/api/v1/supply/review/matched/accept-all",
         )
 
     def accept_matched(self, *, body: dict[str, Any] | None = None) -> MatchedAccepted:
@@ -9742,6 +9777,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/components/{component_id}/alternates/{part_id}/decision",
             path_params={"component_id": component_id, "part_id": part_id},
+            body=body,
+        )
+
+    def decide_choices(self, *, body: dict[str, Any] | None = None) -> ChoicesDecided:
+        """Decide Choices"""
+        return self._request(
+            "POST",
+            "/api/v1/supply/review/choices/decide-many",
             body=body,
         )
 
@@ -13353,6 +13396,13 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/tracking/projects/{project_id}",
             path_params={"project_id": project_id},
+        )
+
+    def untracked_prices(self) -> UntrackedPrices:
+        """Untracked Prices"""
+        return self._request(
+            "GET",
+            "/api/v1/supply/untracked-prices",
         )
 
     def update_catalog_component(self, component_id: str, *, body: dict[str, Any] | None = None) -> CatalogComponent:

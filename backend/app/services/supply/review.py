@@ -107,6 +107,33 @@ def to_approve(conn, *, limit: int = 200) -> dict[str, list[dict[str, Any]]]:
     }
 
 
+def matched_total(conn) -> int:
+    """How many decisions of its own Prism shows in all, of which ``matched_by_prism`` lists the first."""
+
+    return int(conn.execute(
+        """
+        SELECT (SELECT COUNT(*) FROM supply_manufacturer_aliases WHERE source = 'learned')
+             + (SELECT COUNT(*) FROM supply_audit_events e JOIN supply_parts p ON p.id = e.subject_id
+                WHERE e.subject_kind = 'part' AND e.action = 'part.settle' AND e.actor = %(system)s
+                  AND NOT EXISTS (SELECT 1 FROM supply_audit_events k WHERE k.subject_kind = 'part' AND k.subject_id = e.subject_id AND k.at >= e.at
+                                  AND k.action = 'part.settle_accept'))
+             + (SELECT COUNT(*) FROM (SELECT 1 FROM supply_listings WHERE match_state = 'exact' AND matched_by = 'discovery' AND part_id IS NOT NULL
+                  AND match_reason = ANY(%(reasons)s) GROUP BY part_id, upper(raw_mpn), match_reason) g) AS n
+        """,
+        {"system": settle.SYSTEM, "reasons": sorted(claims.INDIRECT)},
+    ).fetchone()["n"])
+
+
+def accept_all_matched(conn, actor: str) -> int:
+    """Keep everything in Matched by Prism, listed or not."""
+
+    found = matched_by_prism(conn, limit=1_000_000)
+    return settle.accept_matched(
+        conn, actor, [item["alias_key"] for item in found["aliases"]], [item["part_id"] for item in found["parts"]],
+        [listing_id for item in found["listings"] for listing_id in item["listing_ids"]],
+    )
+
+
 def matched_by_prism(conn, *, limit: int = 100) -> dict[str, Any]:
     """What Prism decided by itself and a person may undo or keep: the spellings it learned for a maker, the parts it settled,
     and the listings it counts under a maker's successor or a packaging ending, that nobody kept since."""
@@ -143,6 +170,7 @@ def matched_by_prism(conn, *, limit: int = 100) -> dict[str, Any]:
         (sorted(claims.INDIRECT), limit),
     ).fetchall()
     return {
+        "total": matched_total(conn),
         "listings": [dict(row) for row in listings],
         "aliases": [{**dict(row), "first_seen_at": row["first_seen_at"].isoformat(), "parts": int(row["parts"])} for row in learned],
         "parts": [{**dict(row), "at": row["at"].isoformat()} for row in settled],

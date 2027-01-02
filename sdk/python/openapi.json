@@ -1140,7 +1140,7 @@
           "designer": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReviewDecision"
+                "$ref": "#/components/schemas/ReviewDecision-Output"
               },
               {
                 "type": "null"
@@ -1167,7 +1167,7 @@
           "qa": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ReviewDecision"
+                "$ref": "#/components/schemas/ReviewDecision-Output"
               },
               {
                 "type": "null"
@@ -6296,6 +6296,28 @@
         "title": "ChoiceRequest",
         "type": "object"
       },
+      "ChoicesDecided": {
+        "additionalProperties": true,
+        "properties": {
+          "decided": {
+            "title": "Decided",
+            "type": "integer"
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewDecisionFailed"
+            },
+            "title": "Failed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decided",
+          "failed"
+        ],
+        "title": "ChoicesDecided",
+        "type": "object"
+      },
       "ClaimAttemptOut": {
         "properties": {
           "ended_at": {
@@ -11052,6 +11074,25 @@
           "loggers"
         ],
         "title": "DebugLoggingWindow",
+        "type": "object"
+      },
+      "DecideManyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewDecision-Input"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Decisions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "decisions"
+        ],
+        "title": "DecideManyRequest",
         "type": "object"
       },
       "DecisionRequest": {
@@ -37691,7 +37732,42 @@
         "title": "ReviewCounts",
         "type": "object"
       },
-      "ReviewDecision": {
+      "ReviewDecision-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "maker: the listed maker behind the key is the part's. numbers: the part is also sold as these. leave: none of them are it.",
+            "enum": [
+              "maker",
+              "numbers",
+              "leave"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Keys",
+            "type": "array"
+          },
+          "part_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Part Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part_id",
+          "action"
+        ],
+        "title": "ReviewDecision",
+        "type": "object"
+      },
+      "ReviewDecision-Output": {
         "additionalProperties": true,
         "properties": {
           "acknowledged_models": {
@@ -37751,6 +37827,25 @@
           "created_at"
         ],
         "title": "ReviewDecision",
+        "type": "object"
+      },
+      "ReviewDecisionFailed": {
+        "additionalProperties": true,
+        "properties": {
+          "part_id": {
+            "title": "Part Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "part_id",
+          "reason"
+        ],
+        "title": "ReviewDecisionFailed",
         "type": "object"
       },
       "ReviewDecisionRequest": {
@@ -44545,9 +44640,15 @@
             },
             "title": "Parts",
             "type": "array"
+          },
+          "total": {
+            "description": "All of them; the lists hold the first.",
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
+          "total",
           "aliases",
           "parts",
           "listings"
@@ -48678,6 +48779,35 @@
           "location"
         ],
         "title": "UnpinnedModel",
+        "type": "object"
+      },
+      "UntrackedPrices": {
+        "additionalProperties": true,
+        "description": "Library parts nothing follows, and how many of them have a price.",
+        "properties": {
+          "connectors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Of the priced ones, how many each connector prices, by connector id.",
+            "title": "Connectors",
+            "type": "object"
+          },
+          "parts": {
+            "title": "Parts",
+            "type": "integer"
+          },
+          "priced": {
+            "title": "Priced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "parts",
+          "priced",
+          "connectors"
+        ],
+        "title": "UntrackedPrices",
         "type": "object"
       },
       "UpdateCommentRequest": {
@@ -77734,6 +77864,48 @@
         ]
       }
     },
+    "/api/v1/supply/review/choices/decide-many": {
+      "post": {
+        "description": "Answer many of Needs a choice at once. An answer that cannot be made is reported and the others are kept.",
+        "operationId": "decide_choices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideManyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChoicesDecided"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Choices",
+        "tags": [
+          "supply"
+        ]
+      }
+    },
     "/api/v1/supply/review/choices/{part_id}/choose": {
       "post": {
         "description": "Say which maker a part is (or, for a part with a known maker, that the listed maker is the same).",
@@ -78060,6 +78232,28 @@
           }
         },
         "summary": "Accept Matched",
+        "tags": [
+          "supply"
+        ]
+      }
+    },
+    "/api/v1/supply/review/matched/accept-all": {
+      "post": {
+        "description": "Keep everything in Matched by Prism, beyond the first ones the queue lists too.",
+        "operationId": "accept_all_matched",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MatchedAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Accept All Matched",
         "tags": [
           "supply"
         ]
@@ -79188,6 +79382,28 @@
           }
         },
         "summary": "Read Project Bom",
+        "tags": [
+          "supply"
+        ]
+      }
+    },
+    "/api/v1/supply/untracked-prices": {
+      "get": {
+        "description": "How many library parts nothing follows have a price, in all and per connector.",
+        "operationId": "untracked_prices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UntrackedPrices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Untracked Prices",
         "tags": [
           "supply"
         ]

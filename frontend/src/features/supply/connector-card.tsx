@@ -35,11 +35,13 @@ export type ConnectorAction =
 interface ConnectorCardProps {
   connector: SupplyConnector;
   budget?: BudgetConnector;
+  /** Untracked library parts this distributor prices. */
+  untrackedPriced?: number;
   isAdmin: boolean;
   onAction: (action: ConnectorAction, connector: SupplyConnector) => void;
 }
 
-export function ConnectorCard({ connector, budget, isAdmin, onAction }: ConnectorCardProps) {
+export function ConnectorCard({ connector, budget, untrackedPriced, isAdmin, onAction }: ConnectorCardProps) {
   const state = connectorState(connector);
   const credentialNames = Object.keys(connector.credentials);
   const where = [connector.provider_label, connector.storefront, connector.currency].filter(Boolean).join(" · ");
@@ -77,6 +79,12 @@ export function ConnectorCard({ connector, budget, isAdmin, onAction }: Connecto
                 {name}
               </dd>
             ))}
+          </div>
+        ) : null}
+        {untrackedPriced !== undefined ? (
+          <div className="flex gap-1.5">
+            <dt className="text-muted-foreground">Untracked parts priced</dt>
+            <dd className="tabular-nums">{untrackedPriced.toLocaleString()}</dd>
           </div>
         ) : null}
         <div className="flex gap-1.5">

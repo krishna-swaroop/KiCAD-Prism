@@ -335,7 +335,8 @@ are kept.
   only, here and everywhere else in Supply. LCSC, JLCPCB and CSV rows cost no
   calls: every library part they name is matched. Each connector card shows the **Library** bar: parts
   searched, found, not carried, waiting, and the days left. Turn the pass off
-  with **Library parts nobody follows** in the spare work settings.
+  with **Library parts nobody follows** in the spare work settings. **Untracked parts
+  priced** on **Sources** counts those that have a price, in all and per card.
 - The prices and stock of those parts are read again about once a month, last of
   all the spare work. DigiKey is left out, because it reads one part per call.
   Where a distributor limits storage, this needs **Keep prices of parts not in
