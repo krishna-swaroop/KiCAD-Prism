@@ -69,7 +69,7 @@ Harness parts.
 
 ## Package 5: changes to the system model
 
-Each needs its own design before any code.
+See [Package 5](harness-package-5.md). Variants are parked; no code yet for either.
 
 - **Variants** of a harness or system that differ in a few wires or lengths.
 - **Mates with more than two connectors:** stacking pass-through connectors (PC/104),
