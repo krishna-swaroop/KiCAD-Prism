@@ -390,7 +390,7 @@ const SystemDrawing = memo(function SystemDrawing({
   seatsByCard: Map<string, Seat[]>; names: Named[]; picked: ReadonlySet<string>; taken: ReadonlySet<string>;
   lit: ReadonlyMap<string, ReadonlySet<string>> | null; reached: ReadonlySet<string>; missing: boolean;
   labelWindow: LabelWindow | null; grow: number; movingLinks: ReadonlySet<string> | null;
-  dropOver: string | null; dropOk: boolean; dropHarnesses: ReadonlySet<string> | null;
+  dropOver: string | null; dropOk: boolean; dropHarnesses: ReadonlySet<string | null> | null;
   dropOutcomes: Map<string, Outcome> | null; dropTurn: number; dropKnown: boolean;
 }) {
   const dark = lit !== null;

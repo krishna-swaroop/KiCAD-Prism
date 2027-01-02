@@ -331,8 +331,9 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const [note, setNote] = useState("");
   const live = drag?.epoch === cancelled ? drag.value : null;
   // An undo, or someone else, may have cleared what was in the way.
+  const act = refused?.action;
   const blocked = refused?.epoch === cancelled
-    && (refused.action.kind !== "retarget" || harness.wires.some((w) => w.id === refused.action.wireId))
+    && (act?.kind !== "retarget" || harness.wires.some((w) => w.id === act.wireId))
     && refusalBetween(harness, refused.from, refused.to, refused.moving)?.message === refused.why.message ? refused : null;
   const holding = blocked !== null;
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
