@@ -44,7 +44,7 @@ export function useSubportPick(canEdit: boolean, subports: DocumentSubport[], se
 
   return {
     picked,
-    clear: () => setPicked(null),
+    clear: () => { setPicked(null); setDrag(null); },
     /** A press in the Select tool; true when it landed on a pin row. */
     press(geometry: SheetGeometry, at: Point, mods: { add: boolean; range: boolean }): boolean {
       const entry = entryAt(geometry, at);

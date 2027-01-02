@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { itemAt, nameAt, sheetGeometry, type Point, type Port } from "./geometry";
+import { dragSheetGeometry, entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, type Point, type Port } from "./geometry";
 import { routeAll, type Box } from "./router";
-import { clearSpot, connectorOf, refusal } from "./rules";
+import { buildRuleIndex, clearSpot, connectorOf, refusal } from "./rules";
+import { corners, moveRun } from "./shape";
 
 const connector = (name: string, mount: string | null = null) =>
   ({ name, mpn: null, part: null, mount, hasDatum: false, pinCount: 2, pins: [] }) as unknown as ViewConnector;
@@ -214,5 +215,362 @@ describe("a connector the board no longer has", () => {
     const { pins: [pin], x, w } = geometry.items[0];
     expect(nameAt(geometry, { x: (pin.side === "right" ? x + w - 1 : x + 1), y: pin.end.y })?.conn).toBe(pin.conn);
     expect(nameAt(geometry, { x: x + w / 2, y: geometry.items[0].y + 0.2 })).toBeNull();
+  });
+});
+
+describe("indexed rules, layout boxes, hit tests, and incremental routing", () => {
+  it("matches unindexed refusal for every kind and end", () => {
+    const index = buildRuleIndex(rules.document, rules.occurrences);
+    const indexed = { ...rules, index };
+    const ends = [
+      { occ: "a", conn: "J1" },
+      { occ: "a", conn: "J2" },
+      { occ: "a", conn: "J3" },
+      { occ: "a", conn: "J4" },
+      { occ: "b", conn: "J1" },
+      { occ: "b", conn: "J2" },
+      { occ: "b", conn: "J3" },
+      { occ: "b", conn: "J3", subport: "sp1" },
+    ];
+    for (const kind of ["link", "mate"] as const) {
+      for (const from of [null, ...ends]) {
+        for (const end of ends) {
+          expect(refusal(kind, end, from, indexed)).toBe(refusal(kind, end, from, rules));
+        }
+      }
+    }
+  });
+
+  it("sheetItems returns the exact same boxes and pins as sheetGeometry", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const cWithPins = (name: string, count: number) =>
+      ({ name, mpn: null, part: null, mount: null, hasDatum: false, pinCount: count, pins: Array.from({ length: count }, (_, i) => pin(i + 1)) }) as unknown as ViewConnector;
+    const boards = [board("a", cWithPins("J1", 6), cWithPins("J2", 4)), board("b", cWithPins("J1", 6))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1", subport: "sp1" }, b: { occ: "b", conn: "J1" } }],
+      subports: [{ id: "sp1", occ: "a", conn: "J1", name: "SPI", pins: ["1", "2"] }],
+      layout: { a: { x: 0, y: 0, unfolded: ["J1"] }, b: { x: 152.4, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    expect(sheetItems(document, view)).toEqual(sheetGeometry(document, view).items);
+  });
+
+  it("finds bus entries, pins, items, and wires through the spatial index", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const c12 = { name: "J1", mpn: null, part: null, mount: null, hasDatum: false, pinCount: 12, pins: Array.from({ length: 12 }, (_, i) => pin(i + 1)) } as unknown as ViewConnector;
+    const boards = [board("a", c12, connector("J2")), board("b", connector("J1"), connector("J2"))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } }],
+      layout: { a: { x: 0, y: 0, unfolded: ["J1"] }, b: { x: 127, y: 0 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const geometry = sheetGeometry(document, view);
+    const bus = geometry.buses[0];
+    for (const e of bus.entries) {
+      expect(entryAt(geometry, { x: (bus.trunk[1].x + e.outer) / 2, y: e.y })?.pin).toBe(e.pin);
+    }
+    const p = geometry.items[0].pins[0];
+    expect(sourceAt(geometry, p.end)?.conn).toBe(p.conn);
+    expect(itemAt(geometry, geometry.wires[0].mark)).toBe("l1");
+  });
+
+  it("keeps cached incremental drag and run-drag routes identical to a cold routeAll pass", () => {
+    const tall = board("t", ...Array.from({ length: 24 }, (_, i) => connector(`J${i + 1}`)));
+    const other = board("u", connector("J1"), connector("J2"), connector("J3"), connector("J4"));
+    const third = board("v", connector("J1"), connector("J2"), connector("J3"), connector("J4"));
+    const all = [tall, other, third];
+    const baseDoc = {
+      occurrences: all.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l1", kind: "link", a: { occ: "t", conn: "J1" }, b: { occ: "u", conn: "J1" } },
+        { id: "l2", kind: "link", a: { occ: "t", conn: "J12" }, b: { occ: "v", conn: "J2" } },
+        { id: "l3", kind: "link", a: { occ: "t", conn: "J24" }, b: { occ: "u", conn: "J3" } },
+        { id: "l4", kind: "link", a: { occ: "u", conn: "J2" }, b: { occ: "v", conn: "J1" } },
+      ],
+      layout: { t: { x: 0, y: 0 }, u: { x: 101.6, y: 0 }, v: { x: 203.2, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: all, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, baseDoc);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+
+    // Prime cache then step block `u` across facing-pin proximity and check cold equivalence.
+    const initial = sheetGeometry(baseDoc, view);
+    let movedDoc = baseDoc;
+    for (let step = 1; step <= 4; step += 1) {
+      movedDoc = { ...baseDoc, layout: { ...baseDoc.layout, u: { x: 101.6 - 1.27 * step * 10, y: 2.54 * step } } } as unknown as SystemDocument;
+      const cached = sheetGeometry(movedDoc, view);
+      sheetGeometry(emptyDoc, emptyView);
+      const cold = sheetGeometry(movedDoc, view);
+      expect(cached).toEqual(cold);
+      expect(meetings(cached.wires.map((w) => w.points))).toEqual([]);
+    }
+
+    // Wire run drag through vias: cached vs cold equivalence.
+    sheetGeometry(baseDoc, view);
+    const wire = initial.wires[0];
+    const [vias] = moveRun(wire.points, Math.min(1, corners(wire.points).length - 2), { x: 5.08, y: 5.08 });
+    const runDoc = { ...baseDoc, layout: { ...baseDoc.layout, [wire.id]: { route: vias } } } as unknown as SystemDocument;
+    const cachedRun = sheetGeometry(runDoc, view);
+    sheetGeometry(emptyDoc, emptyView);
+    const coldRun = sheetGeometry(runDoc, view);
+    expect(cachedRun).toEqual(coldRun);
+  });
+
+  it("aggregates repeated findings on one item with worst severity and all messages", () => {
+    const document = doc([link]);
+    const findings = [
+      ...Array.from({ length: 20 }, (_, i) => ({ key: `w${i}`, code: "c", severity: "warning" as const, message: `warn ${i}`, items: ["a", "ignored-net"], accepted: null })),
+      { key: "e1", code: "c", severity: "error" as const, message: "err 1", items: ["a", "l1"], accepted: null },
+    ];
+    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, document);
+    const geometry = sheetGeometry(document, view);
+    const markerA = geometry.markers.find((m) => m.item === "a");
+    expect(markerA?.severity).toBe("error");
+    expect(markerA?.about).toHaveLength(21);
+  });
+
+  it("keeps unattached wires in place during live drag and matches a cold sheetGeometry on drop", () => {
+    const boards = [
+      board("a", connector("J1"), connector("J2")),
+      board("b", connector("J1"), connector("J2")),
+      board("c", connector("J1"), connector("J2")),
+      board("d", connector("J1"), connector("J2")),
+    ];
+    const baseDoc = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l_ab", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+        { id: "l_bc", kind: "link", a: { occ: "b", conn: "J2" }, b: { occ: "c", conn: "J1" } },
+        { id: "l_cd", kind: "link", a: { occ: "c", conn: "J2" }, b: { occ: "d", conn: "J1" } },
+      ],
+      layout: { a: { x: 0, y: 0 }, b: { x: 76.2, y: 0 }, c: { x: 152.4, y: 0 }, d: { x: 228.6, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const findings = [
+      { key: "fa", code: "c", severity: "warning" as const, message: "on a", items: ["a", "l_ab"], accepted: null },
+      { key: "fd", code: "c", severity: "error" as const, message: "on d", items: ["d", "l_cd"], accepted: null },
+    ];
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, baseDoc);
+    const base = sheetGeometry(baseDoc, view);
+
+    // 1. Single-block drag: move `a` by (+12.7, +25.4).
+    const movedOneDoc = { ...baseDoc, layout: { ...baseDoc.layout, a: { x: 12.7, y: 25.4 } } } as unknown as SystemDocument;
+    const dragOne = dragSheetGeometry(base, movedOneDoc, view, new Set(["a"]));
+    expect(dragOne.wires.find((w) => w.id === "l_bc")).toBe(base.wires.find((w) => w.id === "l_bc"));
+    expect(dragOne.wires.find((w) => w.id === "l_cd")).toBe(base.wires.find((w) => w.id === "l_cd"));
+    const draggedAB = dragOne.wires.find((w) => w.id === "l_ab")!;
+    const movedPinA = dragOne.items.find((i) => i.id === "a")!.pins.find((p) => p.conn === "J1")!;
+    const pinB = dragOne.items.find((i) => i.id === "b")!.pins.find((p) => p.conn === "J1")!;
+    expect(draggedAB.points[0]).toEqual(movedPinA.end);
+    expect(draggedAB.points[draggedAB.points.length - 1]).toEqual(pinB.end);
+    for (let i = 1; i < draggedAB.points.length; i += 1) {
+      const p = draggedAB.points[i - 1], q = draggedAB.points[i];
+      expect(p.x === q.x || p.y === q.y).toBe(true);
+    }
+    expect(dragOne.markers.find((m) => m.item === "d")).toBe(base.markers.find((m) => m.item === "d"));
+    expect(dragOne.markers.find((m) => m.item === "l_cd")).toBe(base.markers.find((m) => m.item === "l_cd"));
+    expect(dragOne.markers.find((m) => m.item === "a")?.at).not.toEqual(base.markers.find((m) => m.item === "a")?.at);
+
+    // 2. Multi-block drag: move `a` and `b` together by (+12.7, +12.7).
+    const movedTwoDoc = {
+      ...baseDoc,
+      layout: { ...baseDoc.layout, a: { x: 12.7, y: 12.7 }, b: { x: 88.9, y: 12.7 } },
+    } as unknown as SystemDocument;
+    const dragTwo = dragSheetGeometry(base, movedTwoDoc, view, new Set(["a", "b"]));
+    expect(dragTwo.wires.find((w) => w.id === "l_cd")).toBe(base.wires.find((w) => w.id === "l_cd"));
+    const baseAB = base.wires.find((w) => w.id === "l_ab")!;
+    const shiftedAB = dragTwo.wires.find((w) => w.id === "l_ab")!;
+    expect(shiftedAB.points).toHaveLength(baseAB.points.length);
+    shiftedAB.points.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(baseAB.points[i].x + 12.7, 6);
+      expect(p.y).toBeCloseTo(baseAB.points[i].y + 12.7, 6);
+    });
+    expect(shiftedAB.mark.x).toBeCloseTo(baseAB.mark.x + 12.7, 6);
+    expect(shiftedAB.mark.y).toBeCloseTo(baseAB.mark.y + 12.7, 6);
+
+    // 3. On drop, normal sheetGeometry matches a cold uncached sheetGeometry bit-for-bit.
+    const drop = sheetGeometry(movedOneDoc, view);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+    sheetGeometry(emptyDoc, emptyView);
+    const cold = sheetGeometry(movedOneDoc, view);
+    expect(drop).toEqual(cold);
+    expect(meetings(drop.wires.map((w) => w.points))).toEqual([]);
+  });
+
+  it("prefix cache matches cold routeAll on unchanged, appended, and stub-colliding calls", () => {
+    const walls: Box[] = [{ x: 0, y: 0, w: 12.7, h: 25.4 }, { x: 50.8, y: 0, w: 12.7, h: 25.4 }];
+    const p1: [Port, Port] = [{ end: { x: 15.24, y: 5.08 }, side: "right" }, { end: { x: 48.26, y: 5.08 }, side: "left" }];
+    const p2: [Port, Port] = [{ end: { x: 15.24, y: 10.16 }, side: "right" }, { end: { x: 48.26, y: 10.16 }, side: "left" }];
+    // Third wire whose right-facing pin stub sits directly on p1's horizontal path (x=30.48..33.02, y=5.08).
+    const p3: [Port, Port] = [{ end: { x: 30.48, y: 5.08 }, side: "right" }, { end: { x: 48.26, y: 15.24 }, side: "left" }];
+
+    // Cold baseline for [p1, p2]
+    routeAll([], []);
+    const first = routeAll([p1, p2], walls);
+    // Unchanged call hits prefix cache
+    expect(routeAll([p1, p2], walls)).toEqual(first);
+    // Appending p3 whose stub collides with p1's cached path must trim prefix and match cold
+    const cachedWithP3 = routeAll([p1, p2, p3], walls);
+    routeAll([], []);
+    const coldWithP3 = routeAll([p1, p2, p3], walls);
+    expect(cachedWithP3).toEqual(coldWithP3);
+
+    // Mutating returned Routed/Point objects must not corrupt the cached answer.
+    const a = routeAll([p1, p2], walls);
+    const snapshot = structuredClone(a);
+    a[0]!.points[0].x = -999;
+    a[0]!.points.push({ x: 999, y: 999 });
+    a[0] = null;
+    expect(routeAll([p1, p2], walls)).toEqual(snapshot);
+  });
+
+  it("restores starting wires when dragged back to origin and reflects mid-drag document updates", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const c4 = (name: string) => ({ name, mpn: null, part: null, mount: null, hasDatum: false, pinCount: 4, pins: [pin(1), pin(2), pin(3), pin(4)] }) as unknown as ViewConnector;
+    const boards = [
+      board("a", c4("J1"), c4("J2")),
+      board("b", c4("J1"), c4("J2")),
+      board("c", c4("J1")),
+    ];
+    const baseDoc = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+        { id: "l2", kind: "link", a: { occ: "b", conn: "J2", subport: "sp1" }, b: { occ: "c", conn: "J1" } },
+      ],
+      subports: [{ id: "sp1", occ: "b", conn: "J2", name: "OLD_SP", pins: ["1", "2"] }],
+      layout: { a: { x: 0, y: 0 }, b: { x: 76.2, y: 0 }, c: { x: 152.4, y: 0 }, l1: { route: [{ x: 38.1, y: 15.24, along: "x" as const }] } },
+    } as unknown as SystemDocument;
+    const findings = [
+      { key: "fa", code: "c", severity: "warning" as const, message: "on a", items: ["a"], accepted: null },
+      { key: "fc", code: "c", severity: "error" as const, message: "on c", items: ["c"], accepted: null },
+    ];
+    const baseView = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, baseDoc);
+    const base = sheetGeometry(baseDoc, baseView);
+    expect(base.wires.find((w) => w.id === "l1")?.held).toBe(true);
+
+    // Dragged back to origin (zero offset): attached wire returns to its exact base wire (including held state).
+    const backAtOrigin = dragSheetGeometry(base, baseDoc, baseView, new Set(["a"]));
+    expect(backAtOrigin.wires.find((w) => w.id === "l1")).toBe(base.wires.find((w) => w.id === "l1"));
+
+    // Mid-drag save by someone else: renames `b` and `sp1`, deletes `c` (and `l2`), and keeps `a` moving.
+    const nextBoards = [
+      board("a", c4("J1"), c4("J2")),
+      { ...board("b", c4("J1"), c4("J2")), name: "RENAMED_B" },
+    ];
+    const nextDoc = {
+      occurrences: nextBoards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } }],
+      subports: [{ id: "sp1", occ: "b", conn: "J2", name: "NEW_SP", pins: ["1", "2"] }],
+      layout: { a: { x: 12.7, y: 12.7 }, b: { x: 76.2, y: 0 } },
+    } as unknown as SystemDocument;
+    const nextView = fitView({ occurrences: nextBoards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, nextDoc);
+    const midDrag = dragSheetGeometry(base, nextDoc, nextView, new Set(["a"]));
+    expect(midDrag.items.find((i) => i.id === "b")?.name).toBe("RENAMED_B");
+    expect(midDrag.groups.find((g) => g.id === "sp1")?.name).toBe("NEW_SP");
+    expect(midDrag.items.find((i) => i.id === "c")).toBeUndefined();
+    expect(midDrag.markers.find((m) => m.item === "c")).toBeUndefined();
+    expect(midDrag.markers.find((m) => m.item === "a")).toBeDefined();
+  });
+
+  it("matches cold sheetGeometry across seeded random edit chains (add, remove, 0.1 mm move, rename, dismiss)", () => {
+    let seed = 0x51a7c0de;
+    const next = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const ri = (n: number) => Math.floor(next() * n);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+
+    const assertColdEqual = (d: SystemDocument, v: SystemView, label: string) => {
+      const warm = sheetGeometry(d, v);
+      sheetGeometry(emptyDoc, emptyView);
+      const cold = sheetGeometry(d, v);
+      expect(warm, label).toEqual(cold);
+    };
+
+    for (let s = 0; s < 200; s += 1) {
+      const nBoards = 3 + ri(3);
+      const boards: ViewOccurrence[] = [];
+      const layout: Record<string, { x: number; y: number }> = {};
+      for (let b = 0; b < nBoards; b += 1) {
+        const id = `b${b}`;
+        const nConns = 2 + ri(3);
+        boards.push(board(id, ...Array.from({ length: nConns }, (_, c) => connector(`J${c + 1}`))));
+        layout[id] = { x: (ri(10) * 6 + b * 2) * 1.27, y: (ri(8) * 5) * 1.27 };
+      }
+      const conns: { id: string; kind: "link"; a: { occ: string; conn: string }; b: { occ: string; conn: string } }[] = [];
+      const pickPair = () => {
+        const i = ri(nBoards);
+        const j = (i + 1 + ri(nBoards - 1)) % nBoards;
+        const a = { occ: boards[i].id, conn: boards[i].connectors[ri(boards[i].connectors.length)].name };
+        const b = { occ: boards[j].id, conn: boards[j].connectors[ri(boards[j].connectors.length)].name };
+        return { a, b };
+      };
+      const initCount = 2 + ri(4);
+      for (let k = 0; k < initCount; k += 1) conns.push({ id: `l${k}`, kind: "link", ...pickPair() });
+      const suggestions = [
+        { key: "sug:0", ...pickPair(), ambiguous: false },
+      ];
+
+      let curBoards = boards;
+      let curConns = conns;
+      let curSugs = suggestions;
+      let curLayout = layout;
+      let curExports: { id: string; name: string; end: { occ: string; conn: string } }[] = [
+        { id: "ex0", name: "OUT", end: { occ: boards[0].id, conn: boards[0].connectors[0].name } },
+      ];
+      const build = () => {
+        const d = {
+          occurrences: curBoards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+          connections: curConns,
+          exports: curExports,
+          layout: curLayout,
+        } as unknown as SystemDocument;
+        const v = fitView({ occurrences: curBoards, connections: [], suggestions: curSugs, subportSuggestions: [], findings: [] } as unknown as SystemView, d);
+        return { d, v };
+      };
+
+      // Prime cache with initial sheet
+      let { d, v } = build();
+      sheetGeometry(d, v);
+      // 1. Unchanged call
+      assertColdEqual(d, v, `s${s}:unchanged`);
+
+      // 2. Dismiss suggestions (shrinks pairs -> full reroute)
+      curSugs = [];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:dismiss`);
+
+      // 3. Append a new link at the end (no suggestions -> exercises append-only reuse)
+      curConns = [...curConns, { id: `l_add_${s}`, kind: "link", ...pickPair() }];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:add`);
+
+      // 4. Remove a link (alternate last vs interior)
+      if (curConns.length > 1) {
+        const drop = s % 2 === 0 ? curConns.length - 1 : ri(curConns.length);
+        curConns = curConns.filter((_, idx) => idx !== drop);
+        ({ d, v } = build());
+        assertColdEqual(d, v, `s${s}:remove`);
+      }
+
+      // 5. Sub-grid move by 0.1 mm (x or y)
+      const moveId = curBoards[ri(curBoards.length)].id;
+      curLayout = {
+        ...curLayout,
+        [moveId]: s % 2 === 0
+          ? { x: curLayout[moveId].x + 0.1, y: curLayout[moveId].y }
+          : { x: curLayout[moveId].x, y: curLayout[moveId].y + 0.1 },
+      };
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:move0.1`);
+
+      // 6. Rename a block and an export
+      curBoards = curBoards.map((b, idx) => (idx === 0 ? { ...b, name: `LONG_RENAMED_${s}` } : b));
+      curExports = [{ ...curExports[0], name: `RENAMED_EXPORT_${s}` }];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:rename`);
+    }
   });
 });

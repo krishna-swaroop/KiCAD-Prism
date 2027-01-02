@@ -69,23 +69,18 @@ function shortNet(net: string | null): string | null {
   return net ? spelt(net.slice(net.lastIndexOf("/") + 1) || net) : null;
 }
 
-type Row = { pin: ViewPin } | { sub: DocumentSubport };
+export type Row = { pin: ViewPin } | { sub: DocumentSubport };
 
 /** The rows under the pin: every pin when open, else the sub-ports and the ungrouped pins in pin order. */
-function rowsOf(pins: ViewPin[], subports: DocumentSubport[], open: boolean): Row[] {
+export function rowsOf(pins: ViewPin[], subports: DocumentSubport[], open: boolean): Row[] {
+  if (!open && !subports.length) return [];
   const order = numbers(pins);
   if (open) return order.map((pin) => ({ pin }));
-  if (!subports.length) return [];
   const index = new Map(order.map((p, i) => [p.number, i]));
   const grouped = new Set(subports.flatMap((s) => s.pins));
   const firsts = subports.map((sub) => ({ at: Math.min(...sub.pins.map((n) => index.get(n) ?? Infinity)), row: { sub } as Row }));
   const free = order.flatMap((pin) => (grouped.has(pin.number) ? [] : [{ at: index.get(pin.number)!, row: { pin } as Row }]));
   return [...firsts, ...free].sort((a, b) => a.at - b.at).map((x) => x.row);
-}
-
-/** How many rows a connector takes under its own pin. */
-export function rowsBelow(pins: ViewPin[], subports: DocumentSubport[], open: boolean): number {
-  return rowsOf(pins, subports, open).length;
 }
 
 function tagWidth(name: string): number {
@@ -94,8 +89,8 @@ function tagWidth(name: string): number {
 
 /** The bus and sub-ports of one connector, or null when it is a plain pin. */
 export function connectorBus(pin: { occ: string; conn: string; side: Side; end: Point }, pins: ViewPin[],
-  subports: DocumentSubport[], open: boolean): { bus: SheetBus; groups: SheetGroup[] } | null {
-  const rows = rowsOf(pins, subports, open);
+  subports: DocumentSubport[], open: boolean, precomputed?: Row[]): { bus: SheetBus; groups: SheetGroup[] } | null {
+  const rows = precomputed ?? rowsOf(pins, subports, open);
   if (!rows.length) return null;
   const dir = pin.side === "right" ? 1 : -1;
   const trunkX = pin.end.x + dir * PITCH;
