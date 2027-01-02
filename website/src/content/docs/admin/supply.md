@@ -332,9 +332,15 @@ are kept.
   once, then again after 90 days. Arrow, TME, Avnet and Mouser go first because
   they look up many numbers in one call, and DigiKey and Farnell only search the
   parts none of those carries. TI Store and Samtec are asked for their own parts
-  only, here and everywhere else in Supply. Each connector card shows the **Library** bar: parts
+  only, here and everywhere else in Supply. LCSC, JLCPCB and CSV rows cost no
+  calls: every library part they name is matched. Each connector card shows the **Library** bar: parts
   searched, found, not carried, waiting, and the days left. Turn the pass off
   with **Library parts nobody follows** in the spare work settings.
+- The prices and stock of those parts are read again about once a month, last of
+  all the spare work. DigiKey is left out, because it reads one part per call.
+  Where a distributor limits storage, this needs **Keep prices of parts not in
+  use** on the connector. Turn it off with **Prices of library parts nobody
+  follows**.
 - Call counts are kept for 90 days.
 - To add a provider Prism doesn't know, install it as a plugin through the
   `prism.supply_providers` entry point (see

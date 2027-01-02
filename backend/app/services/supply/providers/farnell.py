@@ -31,6 +31,7 @@ number, since several in one ``manuPartNum`` term find nothing.
 from __future__ import annotations
 
 import unicodedata
+from dataclasses import replace
 from datetime import datetime
 from urllib.parse import quote
 from typing import Any, Mapping, Sequence
@@ -138,7 +139,7 @@ class FarnellProvider(HttpProvider):
             if product.get("sku") and product.get("translatedManufacturerPartNumber")
         ]
         return [
-            _match(product, str(product["sku"]), str(product["translatedManufacturerPartNumber"]), self._store)
+            self._match(product)
             for product in keep_family(found, wanted, lambda product: str(product["translatedManufacturerPartNumber"]))
         ]
 
@@ -154,9 +155,16 @@ class FarnellProvider(HttpProvider):
             if product.get("sku") and product.get("translatedManufacturerPartNumber")
         ]
         return [
-            _match(product, str(product["sku"]), str(product["translatedManufacturerPartNumber"]), self._store)
+            self._match(product)
             for product in keep_family(found, wanted, lambda product: str(product["translatedManufacturerPartNumber"]))
         ]
+
+    def _match(self, product: Mapping[str, Any]) -> PartMatch:
+        """The match with its whole offer: a search answers with the same record a read does."""
+
+        sku = str(product["sku"])
+        match = _match(product, sku, str(product["translatedManufacturerPartNumber"]), self._store)
+        return replace(match, offer=_offer(sku, product, self._currency, self._clock(), self._store))
 
     def get_offers(self, skus: Sequence[str]) -> list[Offer]:
         # Several SKUs go in one ``id`` term, separated by spaces (checked live on 2026-10-14: four SKUs, one call, all four
@@ -331,5 +339,6 @@ SPEC = ProviderSpec(
     factory=lambda config: FarnellProvider(config),
     storefronts=STOREFRONTS,
     default_daily_budget=1000,
+    search_reads_offers=True,
     guesses_packaging=False,
 )

@@ -30,8 +30,8 @@ ALERT_PRICE_RISE_RANGE = (1, 500)
 ALERT_LIKELY_OUT_RANGE = (50, 99)
 SPARES_MODES = ("flat", "package")
 # In the order spare budget is spent: parts waiting for room, then tier-2 parts ahead of their time, then notices of untracked parts,
-# then matching the library's parts nothing follows (``library_match``).
-SPARE_KINDS = ("waiting", "tier2_early", "notices", "library")
+# then matching the library's parts nothing follows (``library_match``), then reading their prices once a month.
+SPARE_KINDS = ("waiting", "tier2_early", "notices", "library", "library_prices")
 
 
 @dataclass(frozen=True, slots=True)

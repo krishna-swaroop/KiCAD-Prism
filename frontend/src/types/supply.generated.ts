@@ -2361,6 +2361,7 @@ export interface Sourcing {
 
 export interface SpareWork {
   library: boolean;
+  library_prices: boolean;
   notices: boolean;
   tier2_early: boolean;
   waiting: boolean;

@@ -71,11 +71,11 @@ def refresh_scheduled(conn, connector_id: str, now: datetime) -> None:
 
 def _has_spare(conn, row, now: datetime) -> bool:
     """Whether a connector has free calls to spend right now (see ``quota.free_allowance``). The figure for scheduled work is
-    worked out again when it is more than 5 minutes old."""
+    worked out again when it is more than 5 minutes old. A connector that costs nothing always has."""
 
     try:
         if not registry.get_spec(row["provider"]).metered:
-            return False
+            return True
     except registry.UnknownProvider:
         return False
     account = accounts.resolve(conn, row["id"])
@@ -96,7 +96,7 @@ def _has_spare(conn, row, now: datetime) -> bool:
 
 def _spare_work_due(conn, row, now: datetime, kinds: list[str]) -> bool:
     """Whether a connector has spare work that is due, for the kinds switched on: a part waiting for room that is due a search or a read,
-    a tier-2 listing old enough to read early, a notice to read, a library part to match. Each is a single-row look. Late committed reads (``overdue``) are not
+    a tier-2 listing old enough to read early, a notice to read, a library part to match or to price. Each is a single-row look. Late committed reads (``overdue``) are not
     asked here: the main "due" query queues them already."""
 
     cid = row["id"]
@@ -110,7 +110,9 @@ def _spare_work_due(conn, row, now: datetime, kinds: list[str]) -> bool:
         return False
     if "notices" in kinds and has_notices and details.due(conn, cid, "notices", now, 1, untracked=True):
         return True
-    return "library" in kinds and bool(library_match.pending(conn, cid, row["provider"], now, 1))
+    if "library" in kinds and library_match.pending(conn, cid, row["provider"], now, 1):
+        return True
+    return "library_prices" in kinds and bool(spare_listings(conn, cid, now, 1, "library"))
 
 
 def _has_pool_or_spare(conn, row, now: datetime) -> bool:
@@ -296,7 +298,7 @@ def _spend_spare(
     connectors: ConnectorService, connector_id: str, *, poller: Poller | None = None, discoverer: Discoverer | None = None
 ) -> tuple[int, int]:
     """Use budget that would otherwise go unused, once all committed work is done. In order: searches and reads for parts
-    late committed reads, then those waiting for room, then tier-2 parts ahead of their time, then notices, then the library pass. Best effort, and each stops where the spare allowance does.
+    late committed reads, then those waiting for room, then tier-2 parts ahead of their time, then notices, then the library pass, then the prices of library parts nothing follows. Best effort, and each stops where the spare allowance does.
     Returns the calls it spent and the listings it read."""
 
     calls = listings = 0
@@ -320,6 +322,9 @@ def _spend_spare(
             calls += details.run_spare(connectors, connector_id).read
         if "library" in kinds:
             calls += discoverer.run(connector_id, library=True).searched
+        if "library_prices" in kinds:
+            prices = poller.poll_connector(connector_id, spare="library")
+            calls, listings = calls + prices.calls, listings + prices.polled
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).warning("Spare work not done", exc_info=True)
     return calls, listings

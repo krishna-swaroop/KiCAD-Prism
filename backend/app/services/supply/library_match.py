@@ -8,6 +8,11 @@ Distributors that look up many numbers in one call (``search_batch`` of at least
 up a few at a time only searches the gaps: a part every such distributor has searched and none of them carries. A maker's own
 store (``ProviderSpec.makers``) is asked for all of its makers' parts, and for no others.
 
+A connector fed by a file costs nothing to ask, so there only the parts its rows name are searched.
+
+Prices of these parts are read again each month from spare budget (``poller.library_listings``) where ``price_providers``
+allows it.
+
 Functions on a connection; none commit.
 """
 
@@ -23,6 +28,8 @@ from app.services.supply.providers import registry
 
 RESEARCH_AFTER = timedelta(days=90)
 BATCH_FIRST = 10
+# Parts one run searches at a connector that costs nothing.
+FREE_PER_RUN = 200
 
 # Library parts nothing follows, by their searches at connector %(connector)s. Aliases: cp component_parts, d discovery_runs.
 _LIBRARY = """
@@ -43,6 +50,36 @@ _GAP = """
         SELECT 1 FROM supply_connectors b WHERE b.provider = ANY(%(batch)s) AND b.enabled AND b.paused_reason = '' AND b.id <> %(connector)s
           AND NOT EXISTS (SELECT 1 FROM supply_discovery_runs s WHERE s.part_id = cp.part_id AND s.connector_id = b.id))
 """
+
+
+# For a connector fed by a file: one of its rows has the part's number and is not yet a listing of this part, nor counted for another.
+# An import clears the searches, so without this every import would match every part again. An array, so it is worked out once.
+_IN_FILE = """
+    AND cp.part_id = ANY(ARRAY(
+        SELECT k.part_id FROM supply_csv_offers o JOIN (
+            SELECT id AS part_id, match_key FROM supply_parts
+            UNION SELECT part_id, match_key FROM supply_part_numbers WHERE source IN ('person', 'suggested')
+        ) k ON k.match_key = o.match_key
+        WHERE o.connector_id = %(connector)s AND NOT EXISTS (
+            SELECT 1 FROM supply_listings l WHERE l.connector_id = o.connector_id AND l.sku = o.sku
+              AND ((l.part_id = k.part_id AND l.match_state <> 'gone') OR supply_counted(l.match_state)))))
+"""
+
+
+def _csv_fed(provider: str) -> bool:
+    try:
+        return registry.get_spec(provider).csv_fed
+    except registry.UnknownProvider:
+        return False
+
+
+def price_providers() -> tuple[list[str], list[str]]:
+    """The providers whose prices of parts nothing follows are refreshed: those that read several listings in a call, a maker's
+    own store (few parts) and those that cost nothing. One that reads a part a call (DigiKey) keeps its calls for followed
+    parts. Second, those of them that limit storage, read only where the connector may keep the answer (``keep_unused``)."""
+
+    specs = [spec for spec in registry.list_specs(include_dev=True) if spec.max_batch > 1 or spec.makers or not spec.metered]
+    return [spec.key for spec in specs], [spec.key for spec in specs if spec.limits_storage]
 
 
 def _batch_providers() -> list[str]:
@@ -72,7 +109,7 @@ def pending(conn, connector_id: str, provider: str, now: datetime, limit: int) -
 
     if not component_parts.library_present(conn):
         return []
-    gap = _GAP if fills_gaps(provider) else ""
+    gap = _IN_FILE if _csv_fed(provider) else _GAP if fills_gaps(provider) else ""
     rows = conn.execute(
         f"SELECT cp.part_id {_LIBRARY} AND {_DUE} {gap} "
         "ORDER BY (d.part_id IS NULL) DESC, COALESCE(d.last_run_at, '-infinity'::timestamptz), cp.part_id LIMIT %(limit)s",

@@ -216,7 +216,8 @@ class Discoverer:
         with self._store.connection() as conn:
             if library:
                 # Searched at the slowest tier's terms; spare budget pays, so the tier only names the work.
-                pending = [PendingPart(part_id, 2, True) for part_id in library_match.pending(conn, connector_id, spec.key, now, limit * group_size)]
+                many = limit * group_size if spec.metered else library_match.FREE_PER_RUN
+                pending = [PendingPart(part_id, 2, True) for part_id in library_match.pending(conn, connector_id, spec.key, now, many)]
             elif waiting:
                 pending = pending_waiting(conn, connector_id, now, limit * group_size)
             else:
