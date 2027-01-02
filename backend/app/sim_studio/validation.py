@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable, Mapping
 
-from app.sim_studio import copper_connectivity, model_files, pi_validation, tree_validation
+from app.sim_studio import copper_connectivity, model_files, pi_validation, setup_warnings, tree_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.copper_connectivity import NetCopper
 from app.sim_studio.models import Converter, DcDropAnalysis, PiAcAnalysis, SetupIssue, SimSetup
@@ -281,7 +281,19 @@ def preflight(
             issues.warning("connectivity-not-checked", "/analyses",
                            "Copper connectivity from loads to sources is checked when the engine meshes the board; "
                            "this preflight checks nets and the power tree only.")
+    for item in setup_warnings.check(setup, facts, copper=None):
+        issues.warning(item.code, _warning_path(setup, item), item.message)
     return issues.items
+
+
+def _warning_path(setup: SimSetup, warning: setup_warnings.SetupWarning) -> str:
+    kind, _, ident = warning.node.partition(":")
+    collection = {"rail": "rails", "load": "loads", "converter": "converters", "source": "sources"}.get(kind)
+    if collection:
+        index = next((pos for pos, item in enumerate(getattr(setup, collection)) if item.id == ident), None)
+        if index is not None:
+            return f"/{collection}/{index}"
+    return "/analyses"
 
 
 def _model_files(setup: SimSetup, issues: _Issues) -> None:

@@ -16,7 +16,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useHotkeys } from "@/hooks/use-hotkeys";
 
 import type { SignoffCheck } from "../signoff/signoff-model";
-import type { SetupWarning } from "../types";
+import type { ConfirmedWarning, SetupWarning, WarningLink } from "../types";
 import { useLatest } from "../use-latest";
 
 import type { BoardIndex } from "./board-index";
@@ -31,6 +31,7 @@ import {
 } from "./power-tree-model";
 import { ELEMENT_STYLE, NODE_TYPES, type ElementNodeData, type FoldNodeData } from "./power-tree-nodes";
 import { EDGE_TYPES, wireWidth, type WireData } from "./power-tree-wires";
+import { warningHasNode, type NodeWarningSummary } from "./readiness";
 
 export type TreeEdit = (state: TreeState, board: BoardIndex) => TreeState | { state: TreeState; node: string };
 
@@ -51,14 +52,21 @@ type Props = {
     focus: { nodes: string[]; seq: number } | null;
     /** Per element, how many facts it lacks. */
     gaps: Map<string, number>;
+    /** Per element, its active warning/error summary. */
+    nodeWarnings?: Map<string, NodeWarningSummary>;
     /** Active readiness warnings on the setup. */
     warnings?: SetupWarning[];
+    /** Confirmed readiness warnings on the setup. */
+    confirmedWarnings?: ConfirmedWarning[];
+    onSecondary?: (link: WarningLink) => void;
     /** Per element, its sign-off checks. */
     checks: Map<string, SignoffCheck[]>;
     onCheck: (check: SignoffCheck, element: TreeElement) => void;
 };
 
 const NO_CHECKS: SignoffCheck[] = [];
+const NO_WARNINGS: SetupWarning[] = [];
+const NO_CONFIRMED: ConfirmedWarning[] = [];
 
 const ADD: { kind: ElementKind; key: string; title: string }[] = [
     { kind: "source", key: "s", title: "Add an input supply: a connector that feeds a rail" },
@@ -84,7 +92,7 @@ interface PaletteState {
     from?: string;
 }
 
-function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, warnings = [], checks, onCheck }: Props) {
+function Canvas({ state, board, candidates, canEdit, active, selected, onSelect, onEdit, onInfer, inferring, focus, gaps, nodeWarnings, warnings = NO_WARNINGS, confirmedWarnings = NO_CONFIRMED, onSecondary, checks, onCheck }: Props) {
     const flow = useReactFlow();
     const wrapper = useRef<HTMLDivElement>(null);
     const { elements, edges } = useMemo(() => treeOf(state), [state]);
@@ -120,6 +128,8 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
         (node) => ({ top: placeOf(node).y, height: SIZE[node.startsWith("fold:") ? "load" : parseNode(node).kind].height }),
         (node) => node.startsWith("rail:")), [wires, placeOf]);
 
+    const highlighted = useMemo(() => new Set(selected === null && focus?.nodes.length ? focus.nodes : []), [selected, focus]);
+
     const nodes: Node[] = useMemo(() => {
         const volts = voltsOf(elements);
         const dataOf = (element: TreeElement): ElementNodeData => ({
@@ -132,6 +142,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
             onSelect: pickNode,
             height: spans.get(element.node)?.height,
             gaps: gaps.get(element.node) ?? 0,
+            warnings: nodeWarnings?.get(element.node),
             checks: checks.get(element.node) ?? NO_CHECKS,
         });
         const common = (id: string) => ({ id, draggable: canEdit, ...(measured[id] ? { measured: measured[id] } : {}) });
@@ -140,7 +151,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 if (foldOf.has(element.node)) return [];
                 const { x, y } = placeOf(element.node);
                 return [{
-                    ...common(element.node), type: element.kind, data: dataOf(element), selected: element.node === selected,
+                    ...common(element.node), type: element.kind, data: dataOf(element), selected: element.node === selected || highlighted.has(element.node),
                     position: { x, y: spans.get(element.node)?.top ?? y },
                 }];
             }),
@@ -149,7 +160,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 data: { loads: fold.loads.map(dataOf), selected, onSelect: pickNode } satisfies FoldNodeData,
             }] : [])),
         ];
-    }, [elements, folds, foldOf, flows, channels, away, spans, placeOf, board, gaps, checks, openCheck, pickNode, selected, canEdit, measured]);
+    }, [elements, folds, foldOf, flows, channels, away, spans, placeOf, board, gaps, nodeWarnings, checks, openCheck, pickNode, selected, highlighted, canEdit, measured]);
 
     const flowEdges: Edge[] = useMemo(() => {
         const picked = selected && (foldOf.get(selected) ?? selected);
@@ -340,25 +351,14 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                     </FloatingToolbar>
                 </Panel>
                 {element && (
-                    // Short of the toolbar at the bottom.
-                    <Panel position="top-right" className="flex max-h-[calc(100%-5.5rem)] flex-col">
-                        <ElementInspector
-                            key={element.node}
-                            element={element}
-                            setup={state.setup}
-                            board={board}
-                            candidates={candidates}
-                            canEdit={canEdit}
-                            checks={checks.get(element.node) ?? NO_CHECKS}
-                            warnings={warnings.filter((item) => item.node === element.node)}
-                            onCheck={(check) => onCheck(check, element)}
-                            onPatch={(patch) => void onEdit((current, b) => updateElement(current, b, element.node, patch))
-                                .catch(() => undefined)}
-                            onSolved={(solved) => void onEdit((current) => setSolved(current, element.id, solved)).catch(() => undefined)}
-                            onRemove={remove}
-                            onClose={() => onSelect(null)}
-                        />
-                    </Panel>
+                    <InspectorPanel
+                        element={element} setup={state.setup} board={board} candidates={candidates} canEdit={canEdit}
+                        checks={checks.get(element.node) ?? NO_CHECKS} warnings={warnings} confirmedWarnings={confirmedWarnings}
+                        onSecondary={onSecondary} onCheck={(check) => onCheck(check, element)}
+                        onPatch={(patch) => void onEdit((current, b) => updateElement(current, b, element.node, patch)).catch(() => undefined)}
+                        onSolved={(solved) => void onEdit((current) => setSolved(current, element.id, solved)).catch(() => undefined)}
+                        onRemove={remove} onClose={() => onSelect(null)}
+                    />
                 )}
             </ReactFlow>
             {palette && (
@@ -379,6 +379,36 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
                 <EmptyState canEdit={canEdit} inferring={inferring} onInfer={() => onInfer("replace")} onAdd={add} />
             )}
         </div>
+    );
+}
+
+function InspectorPanel({ element, setup, board, candidates, canEdit, checks, warnings, confirmedWarnings, onSecondary, onCheck, onPatch, onSolved, onRemove, onClose }: {
+    element: TreeElement;
+    setup: TreeState["setup"];
+    board: BoardIndex | null;
+    candidates: Candidates;
+    canEdit: boolean;
+    checks: SignoffCheck[];
+    warnings: SetupWarning[];
+    confirmedWarnings: ConfirmedWarning[];
+    onSecondary?: (link: WarningLink) => void;
+    onCheck: (check: SignoffCheck) => void;
+    onPatch: (patch: Parameters<typeof updateElement>[3]) => void;
+    onSolved: (solved: boolean) => void;
+    onRemove: () => void;
+    onClose: () => void;
+}) {
+    const elementWarnings = warnings.filter((item) => warningHasNode(item, element.node));
+    const elementConfirmed = confirmedWarnings.filter((item) => warningHasNode(item, element.node));
+    return (
+        // Keep clear of the bottom toolbar and scroll inside on short viewports.
+        <Panel position="top-right" className="z-float flex max-h-[calc(100%-4.5rem)] flex-col">
+            <ElementInspector
+                key={element.node} element={element} setup={setup} board={board} candidates={candidates} canEdit={canEdit}
+                checks={checks} warnings={elementWarnings} confirmedWarnings={elementConfirmed}
+                onSecondary={onSecondary} onCheck={onCheck} onPatch={onPatch} onSolved={onSolved} onRemove={onRemove} onClose={onClose}
+            />
+        </Panel>
     );
 }
 

@@ -14,14 +14,17 @@ import re
 from collections import defaultdict
 from typing import Any, Literal, Mapping, Optional
 
+from pydantic import Field
+
 from app.sim_studio import copper_connectivity, pi_validation
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.copper_connectivity import NetCopper
 from app.sim_studio.drafting import _GROUND, rail_voltage
 from app.sim_studio.model_base import Strict
-from app.sim_studio.models import Converter, Load, SimSetup
+from app.sim_studio.models import Converter, FactSource, Load, SimSetup
 from app.sim_studio.power_tree import _is_connector
 from app.sim_studio.rail_links import joins
+from app.sim_studio.readiness_facts import QuestionId
 from app.sim_studio.supply_currents import best_efficiency
 
 CONFIRM_PREFIX = "confirmed/"
@@ -58,23 +61,54 @@ class WarningFix(Strict):
     source: Literal["user", "project", "assumed"] = "user"
 
 
+class WarningLink(Strict):
+    """A secondary jump target for a warning (e.g. a part's voltage rating)."""
+
+    label: str
+    node: str
+    fact_key: str
+
+
 class SetupWarning(Strict):
     """Something in the setup that looks wrong before a run."""
 
     #: Stable identifier, e.g. ``linear-step-up/u4``.
     key: str
     code: str
-    #: Canvas element: ``rail:3v3``, ``load:u7``, ``converter:u3``, ``source:j1`` or ``board``.
+    #: Severity: ``error`` for hard engine refusals (disconnected copper), ``warning`` otherwise.
+    severity: Literal["warning", "error"] = "warning"
+    #: Primary canvas element opened on click: ``rail:3v3``, ``load:u7``, ``converter:u3``, ``source:j1`` or ``board``.
     node: str
+    #: Every canvas element this warning applies to (for badges and element boxes).
+    nodes: list[str] = Field(default_factory=list)
     #: Fact key where the value is edited, for jumping straight to its field.
     fact_key: str
-    #: One sentence naming the part or rail, what looks wrong, and why.
+    #: Short line naming the part or rail and its conflicting values.
     message: str
     fix: Optional[WarningFix] = None
+    #: Optional secondary jump (e.g. to a part's own voltage rating field).
+    secondary: Optional[WarningLink] = None
     #: Whether confirming this warning with a note silences it (false for hard engine errors).
     confirmable: bool = True
     #: Exact provenance key tying a confirmation to the current values (``confirmed/<key>@<digest>``).
     confirm_key: Optional[str] = None
+    #: Questions whose readiness state this warning affects.
+    questions: list[QuestionId] = Field(default_factory=list)
+
+
+class ConfirmedWarning(Strict):
+    """A confirmable warning that has been confirmed for its current values."""
+
+    key: str
+    code: str
+    node: str
+    nodes: list[str] = Field(default_factory=list)
+    fact_key: str
+    message: str
+    confirm_key: str
+    note: str
+    source: FactSource = "user"
+    questions: list[QuestionId] = Field(default_factory=list)
 
 
 def _confirm_key(key: str, *values: Any) -> str:
@@ -143,21 +177,26 @@ def _check_linear_step_up(setup: SimSetup) -> list[SetupWarning]:
         if out_rail.voltage_v > in_rail.voltage_v * (1 + 1e-6):
             part = _part_name(converter.component, converter.id)
             key = f"linear-step-up/{converter.id}"
+            node = f"converter:{converter.id}"
             out.append(SetupWarning(
                 key=key,
                 code="linear-step-up",
-                node=f"converter:{converter.id}",
+                node=node,
+                nodes=[node],
                 fact_key=f"converters/{converter.id}/kind",
-                message=(
-                    f"{part} is linear, so its {_leaf(out_rail.net)} output ({out_rail.voltage_v:g} V) "
-                    f"cannot be above its {_leaf(in_rail.net)} input ({in_rail.voltage_v:g} V)."
-                ),
+                message=f"{part} (linear): {_leaf(out_rail.net)} {out_rail.voltage_v:g} V above {_leaf(in_rail.net)} {in_rail.voltage_v:g} V",
                 confirm_key=_confirm_key(
                     key, converter.kind, converter.input_rail, in_rail.net, round(in_rail.voltage_v, 6),
                     out_rail.id, out_rail.net, round(out_rail.voltage_v, 6),
                 ),
+                questions=["dc-drop", "thermal", "sign-off"],
             ))
     return out
+
+
+def _share_summary(shares: list[tuple[str, float]]) -> str:
+    shown = ", ".join(f"{name} {watts:.3g} W" for name, watts in shares[:3])
+    return f"{shown} +{len(shares) - 3}" if len(shares) > 3 else shown
 
 
 def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
@@ -178,19 +217,31 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
         for sink in ((setup.thermal_environment.attachments if setup.thermal_environment else None) or ())
     }
     connector_warned: set[str] = set()
-    board_heat: dict[str, tuple[float, str]] = {}
+    board_heat: dict[str, tuple[float, str, list[str], list[tuple[str, float]]]] = {}
     out: list[SetupWarning] = []
 
     for ref in sorted(set(part_loads) | set(part_convs)):
-        loads = part_loads.get(ref, [])
+        raw_loads = part_loads.get(ref, [])
         convs = part_convs.get(ref, [])
-        node = f"converter:{convs[0].id}" if convs else f"load:{loads[0].id}"
+        # Open the load with the largest power share first; attach warning to every load of this part.
+        loads = sorted(
+            raw_loads,
+            key=lambda item: (-(item.current_a * rails[item.rail].voltage_v if item.rail in rails else 0.0), item.id),
+        )
+        nodes = list(dict.fromkeys([*(f"converter:{c.id}" for c in convs), *(f"load:{l.id}" for l in loads)]))
+        node = nodes[0]
         part = _part_name(ref, ref)
+        rail_shares: list[tuple[str, float]] = []
+        for load in loads:
+            if load.rail in rails:
+                share = load.current_a * rails[load.rail].voltage_v
+                if share > 0:
+                    rail_shares.append((_leaf(rails[load.rail].net), share))
         pf = (setup.part_facts or {}).get(ref)
         if pf and pf.dissipation_w is not None:
             watts = pf.dissipation_w
         else:
-            watts = sum(load.current_a * rails[load.rail].voltage_v for load in loads if load.rail in rails)
+            watts = sum(share for _, share in rail_shares)
             for converter in convs:
                 source = sources.get(converter.output_source)
                 if source is None or source.rail not in rails or converter.input_rail not in rails:
@@ -207,24 +258,24 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
                 connector_warned.add(ref)
                 fact_key = f"part_facts/{ref}/dissipation_w"
                 key = f"connector-heat/{part}"
+                detail = f" ({_share_summary(rail_shares)})" if len(rail_shares) > 1 else ""
                 out.append(SetupWarning(
                     key=key,
                     code="connector-heat",
                     node=node,
+                    nodes=nodes,
                     fact_key=fact_key,
-                    message=(
-                        f"{part} is a connector drawing {watts:.3g} W, which thermal treats as heat on the board "
-                        f"until its Heat is set to 0 W."
-                    ),
-                    fix=WarningFix(label="Set heat to 0 W", fact_key=fact_key, value=0.0, source="user"),
+                    message=f"{part} connector: {watts:.3g} W counted as heat in Thermal{detail}",
+                    fix=WarningFix(label=f"Set {part} heat to 0 W", fact_key=fact_key, value=0.0, source="user"),
                     confirm_key=_confirm_key(key, part, round(watts, 6)),
+                    questions=["thermal", "sign-off"],
                 ))
         if watts > 0:
-            board_heat[ref] = (watts, node)
+            board_heat[ref] = (watts, node, nodes, rail_shares)
 
     if board_heat:
         ranked = sorted(board_heat.items(), key=lambda item: (-item[1][0], item[0]))
-        for index, (ref, (watts, node)) in enumerate(ranked):
+        for index, (ref, (watts, node, nodes, rail_shares)) in enumerate(ranked):
             if ref in sinks or ref in connector_warned:
                 continue
             other_max = ranked[1][1][0] if index == 0 and len(ranked) > 1 else ranked[0][1][0] if index > 0 else 0.0
@@ -239,27 +290,49 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
             if not (is_high or is_outlier):
                 continue
             part = _part_name(ref, ref)
+            detail = f" ({_share_summary(rail_shares)})" if len(rail_shares) > 1 else ""
             if is_outlier and not is_high:
                 ratio = watts / other_max
-                msg = (
-                    f"{part} gives off {watts:.3g} W ({ratio:.0f}× the next hottest part); "
-                    "check its current or set Heat if power leaves the board."
-                )
+                msg = f"{part}: {watts:.3g} W{detail} ({ratio:.0f}× next hottest), no heatsink"
             else:
-                msg = (
-                    f"{part} gives off {watts:.3g} W with no heatsink; "
-                    "check its current or set Heat if power leaves the board."
-                )
+                msg = f"{part}: {watts:.3g} W{detail}, no heatsink"
             key = f"outlier-heat/{part}"
             out.append(SetupWarning(
                 key=key,
                 code="outlier-heat",
                 node=node,
+                nodes=nodes,
                 fact_key=f"part_facts/{ref}/dissipation_w",
                 message=msg,
                 confirm_key=_confirm_key(key, part, round(watts, 4)),
+                questions=["thermal", "sign-off"],
             ))
     return out
+
+
+def _part_node_on_rail(setup: SimSetup, ref: str, rail_id: str) -> str | None:
+    """Preferred canvas element for ``ref`` on ``rail_id``, else any element for ``ref``."""
+
+    for load in setup.loads:
+        if load.component == ref and load.rail == rail_id:
+            return f"load:{load.id}"
+    for source in setup.sources:
+        if source.component == ref and source.rail == rail_id:
+            conv = next((c for c in setup.converters if c.output_source == source.id), None)
+            return f"converter:{conv.id}" if conv else f"source:{source.id}"
+    for conv in setup.converters:
+        if conv.component == ref and conv.input_rail == rail_id:
+            return f"converter:{conv.id}"
+    for load in setup.loads:
+        if load.component == ref:
+            return f"load:{load.id}"
+    for conv in setup.converters:
+        if conv.component == ref:
+            return f"converter:{conv.id}"
+    for source in setup.sources:
+        if source.component == ref:
+            return f"source:{source.id}"
+    return None
 
 
 def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
@@ -271,6 +344,7 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
         net = split_ref(rail.net)[1]
         leaf = net.rsplit("/", 1)[-1]
         fact_key = f"rails/{rail.id}/voltage_v"
+        rail_node = f"rail:{rail.id}"
 
         # 5a: stated voltage contradicts net name (excluding VIN_... regulator-input names).
         named_v = rail_voltage(net)
@@ -283,10 +357,12 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
             out.append(SetupWarning(
                 key=key,
                 code="rail-voltage-net",
-                node=f"rail:{rail.id}",
+                node=rail_node,
+                nodes=[rail_node],
                 fact_key=fact_key,
-                message=f"{leaf} is set to {rail.voltage_v:g} V, while its net name states {named_v:g} V.",
+                message=f"{leaf}: set to {rail.voltage_v:g} V, net name says {named_v:g} V",
                 confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), round(named_v, 6)),
+                questions=["dc-drop", "impedance", "decoupling", "droop", "thermal", "sign-off"],
             ))
 
         # 5b: part voltage rating below rail nominal voltage.
@@ -297,13 +373,23 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
             nets = pi_validation.part_nets(board, part)
             if net in nets and (nets & grounds):
                 key = f"rail-voltage-rating/{rail.id}/{part}"
+                part_node = _part_node_on_rail(setup, ref, rail.id)
+                nodes = [rail_node, part_node] if part_node else [rail_node]
+                secondary = (
+                    WarningLink(label=f"{part} rating", node=part_node, fact_key=f"part_facts/{ref}/max_voltage_v")
+                    if part_node
+                    else None
+                )
                 out.append(SetupWarning(
                     key=key,
                     code="rail-voltage-rating",
-                    node=f"rail:{rail.id}",
+                    node=rail_node,
+                    nodes=nodes,
                     fact_key=fact_key,
-                    message=f"{leaf} is set to {rail.voltage_v:g} V, above {part}'s {pf.max_voltage_v:g} V rating.",
+                    message=f"{leaf}: {rail.voltage_v:g} V exceeds {part} rating ({pf.max_voltage_v:g} V)",
+                    secondary=secondary,
                     confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), part, round(pf.max_voltage_v, 6)),
+                    questions=["dc-drop", "sign-off"],
                 ))
 
         # 5c: motor/power-stage supply at a logic voltage (<= 3.6 V).
@@ -332,10 +418,12 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
                 out.append(SetupWarning(
                     key=key,
                     code="rail-voltage-motor",
-                    node=f"rail:{rail.id}",
+                    node=rail_node,
+                    nodes=[rail_node],
                     fact_key=fact_key,
-                    message=f"{leaf} is set to {rail.voltage_v:g} V, which looks too low for a motor supply ({why}).",
+                    message=f"{leaf}: {rail.voltage_v:g} V looks low for a motor supply ({why})",
                     confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), why),
+                    questions=["dc-drop", "thermal", "sign-off"],
                 ))
     return out
 
@@ -383,14 +471,17 @@ def _check_different_ground(setup: SimSetup, board: BoardFacts) -> list[SetupWar
         part = _part_name(component, ident)
         net_leaf = _leaf(rails[rail_id].net)
         other_text = ", ".join(name.rsplit("/", 1)[-1] for name in other)
-        key = f"different-ground/{kind}:{ident}"
+        node = f"{kind}:{ident}"
+        key = f"different-ground/{node}"
         out.append(SetupWarning(
             key=key,
             code="different-ground",
-            node=f"{kind}:{ident}",
+            node=node,
+            nodes=[node],
             fact_key=f"terminals/{terminal_id}/reference",
-            message=f"{part} on {net_leaf} returns on {other_text}, not on the rail's reference {expected.rsplit('/', 1)[-1]}.",
+            message=f"{part} on {net_leaf}: returns on {other_text}, rail uses {expected.rsplit('/', 1)[-1]}",
             confirm_key=_confirm_key(key, rail_id, rails[rail_id].net, expected, other),
+            questions=["dc-drop", "thermal", "sign-off"],
         ))
     return out
 
@@ -403,18 +494,23 @@ def _check_copper(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCo
         SetupWarning(
             key=group.key,
             code="disconnected-copper",
+            severity="error",
             node=group.node,
+            nodes=list(group.nodes),
             fact_key=group.fact_key,
             message=group.message,
             confirmable=False,
             confirm_key=None,
+            questions=["dc-drop", "thermal", "sign-off"],
         )
         for group in copper_connectivity.group_disconnected(setup, found)
     ]
 
 
-def check(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | None = None) -> list[SetupWarning]:
-    """Every active (unconfirmed) pre-run warning on ``setup``."""
+def evaluate(
+    setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | None = None,
+) -> tuple[list[SetupWarning], list[ConfirmedWarning]]:
+    """Return ``(active, confirmed)`` pre-run warnings on ``setup``."""
 
     found = [
         *_check_copper(setup, board, copper),
@@ -423,4 +519,30 @@ def check(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | 
         *_check_rail_voltages(setup, board),
         *_check_heat(setup, board),
     ]
-    return [item for item in found if not is_confirmed(setup, item)]
+    active: list[SetupWarning] = []
+    confirmed: list[ConfirmedWarning] = []
+    provenance = setup.provenance or {}
+    for item in found:
+        if is_confirmed(setup, item) and item.confirm_key:
+            entry = provenance[item.confirm_key]
+            confirmed.append(ConfirmedWarning(
+                key=item.key,
+                code=item.code,
+                node=item.node,
+                nodes=item.nodes,
+                fact_key=item.fact_key,
+                message=item.message,
+                confirm_key=item.confirm_key,
+                note=(entry.note or "").strip(),
+                source=entry.source,
+                questions=item.questions,
+            ))
+        else:
+            active.append(item)
+    return active, confirmed
+
+
+def check(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | None = None) -> list[SetupWarning]:
+    """Every active (unconfirmed) pre-run warning on ``setup``."""
+
+    return evaluate(setup, board, copper)[0]

@@ -1654,6 +1654,20 @@ class ComponentValidation(TypedDict, total=True):
     summary: ValidationSummary
 
 
+class ConfirmedWarning(TypedDict, total=False):
+    """A confirmable warning that has been confirmed for its current values."""
+    code: str
+    confirm_key: str
+    fact_key: str
+    key: str
+    message: str
+    node: str
+    nodes: list[str]
+    note: str
+    questions: list[str]
+    source: str
+
+
 class ConnectorCredentials(TypedDict, total=False):
     accessToken: str
     appId: str
@@ -7049,6 +7063,7 @@ class SetupIssue(TypedDict, total=False):
 
 
 class SetupReadiness(TypedDict, total=False):
+    confirmed_warnings: list[ConfirmedWarning]
     etag: str
     missing: list[MissingFact]
     overloads: list[Overload]
@@ -7071,6 +7086,10 @@ class SetupWarning(TypedDict, total=False):
     key: str
     message: str
     node: str
+    nodes: list[str]
+    questions: list[str]
+    secondary: WarningLink | None
+    severity: str
 
 
 class SheetPdf(TypedDict, total=True):
@@ -8830,6 +8849,13 @@ class WarningFix(TypedDict, total=False):
     label: str
     source: str
     value: Any
+
+
+class WarningLink(TypedDict, total=True):
+    """A secondary jump target for a warning (e.g. a part's voltage rating)."""
+    fact_key: str
+    label: str
+    node: str
 
 
 class WatchRequest(TypedDict, total=False):

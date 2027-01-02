@@ -1,4 +1,4 @@
-import type { ComponentAssignment, FactField, FactNeed, MissingFact, QuestionId, SetupReadiness, SetupWarning, SimSetup } from "../types";
+import type { ComponentAssignment, ConfirmedWarning, FactField, FactNeed, MissingFact, Provenance, QuestionId, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
 import { compareNatural } from "./board-index";
 import { factAt, putFact, putProvenance, withSteadyCurrent } from "./tree-facts";
@@ -27,24 +27,69 @@ export function missingFor(report: SetupReadiness, question: QuestionId | null):
         .map((item) => item.fact);
 }
 
-/** Per canvas element, how many facts it lacks or warnings it carries. */
+export interface NodeWarningSummary {
+    count: number;
+    error: boolean;
+    messages: string[];
+}
+
+/** Every canvas node a warning applies to. */
+export function warningNodes(warning: Pick<SetupWarning, "node" | "nodes">): string[] {
+    return warning.nodes?.length ? warning.nodes : [warning.node];
+}
+
+/** Whether a warning applies to `node`. */
+export function warningHasNode(warning: Pick<SetupWarning, "node" | "nodes">, node: string): boolean {
+    if (!warning.nodes?.length) return warning.node === node;
+    for (const entry of warning.nodes) if (entry === node) return true;
+    return false;
+}
+
+/** Per canvas element, how many required or verdict facts it lacks (warnings are counted separately). */
 export function gapsByNode(report: SetupReadiness | null): Map<string, number> {
     const gaps = new Map<string, number>();
     for (const fact of report?.missing ?? []) {
         if (needOf(fact) !== "accuracy") gaps.set(fact.node, (gaps.get(fact.node) ?? 0) + 1);
     }
+    return gaps;
+}
+
+/** Per canvas element, its active warning/error count and messages. */
+export function warningsByNode(report: SetupReadiness | null): Map<string, NodeWarningSummary> {
+    const byNode = new Map<string, NodeWarningSummary>();
+    const add = (node: string, message: string, error: boolean) => {
+        if (node === "board") return;
+        const entry = byNode.get(node);
+        if (entry) {
+            entry.count += 1;
+            if (error) entry.error = true;
+            entry.messages.push(message);
+        } else {
+            byNode.set(node, { count: 1, error, messages: [message] });
+        }
+    };
     for (const warning of report?.warnings ?? []) {
-        gaps.set(warning.node, (gaps.get(warning.node) ?? 0) + 1);
+        const error = warning.severity === "error";
+        for (const node of warningNodes(warning)) add(node, warning.message, error);
     }
     for (const overload of report?.overloads ?? []) {
-        gaps.set(overload.node, (gaps.get(overload.node) ?? 0) + 1);
+        add(overload.node, overload.message, false);
     }
-    return gaps;
+    return byNode;
 }
 
 /** Active readiness warnings belonging to one canvas element. */
 export function warningsForNode(report: SetupReadiness | null, node: string): SetupWarning[] {
-    return (report?.warnings ?? []).filter((item) => item.node === node);
+    const out: SetupWarning[] = [];
+    for (const item of report?.warnings ?? []) if (warningHasNode(item, node)) out.push(item);
+    return out;
+}
+
+/** Confirmed readiness warnings belonging to one canvas element. */
+export function confirmedWarningsForNode(report: SetupReadiness | null, node: string): ConfirmedWarning[] {
+    const out: ConfirmedWarning[] = [];
+    for (const item of report?.confirmed_warnings ?? []) if (warningHasNode(item, node)) out.push(item);
+    return out;
 }
 
 /** The setup with a warning's offered fix applied (only when the user asks). */
@@ -52,6 +97,14 @@ export function withWarningFix(setup: SimSetup, warning: SetupWarning): SimSetup
     if (!warning.fix) return setup;
     const next = structuredClone(setup);
     putFact(next, warning.fix.fact_key, structuredClone(warning.fix.value), { source: warning.fix.source ?? "user" });
+    return next;
+}
+
+/** The setup with one fact and its provenance restored (for Undo). */
+export function withFactRestored(setup: SimSetup, factKey: string, value: unknown, provenance: Provenance | undefined): SimSetup {
+    const next = structuredClone(setup);
+    putFact(next, factKey, value === undefined ? undefined : structuredClone(value), provenance ?? { source: "user" });
+    if (value !== undefined) putProvenance(next, factKey, provenance ? structuredClone(provenance) : undefined);
     return next;
 }
 
@@ -68,6 +121,26 @@ export function withWarningConfirmed(setup: SimSetup, warning: SetupWarning, not
         }
     }
     putProvenance(next, warning.confirm_key ?? base, { source: "user", note: trimmed });
+    return next;
+}
+
+/** The setup with a warning's confirmation withdrawn so the warning shows again. */
+export function withWarningWithdrawn(setup: SimSetup, warning: Pick<ConfirmedWarning, "key" | "confirm_key">): SimSetup {
+    if (!setup.provenance) return setup;
+    const next = structuredClone(setup);
+    const base = `confirmed/${warning.key}`;
+    for (const key of Object.keys(next.provenance ?? {})) {
+        if (key === warning.confirm_key || key === base || key.startsWith(`${base}@`)) {
+            putProvenance(next, key, undefined);
+        }
+    }
+    return next;
+}
+
+/** The setup with a withdrawn confirmation restored (for Undo). */
+export function withConfirmationRestored(setup: SimSetup, confirmKey: string, provenance: Provenance): SimSetup {
+    const next = structuredClone(setup);
+    putProvenance(next, confirmKey, structuredClone(provenance));
     return next;
 }
 

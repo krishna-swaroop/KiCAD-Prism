@@ -106,12 +106,16 @@ async def pi_create_setup(app: Any, arguments: dict[str, Any], authorization: st
     setup = record["setup"]
     outputs = {item["output_source"] for item in setup.get("converters") or []}  # these come with their converter
     tree = {**setup, "sources": [item for item in setup.get("sources") or [] if item["id"] not in outputs]}
+    warning_messages = {item["message"] for item in readiness.get("warnings") or []}
     return invoke.success_result({
         "setup_id": record["setup_id"], "revision": record["revision"], "link": _link(project_id, "setup"),
         "tree": {name: len(tree.get(name) or []) for name in _KINDS},
         "notes": [] if failed else [item["message"] for item in layout.get("notes") or []],
         "questions": {item["question"]: item["status"] for item in readiness["questions"]}, "missing": _counted(readiness["missing"]),
-        "problems": list(dict.fromkeys(item["message"] for question in readiness["questions"] for item in question["problems"])),
+        "problems": list(dict.fromkeys(
+            item["message"] for question in readiness["questions"] for item in question["problems"]
+            if item["message"] not in warning_messages
+        )),
         "warnings": [item["message"] for item in readiness.get("warnings") or []],
     })
 
@@ -396,9 +400,13 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
     if question:
         out.scalar("blocked", " ".join(subject["id"] for item in listed for subject in item["subjects"] if subject["status"] == "blocked"))
     _reasons(out, listed)
-    _problems(out, dict.fromkeys(item["message"] for entry in listed for item in entry["problems"]))
+    warns = report.get("warnings") or []
+    warn_messages = {item["message"] for item in warns}
+    _problems(out, dict.fromkeys(
+        item["message"] for entry in listed for item in entry["problems"] if item["message"] not in warn_messages
+    ))
     _overloads(out, (item["message"] for item in report.get("overloads") or []))
-    if warns := report.get("warnings") or []:
+    if warns:
         out.table(
             "warnings", ["confirm", "edit", "what"],
             [[

@@ -1,4 +1,4 @@
-import { ArrowUpRight, TriangleAlert } from "lucide-react";
+import { ArrowRight, TriangleAlert } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -46,11 +46,11 @@ export function LoadPanel({ model, setup, load, onLoad, warnings, report, mark, 
                         <p>
                             <span className="font-mono font-medium">{largeDrop.load.part ?? largeDrop.load.id}</span> loses{" "}
                             {percent(largeDrop.share, 0)} of <span className="font-mono">{largeDrop.rail.net}</span>{" "}
-                            ({volts(largeDrop.load.dropV)} of {largeDrop.rail.voltageV} V) — check the rail's load currents.
+                            ({volts(largeDrop.load.dropV)} of {largeDrop.rail.voltageV} V)
                         </p>
                         {onEditCurrent && (
                             <Button variant="outline" size="xs" onClick={() => onEditCurrent(largeDrop.load)}>
-                                Check currents <ArrowUpRight className="size-3" aria-hidden />
+                                Check currents <ArrowRight className="size-3" aria-hidden />
                             </Button>
                         )}
                     </AlertDescription>

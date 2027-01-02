@@ -7,12 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 
-import type { FactNeed, MissingFact, QuestionId, ReadinessQuestion, ReadinessStatus, SetupIssue, SetupReadiness, SetupWarning } from "../types";
+import type { ConfirmedWarning, FactNeed, MissingFact, QuestionId, ReadinessQuestion, ReadinessStatus, SetupIssue, SetupReadiness, SetupWarning, WarningLink } from "../types";
 
 import { useFacts } from "./fact-context";
 import { NumberInput } from "./fact-fields";
 import { answers, groupsOf, inlineFields, inlineValues, isProposal, missingFor, needOf, subjectOf, withAnswers, withTypical, type FactGroup, type InlineField } from "./readiness";
-import { WarningRow } from "./WarningRow";
+import { ConfirmedWarningsSection, WarningRow } from "./WarningRow";
 
 const STATUS: Record<ReadinessStatus, { label: string; icon: LucideIcon; tone: string }> = {
     ready: { label: "Ready", icon: CheckCircle2, tone: "text-success" },
@@ -27,7 +27,7 @@ const NEEDS: Record<FactNeed, { label: string; variant: "destructive" | "warning
 };
 
 /** What each question can answer now, and the facts it lacks: grouped by what they ask, a number is typed in place. */
-export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, onIssue, onWarning }: {
+export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, onIssue, onWarning, onSecondary, onConfirmed }: {
     report: SetupReadiness | null;
     error: string | null;
     /** The tree was saved since; its report is on the way. */
@@ -38,6 +38,8 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
     onAccept: (fact: MissingFact) => void;
     onIssue: (issue: SetupIssue) => void;
     onWarning: (warning: SetupWarning) => void;
+    onSecondary?: (link: WarningLink) => void;
+    onConfirmed?: (warning: ConfirmedWarning) => void;
 }) {
     const { onSetup } = useFacts();
     const [question, setQuestion] = useState<QuestionId | null>(null);
@@ -58,9 +60,23 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
     }
     const picked = report.questions.find((item) => item.question === question) ?? null;
     const groups = groupsOf(report, question, kept);
-    const overloads = report.overloads ?? [];
-    const warnings = report.warnings ?? [];
-    const hasWarnings = overloads.length > 0 || warnings.length > 0;
+    const allOverloads = report.overloads ?? [];
+    const allWarnings = report.warnings ?? [];
+    const allConfirmed = report.confirmed_warnings ?? [];
+    const warnings = question ? allWarnings.filter((item) => !item.questions?.length || item.questions.includes(question)) : allWarnings;
+    const confirmed = question ? allConfirmed.filter((item) => !item.questions?.length || item.questions.includes(question)) : allConfirmed;
+    const overloads = question && question !== "dc-drop" && question !== "sign-off" ? [] : allOverloads;
+    const warnCount = overloads.length + warnings.length;
+    const hasError = warnings.some((item) => item.severity === "error");
+    const hasWarnings = warnCount > 0;
+    const shownWarningMessages = new Set(warnings.map((item) => item.message));
+    const warningsForQuestion = (qid: QuestionId) => {
+        let count = 0;
+        for (const item of allWarnings) {
+            if (item.severity !== "error" && item.questions?.includes(qid)) count += 1;
+        }
+        return count;
+    };
     /** An answered row stays where it is, so the list does not move under someone typing down it. */
     const keep = (facts: MissingFact[]) => setKept((current) => [...current, ...facts.filter((fact) => !current.some((item) => item.key === fact.key))]);
     const answer = (facts: MissingFact[], values: Record<string, number>) => {
@@ -71,25 +87,38 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
         <div className="themed-scrollbar min-h-0 flex-1 overflow-y-auto">
             <ul className="border-b p-2" aria-label="Questions">
                 {report.questions.map((item) => (
-                    <QuestionRow key={item.question} item={item} count={missingFor(report, item.question).length} active={item.question === question}
-                        onPick={() => setQuestion((current) => (current === item.question ? null : item.question))} />
+                    <QuestionRow
+                        key={item.question}
+                        item={item}
+                        count={missingFor(report, item.question).length}
+                        warningCount={warningsForQuestion(item.question)}
+                        active={item.question === question}
+                        onPick={() => setQuestion((current) => (current === item.question ? null : item.question))}
+                    />
                 ))}
             </ul>
             {hasWarnings && (
-                <ul className="space-y-2 border-b px-4 py-2.5 text-xs" aria-label="Setup warnings">
-                    {overloads.map((item) => (
-                        <li key={item.node} className="flex items-start gap-2">
-                            <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />{item.message}
-                        </li>
-                    ))}
-                    {warnings.map((item) => (
-                        <WarningRow key={item.key} warning={item} onOpen={onWarning} />
-                    ))}
-                </ul>
+                <section className="space-y-2 border-b px-4 py-2.5 text-xs" aria-label="Warnings">
+                    <div className="flex items-center gap-1.5">
+                        <h3 className="font-semibold">Warnings</h3>
+                        <Badge variant={hasError ? "destructive" : "warning"} className="h-4 px-1.5 text-[10px] tabular-nums">{warnCount}</Badge>
+                    </div>
+                    <ul className="space-y-2" aria-label="Setup warnings">
+                        {overloads.map((item) => (
+                            <li key={item.node} className="flex items-start gap-2">
+                                <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden />{item.message}
+                            </li>
+                        ))}
+                        {warnings.map((item) => (
+                            <WarningRow key={item.key} warning={item} onOpen={onWarning} onSecondary={onSecondary} />
+                        ))}
+                    </ul>
+                </section>
             )}
-            {picked && <Reasons item={picked} onIssue={onIssue} />}
+            <ConfirmedWarningsSection items={confirmed} onOpen={onConfirmed} />
+            {picked && <Reasons item={picked} hiddenMessages={shownWarningMessages} onIssue={onIssue} />}
             {groups.length === 0 ? (
-                !hasWarnings && (
+                !hasWarnings && confirmed.length === 0 && (
                     <div className="flex flex-col items-center gap-2 p-6 text-sm text-muted-foreground">
                         <CircleDashed className="size-5" aria-hidden /> Nothing missing
                     </div>
@@ -107,15 +136,27 @@ export function MissingPanel({ report, error, stale, onRetry, onOpen, onAccept, 
     );
 }
 
-function QuestionRow({ item, count, active, onPick }: { item: ReadinessQuestion; count: number; active: boolean; onPick: () => void }) {
-    const status = STATUS[item.status];
+function QuestionRow({ item, count, warningCount, active, onPick }: {
+    item: ReadinessQuestion;
+    count: number;
+    warningCount: number;
+    active: boolean;
+    onPick: () => void;
+}) {
+    const blockedByError = item.status === "blocked" && item.problems.length > 0;
+    const warnedReady = item.status === "ready" && warningCount > 0;
+    const status = warnedReady
+        ? { label: warningCount === 1 ? "Warning" : `${warningCount} warnings`, icon: TriangleAlert, tone: "text-warning" }
+        : blockedByError
+            ? { ...STATUS.blocked, label: "Blocked" }
+            : STATUS[item.status];
     return (
         <li>
             <button type="button" aria-pressed={active} onClick={onPick}
                 className={cn("flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted", active && "bg-muted")}>
                 <status.icon className={cn("size-3.5 shrink-0", status.tone)} aria-hidden />
                 <span className="flex-1 font-medium">{item.title}</span>
-                <span className="text-muted-foreground">{status.label}</span>
+                <span className={cn(warnedReady ? "text-warning" : blockedByError ? "text-destructive" : "text-muted-foreground")}>{status.label}</span>
                 <span className="w-6 text-right tabular-nums text-muted-foreground">{count || ""}</span>
             </button>
         </li>
@@ -123,12 +164,13 @@ function QuestionRow({ item, count, active, onPick }: { item: ReadinessQuestion;
 }
 
 /** Why a question does not apply to some rails, and what is wrong with the tree itself. */
-function Reasons({ item, onIssue }: { item: ReadinessQuestion; onIssue: (issue: SetupIssue) => void }) {
+function Reasons({ item, hiddenMessages, onIssue }: { item: ReadinessQuestion; hiddenMessages: Set<string>; onIssue: (issue: SetupIssue) => void }) {
     const reasons = item.subjects.filter((subject) => subject.reason);
-    if (!reasons.length && !item.problems.length) return null;
+    const problems = item.problems.filter((issue) => !hiddenMessages.has(issue.message));
+    if (!reasons.length && !problems.length) return null;
     return (
         <ul className="space-y-1.5 border-b px-4 py-2 text-xs">
-            {item.problems.map((issue) => (
+            {problems.map((issue) => (
                 <li key={`${issue.code}:${issue.path}`}>
                     <button type="button" className="text-left text-destructive hover:underline" onClick={() => onIssue(issue)}>{issue.message}</button>
                 </li>

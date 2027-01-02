@@ -65,6 +65,7 @@ class DisconnectedGroup:
 
     key: str
     node: str
+    nodes: tuple[str, ...]
     fact_key: str
     message: str
     refs: tuple[str, ...]
@@ -84,7 +85,7 @@ def _part_label(component: str, fallback: str) -> str:
 
 def _preview(parts: Sequence[str], limit: int = _PREVIEW_PARTS) -> str:
     shown = ", ".join(parts[:limit])
-    return f"{shown} and {len(parts) - limit} more" if len(parts) > limit else shown
+    return f"{shown} +{len(parts) - limit} more" if len(parts) > limit else shown
 
 
 def _dc_elements(setup: SimSetup) -> list[tuple[str, str, str, str, str]]:
@@ -112,16 +113,13 @@ def group_disconnected(setup: SimSetup, items: Sequence[DisconnectedLoad]) -> li
     affected = {(item.kind, item.id) for item in items}
     if len(affected) >= _BOARD_COLLAPSE_MIN and len(affected) * 2 > total:
         parts = sorted({_part_label(item.component, item.id) for item in items}, key=_natural_key)
-        nets = sorted({item.net.rsplit("/", 1)[-1] for item in items}, key=_natural_key)
-        where = f"on {nets[0]}" if len(nets) == 1 else f"across {len(nets)} nets"
+        nodes = tuple(dict.fromkeys(f"{item.kind}:{item.id}" for item in items))
         return [DisconnectedGroup(
             key="disconnected-copper/board",
             node="board",
+            nodes=nodes,
             fact_key="analyses",
-            message=(
-                f"{len(affected)} of {total} loads {where} are not joined by copper to any source "
-                f"({_preview(parts)}); the board may not be fully routed."
-            ),
+            message=f"{len(affected)} of {total} loads not joined by copper ({_preview(parts)})",
             refs=tuple(sorted({item.component for item in items})),
         )]
 
@@ -135,27 +133,29 @@ def group_disconnected(setup: SimSetup, items: Sequence[DisconnectedLoad]) -> li
         if len(members) == 1:
             one = members[0]
             part = _part_label(one.component, one.id)
+            element_node = f"{one.kind}:{one.id}"
             groups.append(DisconnectedGroup(
-                key=f"disconnected-copper/{one.kind}:{one.id}/{one.side}",
-                node=f"{one.kind}:{one.id}",
+                key=f"disconnected-copper/{element_node}/{one.side}",
+                node=element_node,
+                nodes=(element_node,),
                 fact_key=f"terminals/{one.terminal_id}/reference",
-                message=f"{part}'s {one.side} pad on {net_leaf} is not joined by copper to any source.",
+                message=f"{part} on {net_leaf}: {one.side} pad not joined by copper",
                 refs=(one.component,),
             ))
             continue
         parts = sorted({_part_label(item.component, item.id) for item in members}, key=_natural_key)
+        element_nodes = tuple(dict.fromkeys(f"{item.kind}:{item.id}" for item in members))
         rail_ids = {item.rail_id for item in members}
         single_rail = next(iter(rail_ids)) if len(rail_ids) == 1 else None
         node = f"rail:{single_rail}" if single_rail else "board"
+        nodes = (node, *element_nodes) if single_rail else element_nodes
         fact_key = f"rails/{single_rail}/net" if single_rail else "analyses"
         groups.append(DisconnectedGroup(
             key=f"disconnected-copper/net/{net}/{side}",
             node=node,
+            nodes=nodes,
             fact_key=fact_key,
-            message=(
-                f"{len(members)} parts on {net_leaf} have {side} pads not joined by copper to any source "
-                f"({_preview(parts)})."
-            ),
+            message=f"{net_leaf}: {len(members)} {side} pads not joined by copper ({_preview(parts)})",
             refs=tuple(sorted({item.component for item in members})),
         ))
     return groups

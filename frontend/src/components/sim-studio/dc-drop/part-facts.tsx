@@ -184,3 +184,7 @@ function ThermalModelFields({ component, factKey }: { component: string; factKey
 export function CurrentRating({ component, label = "Current rating" }: { component: string; label?: string }) {
     return <FactNumber label={label} keys={[`part_facts/${component}/max_current_a`]} unit="A" min={0} />;
 }
+
+export function VoltageRating({ component, label = "Voltage rating" }: { component: string; label?: string }) {
+    return <FactNumber label={label} keys={[`part_facts/${component}/max_voltage_v`]} unit="V" min={0} />;
+}

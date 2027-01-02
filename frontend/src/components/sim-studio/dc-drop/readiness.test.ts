@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { MissingFact, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
-import { answers, gapsByNode, groupsOf, inlineFields, inlineValues, subjectOf, warningsForNode, withAnswers, withTypical, withWarningConfirmed, withWarningFix } from "./readiness";
+import { answers, confirmedWarningsForNode, gapsByNode, groupsOf, inlineFields, inlineValues, subjectOf, warningsByNode, warningsForNode, withAnswers, withFactRestored, withTypical, withWarningConfirmed, withWarningFix, withWarningWithdrawn } from "./readiness";
 
 const setup = {
     rails: [{ id: "3v3", net: "main:/power/+3V3", voltage_v: 3.3 }],
@@ -92,20 +92,44 @@ describe("the missing list", () => {
         expect(withAnswers(setup, [step], { amplitude_a: 1, rise_time_s: 1e-7 }).loads[0].step).toEqual({ amplitude_a: 1, rise_time_s: 1e-7 });
     });
 
-    it("counts warnings on canvas nodes, applies fixes only on request, and confirms with a note", () => {
+    it("tracks warnings separately from missing gaps, matches multi-node warnings, supports undo and withdraw", () => {
         const warning: SetupWarning = {
-            key: "connector-heat/J2", code: "connector-heat", node: "load:u2-3v3",
-            fact_key: "part_facts/main:J2/dissipation_w", message: "J2 is a connector.",
-            fix: { label: "Set heat to 0 W", fact_key: "part_facts/main:J2/dissipation_w", value: 0, source: "user" },
+            key: "connector-heat/J2", code: "connector-heat", severity: "warning",
+            node: "load:u2-3v3", nodes: ["load:u2-3v3", "load:u10-3v3"],
+            fact_key: "part_facts/main:J2/dissipation_w", message: "J2 connector: 0.38 W counted as heat",
+            fix: { label: "Set J2 heat to 0 W", fact_key: "part_facts/main:J2/dissipation_w", value: 0, source: "user" },
             confirmable: true, confirm_key: "confirmed/connector-heat/J2@1111aaaa",
         };
-        const withWarn = { ...report([]), warnings: [warning] } as unknown as SetupReadiness;
-        expect(gapsByNode(withWarn).get("load:u2-3v3")).toBe(1);
-        expect(warningsForNode(withWarn, "load:u2-3v3")).toEqual([warning]);
+        const copper: SetupWarning = {
+            key: "disconnected-copper/board", code: "disconnected-copper", severity: "error",
+            node: "board", nodes: ["load:u2-3v3"],
+            fact_key: "analyses", message: "Disconnected.", confirmable: false, confirm_key: null,
+        };
+        const withWarn = {
+            ...report([]),
+            warnings: [warning, copper],
+            confirmed_warnings: [{
+                key: "outlier-heat/U2", code: "outlier-heat", node: "load:u2-3v3", nodes: ["load:u2-3v3", "load:u10-3v3"],
+                fact_key: "part_facts/main:U2/dissipation_w", message: "U2: 15 W", confirm_key: "confirmed/outlier-heat/U2@aaaa1111",
+                note: "Heatsink", source: "user",
+            }],
+        } as unknown as SetupReadiness;
+
+        // Warnings are not counted in missing gaps; they have their own per-node map covering every node in warning.nodes.
+        expect(gapsByNode(withWarn).get("load:u2-3v3")).toBeUndefined();
+        expect(warningsByNode(withWarn).get("load:u2-3v3")).toMatchObject({ count: 2, error: true });
+        expect(warningsByNode(withWarn).get("load:u10-3v3")).toMatchObject({ count: 1, error: false });
+        expect(warningsForNode(withWarn, "load:u10-3v3")).toEqual([warning]);
+        expect(confirmedWarningsForNode(withWarn, "load:u10-3v3")).toHaveLength(1);
 
         const fixed = withWarningFix(setup, warning);
         expect(fixed.part_facts?.["main:J2"]?.dissipation_w).toBe(0);
         expect(fixed.provenance?.["part_facts/main:J2/dissipation_w"]).toEqual({ source: "user" });
+
+        // Undo restores missing fact and clears provenance.
+        const restored = withFactRestored(fixed, "part_facts/main:J2/dissipation_w", undefined, undefined);
+        expect(restored.part_facts?.["main:J2"]).toBeUndefined();
+        expect(restored.provenance?.["part_facts/main:J2/dissipation_w"]).toBeUndefined();
 
         // Blank note does nothing; non-empty note records confirmation under confirm_key and prunes stale digests.
         expect(withWarningConfirmed(setup, warning, "   ")).toBe(setup);
@@ -117,11 +141,11 @@ describe("the missing list", () => {
         expect(reconfirmed.provenance?.["confirmed/connector-heat/J2@1111aaaa"]).toBeUndefined();
         expect(reconfirmed.provenance?.["confirmed/connector-heat/J2@2222bbbb"]).toEqual({ source: "user", note: "Updated rating" });
 
+        // Withdraw clears the confirmation entry.
+        const withdrawn = withWarningWithdrawn(reconfirmed, { key: warning.key, confirm_key: updatedWarning.confirm_key! });
+        expect(withdrawn.provenance).toBeUndefined();
+
         // Non-confirmable warning is a no-op.
-        const copper: SetupWarning = {
-            key: "disconnected-copper/load:u2-3v3/supply", code: "disconnected-copper", node: "load:u2-3v3",
-            fact_key: "terminals/t/reference", message: "Disconnected.", confirmable: false, confirm_key: null,
-        };
         expect(withWarningConfirmed(setup, copper, "ignore")).toBe(setup);
     });
 });

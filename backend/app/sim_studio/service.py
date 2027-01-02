@@ -366,7 +366,8 @@ class SimStudioService:
         """What an edit left: the questions it opened, and what is wrong with the tree now."""
 
         report = self.readiness(project, setup_id)
-        problems = {item.message: None for question in report.questions for item in question.problems}
+        warning_messages = {item.message for item in report.warnings}
+        problems = {item.message: None for question in report.questions for item in question.problems if item.message not in warning_messages}
         return TreeUpdate(
             setup_id=setup_id, revision=report.revision, etag=report.etag, changed=changed,
             questions={item.question: item.status for item in report.questions}, missing=report.lacking(), problems=list(problems),

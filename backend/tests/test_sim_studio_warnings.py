@@ -162,10 +162,15 @@ class CopperConnectivityTest(unittest.TestCase):
         disc = {item.key: item for item in report.warnings if item.code == "disconnected-copper"}
         self.assertIn("disconnected-copper/load:u1/supply", disc)
         self.assertIn("disconnected-copper/load:j2/return", disc)
+        self.assertEqual(disc["disconnected-copper/load:u1/supply"].severity, "error")
         self.assertFalse(disc["disconnected-copper/load:u1/supply"].confirmable)
         self.assertIsNone(disc["disconnected-copper/load:u1/supply"].confirm_key)
         self.assertIn("U1", disc["disconnected-copper/load:u1/supply"].message)
         self.assertIn("supply", disc["disconnected-copper/load:u1/supply"].message)
+
+        # Readiness marks DC drop as blocked when copper blocks it.
+        q_status = {item.question: item.status for item in report.questions}
+        self.assertEqual(q_status["dc-drop"], "blocked")
 
         issues = validation.preflight(SimSetup.model_validate(doc), facts, copper=copper)
         self.assertEqual([item.code for item in issues if item.code == "connectivity-not-checked"], [])
@@ -214,10 +219,11 @@ class CopperConnectivityTest(unittest.TestCase):
         after = _read(forced, facts, copper=copper)
         self.assertEqual([item.key for item in after.warnings], ["disconnected-copper/load:u1/supply"])
 
-        # MCP pi_readiness does not print a confirm key for disconnected-copper.
+        # MCP pi_readiness does not print a confirm key for disconnected-copper, and does not duplicate it under problem:.
         rendered = tools_pi_setup._readiness({}, report.model_dump(mode="json")).render()
         self.assertIn("not joined by copper", rendered)
         self.assertNotIn("confirmed/", rendered)
+        self.assertEqual(rendered.count("not joined by copper"), 1)
 
     def test_many_disconnected_loads_group_by_net_side_or_board(self) -> None:
         parts: dict[str, dict[str, Any]] = {"J1": {}}
@@ -265,10 +271,12 @@ class CopperConnectivityTest(unittest.TestCase):
         copper_warns = [item for item in report.warnings if item.code == "disconnected-copper"]
         self.assertEqual(len(copper_warns), 1)
         self.assertEqual(copper_warns[0].key, "disconnected-copper/net/+3V3/supply")
+        self.assertEqual(copper_warns[0].severity, "error")
         self.assertEqual(copper_warns[0].node, "rail:3v3")
         self.assertFalse(copper_warns[0].confirmable)
-        self.assertIn("5 parts on +3V3", copper_warns[0].message)
-        self.assertIn("U1, U2, U3, U4 and 1 more", copper_warns[0].message)
+        self.assertIn("+3V3: 5 supply pads", copper_warns[0].message)
+        self.assertIn("U1, U2, U3, U4 +1 more", copper_warns[0].message)
+        self.assertTrue({"rail:3v3", "load:u1", "load:u5"} <= set(copper_warns[0].nodes))
 
         preflight_errors = [
             item for item in validation.preflight(SimSetup.model_validate(doc), facts, copper=partial_copper)
@@ -277,7 +285,7 @@ class CopperConnectivityTest(unittest.TestCase):
         self.assertEqual(len(preflight_errors), 1)
         self.assertEqual(preflight_errors[0].message, copper_warns[0].message)
 
-        # Unrouted board: 10 of 12 loads disconnected across 2 nets -> collapses to 1 board-level line.
+        # Unrouted board: 11 of 12 loads disconnected -> collapses to 1 board-level error framing all unjoined loads.
         unrouted_copper = {
             "+3V3": NetCopper(islands=tuple(frozenset({f"U{i}.1"}) for i in range(1, 6))),
             "+5V": NetCopper(islands=tuple(frozenset({f"U{i}.1"}) for i in range(7, 12))),
@@ -287,9 +295,12 @@ class CopperConnectivityTest(unittest.TestCase):
         board_warns = [item for item in board_report.warnings if item.code == "disconnected-copper"]
         self.assertEqual(len(board_warns), 1)
         self.assertEqual(board_warns[0].key, "disconnected-copper/board")
+        self.assertEqual(board_warns[0].severity, "error")
         self.assertEqual(board_warns[0].node, "board")
+        self.assertEqual(len(board_warns[0].nodes), 11)
         self.assertIn("11 of 12 loads", board_warns[0].message)
-        self.assertIn("and 7 more", board_warns[0].message)
+        self.assertIn("+7 more", board_warns[0].message)
+        self.assertEqual({item.question: item.status for item in board_report.questions}["dc-drop"], "blocked")
 
         board_errors = [
             item for item in validation.preflight(SimSetup.model_validate(doc), facts, copper=unrouted_copper)
@@ -311,6 +322,7 @@ class HeatWarningsTest(unittest.TestCase):
         self.assertEqual(conn[0].node, "load:j2")
         self.assertIsNotNone(conn[0].fix)
         self.assertEqual(conn[0].fix.fact_key, "part_facts/main:J2/dissipation_w")
+        self.assertEqual(conn[0].fix.label, "Set J2 heat to 0 W")
         self.assertEqual(conn[0].fix.value, 0.0)
         # Does not double-warn as outlier-heat.
         self.assertEqual([item for item in report.warnings if item.code == "outlier-heat" and "J2" in item.key], [])
@@ -319,6 +331,66 @@ class HeatWarningsTest(unittest.TestCase):
         doc["part_facts"] = {"main:J2": {"dissipation_w": 0.0}}
         report2 = _read(doc, facts)
         self.assertEqual([item for item in report2.warnings if item.code == "connector-heat"], [])
+
+    def test_multi_rail_heat_opens_largest_share_load_and_attaches_to_every_load_of_part(self) -> None:
+        facts = _board_with(
+            {"J9": {}, "J1": {"library_ref": "Connector:Conn_02x04"}, "U1": {}},
+            ("+1V8", "+0V9", "+3V3", "GND"),
+            (
+                ("J9", "1", "+1V8", "1", "power_out"), ("J9", "2", "+0V9", "2", "power_out"),
+                ("J9", "3", "+3V3", "3", "power_out"), ("J9", "4", "GND", "4", "power_in"),
+                ("U1", "1", "+1V8", "VDD18", "power_in"), ("U1", "2", "+0V9", "VDD09", "power_in"), ("U1", "3", "GND", "GND", "power_in"),
+                ("J1", "1", "+1V8", "1", "passive"), ("J1", "2", "+3V3", "2", "passive"), ("J1", "3", "GND", "3", "passive"),
+            ),
+        )
+        doc: dict[str, Any] = {
+            "schema": "prism.sim.setup", "version": "a0", "name": "multi-rail", "bundle": {"board_id": "main"}, "materials": {"slices": {}},
+            "components": {}, "probes": [],
+            "rails": [
+                {"id": "1v8", "net": "main:+1V8", "voltage_v": 1.8},
+                {"id": "0v9", "net": "main:+0V9", "voltage_v": 0.9},
+                {"id": "3v3", "net": "main:+3V3", "voltage_v": 3.3},
+            ],
+            "terminals": [
+                {"id": "s18", "positive": ["main:J9.1"], "reference": ["main:J9.4"]},
+                {"id": "s09", "positive": ["main:J9.2"], "reference": ["main:J9.4"]},
+                {"id": "s33", "positive": ["main:J9.3"], "reference": ["main:J9.4"]},
+                {"id": "u1-18", "positive": ["main:U1.1"], "reference": ["main:U1.3"]},
+                {"id": "u1-09", "positive": ["main:U1.2"], "reference": ["main:U1.3"]},
+                {"id": "j1-18", "positive": ["main:J1.1"], "reference": ["main:J1.3"]},
+                {"id": "j1-33", "positive": ["main:J1.2"], "reference": ["main:J1.3"]},
+            ],
+            "sources": [
+                {"id": "src-18", "rail": "1v8", "terminal": "s18", "component": "main:J9"},
+                {"id": "src-09", "rail": "0v9", "terminal": "s09", "component": "main:J9"},
+                {"id": "src-33", "rail": "3v3", "terminal": "s33", "component": "main:J9"},
+            ],
+            # Put the smaller load FIRST in setup.loads to prove sorting by power share picks the larger load.
+            "loads": [
+                {"id": "u1-1v8", "rail": "1v8", "terminal": "u1-18", "current_a": 0.68, "distribution": "uniform", "component": "main:U1"},
+                {"id": "u1-0v9", "rail": "0v9", "terminal": "u1-09", "current_a": 15.0, "distribution": "uniform", "component": "main:U1"},
+                {"id": "j1-1v8", "rail": "1v8", "terminal": "j1-18", "current_a": 0.1, "distribution": "uniform", "component": "main:J1"},
+                {"id": "j1-3v3", "rail": "3v3", "terminal": "j1-33", "current_a": 0.1, "distribution": "uniform", "component": "main:J1"},
+            ],
+            "converters": [],
+            "analyses": [{"id": "dc", "kind": "dc-drop", "rails": ["1v8", "0v9", "3v3"]}],
+        }
+        report = _read(doc, facts)
+        by_key = {item.key: item for item in report.warnings}
+
+        u1 = by_key["outlier-heat/U1"]
+        self.assertEqual(u1.node, "load:u1-0v9")
+        self.assertEqual(u1.nodes, ["load:u1-0v9", "load:u1-1v8"])
+        self.assertIn("+0V9", u1.message)
+        self.assertIn("+1V8", u1.message)
+
+        j1 = by_key["connector-heat/J1"]
+        self.assertEqual(j1.node, "load:j1-3v3")
+        self.assertEqual(j1.nodes, ["load:j1-3v3", "load:j1-1v8"])
+        self.assertEqual(j1.fix.label, "Set J1 heat to 0 W")
+        self.assertIn("Thermal", j1.message)
+        self.assertIn("+3V3", j1.message)
+        self.assertIn("+1V8", j1.message)
 
     def test_ic_in_connector_library_and_oscillator_x_are_not_connectors(self) -> None:
         facts = _board_with(
@@ -527,13 +599,24 @@ class WarningConfirmationAndMcpTest(unittest.TestCase):
         )
         self.assertEqual(keys, [expected_key])
         SimSetup.model_validate(confirmed)
-        self.assertEqual(_read(confirmed, facts).warnings, [])
+        confirmed_report = _read(confirmed, facts)
+        self.assertEqual(confirmed_report.warnings, [])
+        self.assertEqual(len(confirmed_report.confirmed_warnings), 1)
+        self.assertEqual(confirmed_report.confirmed_warnings[0].confirm_key, expected_key)
+        self.assertEqual(confirmed_report.confirmed_warnings[0].note, "Heater plug dissipates on board")
+
+        # Preflight includes active setup warnings with identical wording and drops them once confirmed.
+        preflight_before = validation.preflight(SimSetup.model_validate(doc), facts)
+        self.assertIn(report.warnings[0].message, [item.message for item in preflight_before if item.code == "connector-heat"])
+        preflight_after = validation.preflight(SimSetup.model_validate(confirmed), facts)
+        self.assertEqual([item for item in preflight_after if item.code == "connector-heat"], [])
 
         # Changing the underlying value makes the warning reappear (confirmation does not outlive its value).
         changed = copy.deepcopy(confirmed)
         changed["loads"][1]["current_a"] = 0.8  # 2.64 W instead of 1.65 W
         reappeared = _read(changed, facts)
         self.assertEqual([item.key for item in reappeared.warnings], ["connector-heat/J2"])
+        self.assertEqual(reappeared.confirmed_warnings, [])
         self.assertNotEqual(reappeared.warnings[0].confirm_key, expected_key)
 
         # Confirming with the stale digested key is refused.
@@ -640,6 +723,38 @@ class WarningConfirmationAndMcpTest(unittest.TestCase):
         d5 = copy.deepcopy(confirmed)
         d5["terminals"][5]["reference"] = ["main:U2.3"]
         self.assertIn("different-ground", {item.code for item in _read(d5, facts).warnings})
+
+    def test_rating_warning_links_directly_to_part_voltage_rating(self) -> None:
+        facts = _board_with(
+            {"J1": {}, "U5": {"value": "Flash_EMMC"}},
+            ("+3V3", "GND"),
+            (
+                ("J1", "1", "+3V3", "1", "power_out"), ("J1", "2", "GND", "2", "power_in"),
+                ("U5", "1", "+3V3", "VCC", "power_in"), ("U5", "2", "GND", "GND", "power_in"),
+            ),
+        )
+        doc: dict[str, Any] = {
+            "schema": "prism.sim.setup", "version": "a0", "name": "u5-rating", "bundle": {"board_id": "main"}, "materials": {"slices": {}},
+            "components": {}, "probes": [],
+            "rails": [{"id": "3v3", "net": "main:+3V3", "voltage_v": 3.3}],
+            "terminals": [
+                {"id": "j1-t", "positive": ["main:J1.1"], "reference": ["main:J1.2"]},
+                {"id": "u5-t", "positive": ["main:U5.1"], "reference": ["main:U5.2"]},
+            ],
+            "sources": [{"id": "j1-s", "rail": "3v3", "terminal": "j1-t", "component": "main:J1"}],
+            "loads": [{"id": "u5-3v3", "rail": "3v3", "terminal": "u5-t", "current_a": 0.06, "distribution": "uniform", "component": "main:U5"}],
+            "converters": [],
+            "part_facts": {"main:U5": {"max_voltage_v": 1.5}},
+            "analyses": [{"id": "dc", "kind": "dc-drop", "rails": ["3v3"]}],
+        }
+        report = _read(doc, facts)
+        rating = next(item for item in report.warnings if item.code == "rail-voltage-rating")
+        self.assertEqual(rating.node, "rail:3v3")
+        self.assertEqual(rating.nodes, ["rail:3v3", "load:u5-3v3"])
+        self.assertIsNotNone(rating.secondary)
+        self.assertEqual(rating.secondary.label, "U5 rating")
+        self.assertEqual(rating.secondary.node, "load:u5-3v3")
+        self.assertEqual(rating.secondary.fact_key, "part_facts/main:U5/max_voltage_v")
 
     def test_mcp_pi_readiness_renders_warnings_table(self) -> None:
         facts = small_board()

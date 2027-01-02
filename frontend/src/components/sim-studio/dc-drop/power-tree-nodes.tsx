@@ -1,6 +1,6 @@
 import { memo, useState, type ReactNode } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { ChevronRight, Cpu, Plug, Waypoints, Zap, type LucideIcon } from "lucide-react";
+import { ChevronRight, Cpu, Plug, TriangleAlert, Waypoints, XCircle, Zap, type LucideIcon } from "lucide-react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,6 +14,7 @@ import { efficiencyText } from "./efficiency";
 import { flowText, type Flow } from "./power-tree-flow";
 import { foldText, SIZE } from "./power-tree-layout";
 import { NEED_LABELS, type ElementKind, type TreeElement } from "./power-tree-model";
+import type { NodeWarningSummary } from "./readiness";
 
 /**
  * The power tree's elements, told apart by shape: a rail is an upright bar, a
@@ -37,6 +38,8 @@ export interface ElementNodeData extends Record<string, unknown> {
     height?: number;
     /** Facts it lacks that stop a question or leave it unjudged. */
     gaps: number;
+    /** Active setup warnings/errors on this element. */
+    warnings?: NodeWarningSummary;
     /** The sign-off state per question. */
     checks: SignoffCheck[];
     onCheck: (check: SignoffCheck, element: TreeElement) => void;
@@ -60,12 +63,49 @@ export const ELEMENT_STYLE: Record<ElementKind, { label: string; icon: LucideIco
 /** Which state speaks for an element whose checks differ. */
 const SPEAKS: CheckState[] = ["running", "stale", "not_judged", "not_run", "pass"];
 
-function Status({ data: { element, checks, gaps, onCheck } }: { data: ElementNodeData }) {
+function WarningChip({ warnings, onSelect }: { warnings: NodeWarningSummary; onSelect?: () => void }) {
+    const label = `${warnings.count} ${warnings.error ? "error" : "warning"}${warnings.count === 1 ? "" : "s"}`;
+    const Icon = warnings.error ? XCircle : TriangleAlert;
+    const tone = warnings.error
+        ? "border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/20"
+        : "border-warning/50 bg-warning/10 text-warning hover:bg-warning/20";
+    if (!onSelect) {
+        return (
+            <span
+                role="img"
+                title={warnings.messages.join("\n")}
+                aria-label={label}
+                className={cn("inline-flex h-5 items-center gap-0.5 rounded border px-1 text-[10px] font-medium leading-none tabular-nums", tone)}
+            >
+                <Icon className="size-3 shrink-0" aria-hidden />
+                {warnings.count}
+            </span>
+        );
+    }
+    return (
+        <button
+            type="button"
+            title={warnings.messages.join("\n")}
+            aria-label={label}
+            onClick={(event) => { event.stopPropagation(); onSelect(); }}
+            className={cn(
+                "nodrag nopan inline-flex h-5 items-center gap-0.5 rounded border px-1 text-[10px] font-medium leading-none tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                tone,
+            )}
+        >
+            <Icon className="size-3 shrink-0" aria-hidden />
+            {warnings.count}
+        </button>
+    );
+}
+
+function Status({ data: { element, checks, gaps, warnings, onCheck, onSelect }, interactive = true }: { data: ElementNodeData; interactive?: boolean }) {
     // What lacks a fact has no verdict yet: the mark for that says it all.
     const asked = checks.filter((check) => check.state !== "off" && !(gaps > 0 && (check.state === "not_judged" || check.state === "not_run")));
     const bad = asked.filter((check) => check.state === "fail" || check.state === "failed");
     return (
         <span className="flex shrink-0 items-center gap-1.5">
+            {warnings && warnings.count > 0 && <WarningChip warnings={warnings} onSelect={interactive ? () => onSelect(element.node) : undefined} />}
             {gaps > 0 && <span role="img" title={`${gaps} missing`} aria-label={`${gaps} missing`} className="size-1.5 rounded-full bg-warning/70" />}
             {bad.length > 0
                 ? bad.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check, element)} />)
@@ -196,6 +236,11 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
         const held = worst.get(check.question);
         if (!held || weight(check) > weight(held)) worst.set(check.question, check);
     }
+    const foldWarnings = loads.reduce<NodeWarningSummary | undefined>((acc, load) => {
+        if (!load.warnings?.count) return acc;
+        if (!acc) return { count: load.warnings.count, error: load.warnings.error, messages: [...load.warnings.messages] };
+        return { count: acc.count + load.warnings.count, error: acc.error || load.warnings.error, messages: [...acc.messages, ...load.warnings.messages] };
+    }, undefined);
     const owner = (check: SignoffCheck) => loads.find((load) => load.checks.includes(check))!;
     return (
         <Popover open={open} onOpenChange={setOpen}>
@@ -205,7 +250,16 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
                     <Handle type="target" position={Position.Left} isConnectable={false} className="!opacity-0" />
                     <span className="flex min-w-0 flex-1 items-center gap-0.5 text-muted-foreground"><span className="truncate">{foldText(loads.map((load) => load.element))}</span> <ChevronRight className="size-3.5 shrink-0" aria-hidden /></span>
                     <span className={cn("shrink-0 tabular-nums", !flow.known && !flow.amps && "text-muted-foreground")}>{flowText(flow)}</span>
-                    <Status data={{ ...loads[0], gaps: loads.reduce((sum, load) => sum + load.gaps, 0), checks: [...worst.values()], onCheck: (check) => loads[0].onCheck(check, owner(check).element) }} />
+                    <Status
+                        interactive={false}
+                        data={{
+                            ...loads[0],
+                            gaps: loads.reduce((sum, load) => sum + load.gaps, 0),
+                            warnings: foldWarnings,
+                            checks: [...worst.values()],
+                            onCheck: (check) => loads[0].onCheck(check, owner(check).element),
+                        }}
+                    />
                 </button>
             </PopoverTrigger>
             <PopoverContent side="right" align="start" className="nowheel max-h-96 w-72 gap-0 overflow-y-auto p-1">

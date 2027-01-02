@@ -9356,6 +9356,87 @@
         "title": "ComponentValidation",
         "type": "object"
       },
+      "ConfirmedWarning": {
+        "additionalProperties": false,
+        "description": "A confirmable warning that has been confirmed for its current values.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "confirm_key": {
+            "title": "Confirm Key",
+            "type": "string"
+          },
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "converter-layout",
+                "sign-off"
+              ],
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "datasheet",
+              "measurement",
+              "vendor-tool",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "code",
+          "node",
+          "fact_key",
+          "message",
+          "confirm_key",
+          "note"
+        ],
+        "title": "ConfirmedWarning",
+        "type": "object"
+      },
       "ConnectorCredentials": {
         "additionalProperties": false,
         "properties": {
@@ -39825,6 +39906,13 @@
       "SetupReadiness": {
         "additionalProperties": false,
         "properties": {
+          "confirmed_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedWarning"
+            },
+            "title": "Confirmed Warnings",
+            "type": "array"
+          },
           "etag": {
             "title": "Etag",
             "type": "string"
@@ -39948,6 +40036,48 @@
           },
           "node": {
             "title": "Node",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "converter-layout",
+                "sign-off"
+              ],
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "secondary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WarningLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "warning",
+              "error"
+            ],
+            "title": "Severity",
             "type": "string"
           }
         },
@@ -50765,6 +50895,31 @@
           "value"
         ],
         "title": "WarningFix",
+        "type": "object"
+      },
+      "WarningLink": {
+        "additionalProperties": false,
+        "description": "A secondary jump target for a warning (e.g. a part's voltage rating).",
+        "properties": {
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "node",
+          "fact_key"
+        ],
+        "title": "WarningLink",
         "type": "object"
       },
       "WatchRequest": {

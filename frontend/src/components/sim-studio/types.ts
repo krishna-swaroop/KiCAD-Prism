@@ -456,20 +456,47 @@ export interface WarningFix {
     source?: "user" | "project" | "assumed";
 }
 
+export interface WarningLink {
+    label: string;
+    node: string;
+    fact_key: string;
+}
+
 export interface SetupWarning {
     /** Stable identifier. */
     key: string;
     code: string;
-    /** Canvas element (`rail:3v3`, `load:u7`, `converter:u3`, `source:j1`) or `board`. */
+    /** `error` for hard engine refusals (disconnected copper), `warning` otherwise. */
+    severity?: "warning" | "error";
+    /** Primary canvas element (`rail:3v3`, `load:u7`, `converter:u3`, `source:j1`) or `board`. */
     node: string;
+    /** Every canvas element this warning applies to. */
+    nodes?: string[];
     /** Fact key where the value is edited. */
     fact_key: string;
     message: string;
     fix?: WarningFix | null;
+    /** Optional secondary jump (e.g. to a part's voltage rating). */
+    secondary?: WarningLink | null;
     /** Whether confirming this warning with a note silences it (false for hard engine errors). */
     confirmable?: boolean;
     /** Exact provenance key tying confirmation to current values (`confirmed/<key>@<digest>`). */
     confirm_key?: string | null;
+    /** Questions whose readiness state this warning affects. */
+    questions?: QuestionId[];
+}
+
+export interface ConfirmedWarning {
+    key: string;
+    code: string;
+    node: string;
+    nodes?: string[];
+    fact_key: string;
+    message: string;
+    confirm_key: string;
+    note: string;
+    source: FactSource;
+    questions?: QuestionId[];
 }
 
 export interface SetupReadiness {
@@ -488,4 +515,6 @@ export interface SetupReadiness {
     overloads?: { node: string; current_a: number; rating_a: number; message: string }[];
     /** Pre-run setup warnings that can be fixed or confirmed once with a note. */
     warnings?: SetupWarning[];
+    /** Confirmable warnings confirmed for their current values, with the recorded reason. */
+    confirmed_warnings?: ConfirmedWarning[];
 }

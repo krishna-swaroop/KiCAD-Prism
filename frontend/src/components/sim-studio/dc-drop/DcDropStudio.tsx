@@ -24,7 +24,7 @@ import { checksByNode, elementOfFact, elementOfPart, outdatedRuns, runAllText, t
 import { useSignoff } from "../signoff/use-signoff";
 import { useLatest } from "../use-latest";
 import * as api from "../api";
-import type { MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SetupWarning, SimRun, SimSetup } from "../types";
+import type { ConfirmedWarning, MissingFact, SetupIssue, SetupRecordSummary, SetupReport, SetupWarning, SimRun, SimSetup, WarningLink } from "../types";
 
 import { BoardIndex } from "./board-index";
 import { PowerTreeCanvas, type TreeEdit } from "./PowerTreeCanvas";
@@ -38,7 +38,7 @@ import { ThermalView } from "../thermal/ThermalView";
 import { ConverterLayoutView } from "../converter-layout/ConverterLayoutView";
 import { ImpedanceView } from "../pi/ImpedanceView";
 import { FactProvider, type FactEditing, type FactFocus } from "./fact-context";
-import { acceptProposal, elementFor, gapsByNode, missingKeys } from "./readiness";
+import { acceptProposal, elementFor, gapsByNode, missingKeys, warningsByNode } from "./readiness";
 import { SetupPanel, type SetupPanelTab } from "./SetupPanel";
 import { dcAnalysis } from "./settings";
 import { useReadiness } from "./use-readiness";
@@ -338,29 +338,10 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         }
     };
 
-    const selectIssue = (issue: SetupIssue) => {
-        if (!tree) return;
-        const [, collection, index] = issue.path.split("/");
-        const setup = tree.record.setup;
-        const at = Number(index);
-        let node: string | null = null;
-        if (collection === "rails" && setup.rails[at]) node = nodeId("rail", setup.rails[at].id);
-        if (collection === "loads" && setup.loads[at]) node = nodeId("load", setup.loads[at].id);
-        if (collection === "converters" && setup.converters[at]) node = nodeId("converter", setup.converters[at].id);
-        if (collection === "sources" && setup.sources[at]) {
-            const source = setup.sources[at];
-            const converter = setup.converters.find((item) => item.output_source === source.id);
-            node = converter ? nodeId("converter", converter.id) : nodeId("source", source.id);
-        }
-        if (node) {
-            onTabChange("setup");
-            selectNodes([node]);
-        }
-    };
-
     const readiness = useReadiness(projectId, record?.setup_id ?? null, record?.revision, boardCommit, active);
     const { report } = readiness;
     const gaps = useMemo(() => gapsByNode(report), [report]);
+    const nodeWarnings = useMemo(() => warningsByNode(report), [report]);
     const missing = useMemo(() => missingKeys(report), [report]);
 
     const signoff = useSignoff(projectId, record?.setup_id ?? null, record?.revision, boardCommit, allSetupRuns, active);
@@ -381,12 +362,52 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
         else selectNodes([fact.node]);
         setFactFocus((current) => ({ key: fact.key, seq: (current?.seq ?? 0) + 1 }));
     };
-    /** Open the element and field where a readiness warning's value is edited. */
-    const openWarning = (warning: SetupWarning) => {
+    /** Open the element and field where a readiness warning's value is edited, or frame its nodes on the tree. */
+    const openWarning = (warning: Pick<SetupWarning | ConfirmedWarning, "node" | "nodes" | "fact_key">) => {
         onTabChange("setup");
-        if (warning.node === "board") setPanel("board");
-        else selectNodes([warning.node]);
+        if (warning.node === "board") {
+            if (warning.nodes?.length) {
+                setSelected(null);
+                setFactFocus(null);
+                setFocus((current) => ({ nodes: warning.nodes!, seq: (current?.seq ?? 0) + 1 }));
+            } else if (/^(?:limits|thermal_environment|library)(?:\/|$)/.test(warning.fact_key)) {
+                setPanel("board");
+                setFactFocus((current) => ({ key: warning.fact_key, seq: (current?.seq ?? 0) + 1 }));
+            }
+            return;
+        }
+        selectNodes([warning.node]);
         setFactFocus((current) => ({ key: warning.fact_key, seq: (current?.seq ?? 0) + 1 }));
+    };
+    /** Open a warning's secondary target (e.g. a part's voltage rating). */
+    const openWarningLink = (link: WarningLink) => {
+        onTabChange("setup");
+        selectNodes([link.node]);
+        setFactFocus((current) => ({ key: link.fact_key, seq: (current?.seq ?? 0) + 1 }));
+    };
+    const selectIssue = (issue: SetupIssue) => {
+        if (!tree) return;
+        const matchedWarning = report?.warnings?.find((item) => item.code === issue.code && item.message === issue.message);
+        if (matchedWarning) {
+            openWarning(matchedWarning);
+            return;
+        }
+        const [, collection, index] = issue.path.split("/");
+        const setup = tree.record.setup;
+        const at = Number(index);
+        let node: string | null = null;
+        if (collection === "rails" && setup.rails[at]) node = nodeId("rail", setup.rails[at].id);
+        if (collection === "loads" && setup.loads[at]) node = nodeId("load", setup.loads[at].id);
+        if (collection === "converters" && setup.converters[at]) node = nodeId("converter", setup.converters[at].id);
+        if (collection === "sources" && setup.sources[at]) {
+            const source = setup.sources[at];
+            const converter = setup.converters.find((item) => item.output_source === source.id);
+            node = converter ? nodeId("converter", converter.id) : nodeId("source", source.id);
+        }
+        if (node) {
+            onTabChange("setup");
+            selectNodes([node]);
+        }
     };
     /** Jump from a large DC drop back to the load's current (or its rail) on the power tree. */
     const openDropCurrent = (load: { id: string; rail: string }) => {
@@ -551,7 +572,10 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             inferring={inferring}
                             focus={focus}
                             gaps={gaps}
+                            nodeWarnings={nodeWarnings}
                             warnings={report?.warnings ?? []}
+                            confirmedWarnings={report?.confirmed_warnings ?? []}
+                            onSecondary={openWarningLink}
                             checks={signoffChecks}
                             onCheck={(item, element) => openCheck(item, element.kind === "rail" ? parseNode(element.node).id : element.rail ?? element.output_rail)}
                         />
@@ -559,7 +583,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                     <ResizablePanel side="right" storageKey="prism.sim.dc.settings-width" defaultWidth={380} minWidth={340} maxWidth={720}
                         aria-label="Power tree facts and settings">
                         <SetupPanel tab={panel} onTab={(next) => { setPanel(next); setFactFocus(null); }} setup={state.setup} canEdit={canMutate}
-                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue} onWarning={openWarning}
+                            readiness={readiness} stale={report?.revision !== record?.revision} onOpen={openFact} onAccept={acceptFact} onIssue={selectIssue}
+                            onWarning={openWarning} onSecondary={openWarningLink} onConfirmed={openWarning}
                             onChange={(setup) => editSetup(() => setup)}
                             signoff={{
                                 projectId, signoff, canRun: canMutate, starting: submitting,
@@ -613,6 +638,8 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
     );
 }
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
 /** Where the setup stands with its checks, which run by themselves after each save, and what they found. */
 function ChecksButton({ validated, preflighted, busy, disabled, onCheck, onSelect }: {
     validated: SetupReport | null;
@@ -632,8 +659,13 @@ function ChecksButton({ validated, preflighted, busy, disabled, onCheck, onSelec
         idle: { icon: <Circle className="size-3.5 text-muted-foreground" aria-hidden />, tone: "", count: "", text: "not run" },
         busy: { icon: <Loader2 className="size-3.5 animate-spin" aria-hidden />, tone: "", count: "", text: "running" },
         passed: { icon: <CheckCircle2 className="size-3.5 text-success" aria-hidden />, tone: "", count: "", text: "passed" },
-        warned: { icon: <TriangleAlert className="size-3.5 text-warning" aria-hidden />, tone: "text-warning", count: warnings, text: `passed with ${warnings} warning(s)` },
-        failed: { icon: <XCircle className="size-3.5 text-destructive" aria-hidden />, tone: "text-destructive", count: errors, text: `${errors} error(s)` },
+        warned: { icon: <TriangleAlert className="size-3.5 text-warning" aria-hidden />, tone: "text-warning", count: warnings, text: `passed with ${plural(warnings, "warning")}` },
+        failed: {
+            icon: <XCircle className="size-3.5 text-destructive" aria-hidden />,
+            tone: "text-destructive",
+            count: errors,
+            text: warnings > 0 ? `${plural(errors, "error")}, ${plural(warnings, "warning")}` : plural(errors, "error"),
+        },
     }[state];
     return (
         <Popover>
