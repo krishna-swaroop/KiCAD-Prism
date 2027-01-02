@@ -1,32 +1,30 @@
 /**
- * The schematic colours of the viewer's `kicad_default` theme (ecad-viewer
- * `src/kicanvas/themes/kicad-default.ts`, `schematic`), so the system sheet
- * looks like the schematic tab. The viewer ships as a bundle, so the
- * values are mirrored here; keep them in step with that file.
+ * The colours of the system sheet: KiCad's schematic ones, a little quieter so that names and
+ * wires stand out, on off-white paper. The paper is light in both themes, as in KiCad.
  */
 export const SCH = {
-  background: "rgb(194, 194, 194)",
-  sheetBackground: "rgb(255, 255, 255)",
-  brightened: "rgb(255, 0, 255)",
-  bus: "rgb(0, 0, 132)",
-  componentBody: "rgb(255, 255, 194)",
-  componentOutline: "rgb(132, 0, 0)",
-  ercError: "rgba(230, 9, 13, 0.8)",
-  ercWarning: "rgba(209, 146, 0, 0.8)",
-  fields: "rgb(132, 0, 132)",
-  hidden: "rgb(94, 194, 194)",
-  junction: "rgb(0, 150, 0)",
-  labelHier: "rgb(114, 86, 0)",
-  labelLocal: "rgb(15, 15, 15)",
-  pin: "rgb(132, 0, 0)",
-  pinName: "rgb(0, 100, 100)",
-  pinNumber: "rgb(169, 0, 0)",
-  reference: "rgb(0, 100, 100)",
-  shadow: "rgba(199, 235, 255, 0.8)",
-  sheet: "rgb(132, 0, 0)",
-  sheetFilename: "rgb(114, 86, 0)",
-  sheetName: "rgb(0, 100, 100)",
-  value: "rgb(0, 100, 100)",
-  wire: "rgb(0, 150, 0)",
-  worksheet: "rgb(132, 0, 0)",
+  paper: "#fbfaf5",
+  grid: "#dedbd0",
+  worksheet: "#7a2b2b",
+  componentBody: "#fffde0",
+  sheetBody: "#ffffff",
+  outline: "#8a1f1f",
+  name: "#134e4a",
+  value: "#6b7f7d",
+  pinName: "#1d5c58",
+  pinNumber: "#a34a4a",
+  /** A connector nothing is on. */
+  idle: "#a7a294",
+  idleName: "#8d9a8c",
+  wire: "#15803d",
+  link: "#1e2f7a",
+  wireName: "#6b2a6b",
+  label: "#725600",
+  labelBody: "#f6e9bd",
+  suggestion: "#3f9c9c",
+  brightened: "#d400d4",
+  error: "#b91c1c",
+  warning: "#b45309",
+  select: "#2563eb",
+  halo: "rgba(37, 99, 235, 0.22)",
 } as const;

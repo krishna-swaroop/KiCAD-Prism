@@ -43,6 +43,9 @@ or `no`.
 Right-click a connector and choose **Show pins** to see its pins and nets on the
 sheet.
 
+A connector drawn grey, with an open end, has nothing on it yet. A dashed link is not
+in a harness yet, or not all the way.
+
 ## Join the connectors
 
 There are two ways to join connectors:
