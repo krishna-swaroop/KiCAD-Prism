@@ -6,12 +6,12 @@
 
 use super::wires::{HarnessPart, HarnessRef, Item, LevelHarness, LevelPatch, Place, Wiring};
 use crate::connector::own_name;
-use crate::document::Source;
-use crate::out::View;
+use crate::document::{End, Source};
+use crate::out::{ConnectionOut, ConnectorOut, ExportOut, OccurrenceOut, PinOut, PinRow, View};
 use crate::sources::{BoardSource, Sources, Status, board_key, revision_key};
 use crate::text::{connected, py_str, short};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// How deep packages are followed.
@@ -96,13 +96,87 @@ struct LevelExport {
     pins: Vec<LevelPin>,
 }
 
-impl From<&View> for Level {
-    fn from(view: &View) -> Self {
-        let shown = json!({ "occurrences": view.occurrences, "connections": view.connections,
-                            "exports": view.exports, "harnesses": view.harnesses,
-                            "patches": view.patches });
-        serde_json::from_value(shown).unwrap_or_default()
+/// A live view's parts, as a revision's read back from its JSON.
+impl From<View> for Level {
+    fn from(view: View) -> Self {
+        Self {
+            occurrences: view.occurrences.into_iter().map(Into::into).collect(),
+            connections: view.connections.into_iter().map(Into::into).collect(),
+            exports: view.exports.into_iter().map(Into::into).collect(),
+            harnesses: view.harnesses.into_iter().map(Into::into).collect(),
+            patches: view.patches.into_iter().map(Into::into).collect(),
+        }
     }
+}
+
+impl From<OccurrenceOut> for LevelOccurrence {
+    fn from(occ: OccurrenceOut) -> Self {
+        let connector = |c: ConnectorOut| LevelConnector {
+            name: c.name,
+            pins: level_pins(c.pins),
+        };
+        Self {
+            id: occ.id,
+            name: occ.name,
+            kind: occ.kind.to_owned(),
+            source: occ.source,
+            status: occ.status.to_owned(),
+            connectors: occ.connectors.into_iter().map(connector).collect(),
+        }
+    }
+}
+
+impl From<ConnectionOut> for LevelConnection {
+    fn from(connection: ConnectionOut) -> Self {
+        let row = |row: PinRow| LevelRow {
+            a: row.a.into(),
+            b: row.b.into(),
+        };
+        Self {
+            id: connection.id,
+            kind: connection.kind,
+            a: connection.a.into(),
+            b: connection.b.into(),
+            status: connection.status.to_owned(),
+            pins: connection.pins.into_iter().map(row).collect(),
+            harnesses: connection.harnesses,
+        }
+    }
+}
+
+impl From<ExportOut> for LevelExport {
+    fn from(export: ExportOut) -> Self {
+        Self {
+            name: export.name,
+            end: export.end.into(),
+            pins: level_pins(export.pins),
+        }
+    }
+}
+
+impl From<End> for LevelEnd {
+    fn from(end: End) -> Self {
+        Self {
+            occ: end.occ,
+            conn: end.conn,
+        }
+    }
+}
+
+impl From<PinOut> for LevelPin {
+    fn from(pin: PinOut) -> Self {
+        Self {
+            number: pin.number,
+            name: pin.name,
+            kind: pin.kind,
+            net: pin.net,
+            group: pin.group,
+        }
+    }
+}
+
+fn level_pins(pins: Vec<PinOut>) -> Vec<LevelPin> {
+    pins.into_iter().map(Into::into).collect()
 }
 
 /// A package a unit sits in.

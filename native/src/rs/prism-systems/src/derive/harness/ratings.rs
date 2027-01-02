@@ -7,7 +7,7 @@ use super::{Findings, Work};
 use crate::derive::nets::{Union, net_nodes};
 use crate::derive::{Context, electrical, listed};
 use crate::harness::Wire;
-use crate::names::{Rail, rail};
+use crate::names::Rail;
 use crate::out::{Net, Severity};
 use crate::pose::cross;
 use crate::text::token;
@@ -22,7 +22,7 @@ pub(super) fn volts(cx: &Context<'_>, nets: &[Net], fused: &mut Union) -> HashMa
     let mut found: HashMap<String, f64> = HashMap::new();
     for net in nets {
         let names = electrical::names(cx, net);
-        let stated = names.iter().filter_map(|n| match rail(n.name)? {
+        let stated = names.iter().filter_map(|n| match n.rail? {
             Rail::Volts(v) => Some(v.abs()),
             Rail::Ground => None,
         });

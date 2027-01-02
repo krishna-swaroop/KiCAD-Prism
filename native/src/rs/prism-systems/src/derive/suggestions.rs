@@ -194,9 +194,7 @@ fn agreement(cx: &Context<'_>, a: &Free<'_>, b: &Free<'_>) -> NetAgreement {
     let stacks = |f: &Free<'_>| cx.stacks(&end(f));
     let through = stacks(a) && stacks(b);
     let net = |c: &Connector, number: &str| {
-        c.pins
-            .iter()
-            .find(|p| p.number == number)
+        c.pin(number)
             .and_then(|p| p.net.as_deref())
             .filter(|n| connected(Some(n)) && !short(n).starts_with("Net-("))
             .map(str::to_owned)

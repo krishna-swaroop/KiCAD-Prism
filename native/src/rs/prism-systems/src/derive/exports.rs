@@ -5,7 +5,7 @@ use super::nets::{Union, join_inside};
 use super::seat::Seats;
 use super::stack::STACK_THROUGH;
 use super::{Context, datum, node};
-use crate::connector::Connector;
+use crate::connector::{Connector, Pin};
 use crate::document::{Connection, End};
 use crate::out::{ExportOut, Exported, PinOut, Seat, Severity};
 use crate::sources::Part;
@@ -144,21 +144,19 @@ fn exposed(
     subport: Option<&str>,
     groups: &mut Groups,
 ) -> Vec<PinOut> {
-    let mut numbers: Vec<&str> = Vec::new();
-    for pin in &conn.pins {
-        if !numbers.contains(&pin.number.as_str()) {
-            numbers.push(&pin.number);
-        }
-    }
+    let last: HashMap<&str, &Pin> = conn.pins.iter().map(|p| (p.number.as_str(), p)).collect();
     let wanted: Vec<&str> =
         match subport.and_then(|id| cx.document.subports.iter().rev().find(|s| s.id == id)) {
             Some(s) => s.pins.iter().map(String::as_str).collect(),
-            None => numbers.clone(),
+            None => {
+                let mut seen = HashSet::new();
+                let numbers = conn.pins.iter().map(|p| p.number.as_str());
+                numbers.filter(|n| seen.insert(*n)).collect()
+            }
         };
-    let last = |n: &str| conn.pins.iter().rev().find(|p| p.number == n);
     wanted
         .into_iter()
-        .filter_map(last)
+        .filter_map(|n| last.get(n).copied())
         .map(|p| PinOut {
             group: groups.of(&node(occ, &conn.name, p)),
             ..p.into()

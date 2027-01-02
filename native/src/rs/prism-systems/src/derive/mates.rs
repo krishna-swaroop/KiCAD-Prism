@@ -223,20 +223,40 @@ fn connection(
 }
 
 /// What a link is meant to join: its two sides, cut to their sub-ports, and its mapping.
-pub(super) fn intent<'a>(
-    cx: &Context<'a>,
-    link: &Connection,
-) -> Option<(Cow<'a, Connector>, Cow<'a, Connector>, Mapping)> {
-    let side = |end: &End| {
-        let connector = cx.connector(&end.occ, &end.conn)?;
-        Some(slice_connector(cx, end, connector))
-    };
-    let (a, b) = (side(&link.a)?, side(&link.b)?);
-    let mapping = link
-        .mapping
-        .as_ref()
-        .map(|m| authored_rows(m, &a, &b, &link.kind));
-    Some((a, b, mapping.unwrap_or_default()))
+pub(crate) struct Intent<'a> {
+    pub a: Cow<'a, Connector>,
+    pub b: Cow<'a, Connector>,
+    pub mapping: Mapping,
+    /// A pin of `a` → its row in the mapping.
+    rows: HashMap<String, usize>,
+}
+
+impl<'a> Intent<'a> {
+    pub(super) fn of(cx: &Context<'a>, link: &Connection) -> Option<Self> {
+        let side = |end: &End| {
+            let connector = cx.connector(&end.occ, &end.conn)?;
+            Some(slice_connector(cx, end, connector))
+        };
+        let (a, b) = (side(&link.a)?, side(&link.b)?);
+        let authored = link.mapping.as_ref();
+        let mapping = authored.map(|m| authored_rows(m, &a, &b, &link.kind));
+        let mapping = mapping.unwrap_or_default();
+        let mut rows = HashMap::with_capacity(mapping.len());
+        for (row, (pin, _)) in mapping.iter().enumerate() {
+            rows.entry(pin.clone()).or_insert(row);
+        }
+        Some(Self {
+            a,
+            b,
+            mapping,
+            rows,
+        })
+    }
+
+    /// The pin of `b` that a pin of `a` goes to.
+    pub(super) fn far(&self, pin: &str) -> Option<&str> {
+        self.rows.get(pin).map(|row| self.mapping[*row].1.as_str())
+    }
 }
 
 /// A link nobody gave a mapping joins what the wires of its harness do: they were laid without
@@ -258,7 +278,7 @@ pub(super) fn from_wires(cx: &Context<'_>, wiring: &mut Union, connections: &mut
         let (Some(harness), true) = (carrier, link.through.is_empty()) else {
             continue;
         };
-        let Some((ca, cb, _)) = intent(cx, link) else {
+        let Some(Intent { a: ca, b: cb, .. }) = cx.intent(&link.id) else {
             continue;
         };
         let end = |on: &End| {
@@ -407,14 +427,15 @@ fn slice_connector<'a>(cx: &Context<'_>, end: &End, conn: &'a Connector) -> Cow<
         return Cow::Borrowed(conn);
     };
     let lookup = by_number(conn);
-    let pins: Vec<Pin> = sub
+    let pins = sub
         .pins
         .iter()
         .filter_map(|num| lookup.get(num.as_str()).map(|p| (*p).clone()))
         .collect();
-    let mut sliced = conn.clone();
-    sliced.pins = pins;
-    Cow::Owned(sliced)
+    Cow::Owned(Connector {
+        pins,
+        ..conn.clone()
+    })
 }
 
 /// A pin's net or pin name for comparing two sides: `CAN-H`, `can_h` and `/Bus/CAN_H` agree,
@@ -843,13 +864,30 @@ fn crossed<'a>(
         return (Vec::new(), renamed);
     }
     let (on_a, on_b) = (named(ca), named(cb));
+    // Names that agree end in the same word.
+    let by_end = |named: &'_ [(String, Called)]| {
+        let mut ends: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, (_, name)) in named.iter().enumerate() {
+            ends.entry(name.end().to_owned()).or_default().push(i);
+        }
+        ends
+    };
+    let (ends_a, ends_b) = (by_end(&on_a), by_end(&on_b));
+    let elsewhere = |named: &[(String, Called)],
+                     ends: &HashMap<String, Vec<usize>>,
+                     own: &str,
+                     name: &Called| {
+        let like = ends.get(name.end()).into_iter().flatten();
+        like.map(|i| &named[*i])
+            .any(|(net, x)| net != own && x.agrees(name))
+    };
     renamed.into_iter().partition(|(pa, pb)| {
         let (Some((net_a, a)), Some((net_b, b))) = (called(pa), called(pb)) else {
             return false;
         };
         !a.mirrors(&b)
-            && on_b.iter().any(|(net, x)| *net != net_b && x.agrees(&a))
-            && on_a.iter().any(|(net, x)| *net != net_a && x.agrees(&b))
+            && elsewhere(&on_b, &ends_b, &net_b, &a)
+            && elsewhere(&on_a, &ends_a, &net_a, &b)
     })
 }
 

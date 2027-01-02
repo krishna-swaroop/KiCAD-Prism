@@ -2,6 +2,9 @@
 
 use crate::out::Seat;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::Deref;
+use std::sync::OnceLock;
 
 /// Where a connector comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +141,67 @@ impl OnBoard {
     }
 }
 
+/// A connector's pins in its order, each also found by its number.
+#[derive(Clone, Debug, Default)]
+pub struct Pins {
+    list: Vec<Pin>,
+    /// Number → the first pin with it, made when first asked for.
+    at: OnceLock<HashMap<String, usize>>,
+}
+
+impl Pins {
+    /// The first pin with this number.
+    fn get(&self, number: &str) -> Option<&Pin> {
+        let at = self.at.get_or_init(|| {
+            let mut at = HashMap::with_capacity(self.list.len());
+            for (i, pin) in self.list.iter().enumerate() {
+                at.entry(pin.number.clone()).or_insert(i);
+            }
+            at
+        });
+        at.get(number).map(|i| &self.list[*i])
+    }
+
+    /// Each pin, to say what it is joined with.
+    pub(crate) fn group(&mut self, groups: impl Iterator<Item = Option<u32>>) {
+        for (pin, group) in self.list.iter_mut().zip(groups) {
+            pin.group = group;
+        }
+    }
+}
+
+impl PartialEq for Pins {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+    }
+}
+
+impl Deref for Pins {
+    type Target = [Pin];
+
+    fn deref(&self) -> &[Pin] {
+        &self.list
+    }
+}
+
+impl FromIterator<Pin> for Pins {
+    fn from_iter<I: IntoIterator<Item = Pin>>(pins: I) -> Self {
+        Self {
+            list: pins.into_iter().collect(),
+            at: OnceLock::new(),
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a Pins {
+    type Item = &'a Pin;
+    type IntoIter = std::slice::Iter<'a, Pin>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter()
+    }
+}
+
 /// A connector of an occurrence. `datum` is a device's or a package port's own;
 /// a board connector's comes from its catalog part. `detected` is false for a
 /// board component that is a connector only because the system names it.
@@ -159,7 +223,7 @@ pub struct Connector {
     /// The contacts and backshell a device's maker lists for its mating part.
     pub contacts: Vec<String>,
     pub backshell: Option<String>,
-    pub pins: Vec<Pin>,
+    pub pins: Pins,
     pub pads: Vec<Pad>,
     /// Where the footprint's pads are on its own board; None for devices and package ports.
     pub board: Option<OnBoard>,
@@ -190,20 +254,9 @@ pub(crate) fn takes_cavity(number: &str) -> bool {
 }
 
 impl Connector {
-    /// Pins a cable housing needs a cavity for: all but the mounting and shield pads.
-    pub fn cavity_pins(&self) -> usize {
-        self.pins.iter().filter(|p| takes_cavity(&p.number)).count()
-    }
-
-    /// A device connector with no part and no mating part: wires leave the device with no
-    /// connector, so its harness end takes no housing.
-    pub fn is_lead_exit(&self) -> bool {
-        self.owner == Owner::Device && self.mpn.is_none() && self.mating.is_empty()
-    }
-
     /// The pin with this number.
     pub fn pin(&self, number: &str) -> Option<&Pin> {
-        self.pins.iter().find(|p| p.number == number)
+        self.pins.get(number)
     }
 }
 
@@ -219,58 +272,32 @@ pub fn put(connectors: &mut Vec<Connector>, connector: Connector) {
 mod tests {
     use super::*;
 
-    fn conn(owner: Owner, mpn: Option<&str>, pins: &[&str]) -> Connector {
-        Connector {
-            name: "J1".into(),
-            owner,
-            mpn: mpn.map(str::to_owned),
-            footprint: None,
-            mount: None,
-            datum: None,
-            detected: true,
-            dnp: false,
-            mating: Vec::new(),
-            contacts: Vec::new(),
-            backshell: None,
-            pins: pins
-                .iter()
-                .map(|n| Pin {
-                    number: (*n).into(),
-                    name: None,
-                    kind: None,
-                    net: None,
-                    device: false,
-                    pcb_nets: None,
-                    net_ambiguous: false,
-                    power_net: false,
-                    group: None,
-                    net_in_package: None,
-                })
-                .collect(),
-            pads: Vec::new(),
-            board: None,
-            seat: None,
-            path: Vec::new(),
-        }
+    #[test]
+    fn a_pin_is_found_by_its_number_and_the_first_wins() {
+        let pin = |number: &str, name: &str| Pin {
+            number: number.into(),
+            name: Some(name.into()),
+            kind: None,
+            net: None,
+            device: false,
+            pcb_nets: None,
+            net_ambiguous: false,
+            power_net: false,
+            group: None,
+            net_in_package: None,
+        };
+        let mut pins: Pins = [pin("1", "A"), pin("2", "B"), pin("1", "C")]
+            .into_iter()
+            .collect();
+        assert_eq!(pins.get("1").and_then(|p| p.name.as_deref()), Some("A"));
+        assert!(pins.get("3").is_none());
+        pins.group([None, Some(7), None].into_iter());
+        assert_eq!(pins.get("2").and_then(|p| p.group), Some(7));
     }
 
     #[test]
     fn mounting_and_shield_pads_take_no_cavity() {
-        let j = conn(
-            Owner::Board,
-            Some("BM04B-SRSS-TB"),
-            &["1", "2", "3", "4", "MP", "sh"],
-        );
-        assert_eq!(j.cavity_pins(), 4);
-    }
-
-    #[test]
-    fn a_device_connector_without_parts_is_a_lead_exit() {
-        assert!(conn(Owner::Device, None, &["1"]).is_lead_exit());
-        assert!(!conn(Owner::Device, Some("SHR-04V-S"), &["1"]).is_lead_exit());
-        assert!(!conn(Owner::Board, None, &["1"]).is_lead_exit());
-        let mut mated = conn(Owner::Device, None, &["1"]);
-        mated.mating.push("SHR-04V-S".into());
-        assert!(!mated.is_lead_exit());
+        assert!(takes_cavity("1"));
+        assert!(!takes_cavity("MP") && !takes_cavity("sh") && !takes_cavity(""));
     }
 }

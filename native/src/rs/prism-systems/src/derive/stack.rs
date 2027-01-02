@@ -90,8 +90,10 @@ pub(crate) fn faces(cx: &Context<'_>, connections: &[ConnectionOut]) -> HashMap<
         found.insert(mate.id.clone(), own);
     }
     // What the boards themselves say comes first, and a guess takes what is left.
-    let out = |mate: &Connection| connections.iter().find(|c| c.id == mate.id);
-    open.sort_by_key(|(mate, stacks, _)| match stacks {
+    let outs: HashMap<&str, &ConnectionOut> =
+        connections.iter().map(|c| (c.id.as_str(), c)).collect();
+    let out = |mate: &Connection| outs.get(mate.id.as_str()).copied();
+    open.sort_by_cached_key(|(mate, stacks, _)| match stacks {
         [true, true] => 1,
         _ if guessed(cx, mate, out(mate)) => 2,
         _ => 0,

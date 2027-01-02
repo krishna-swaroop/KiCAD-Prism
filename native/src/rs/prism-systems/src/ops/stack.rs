@@ -40,11 +40,7 @@ pub(super) fn gap(value: Option<&Value>) -> Step<Option<f64>> {
 pub(super) fn settle(b: &mut Batch<'_>) {
     let Some(sources) = b.sources else { return };
     let interfaces = crate::sources::interfaces(&b.doc, sources);
-    let cx = Context {
-        document: &b.doc,
-        interfaces: &interfaces,
-        catalog: &sources.catalog,
-    };
+    let cx = Context::new(&b.doc, &interfaces, &sources.catalog);
     let open = |c: &Connection| {
         c.kind == "mate" && c.faces.is_none() && cx.stacks(&c.a) && cx.stacks(&c.b)
     };

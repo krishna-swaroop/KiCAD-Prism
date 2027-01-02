@@ -167,15 +167,20 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.new_id(op)?;
     let name = name(op, "name")?;
     let links = links(b, op.get("links"), &id)?;
+    // One taken out and put back goes on counting where it was.
+    let given_out = b.doc.harness_numbers.get(&id).cloned().unwrap_or_default();
     let mut harness = match op.get("content") {
-        None => Harness::default(),
+        None => Harness {
+            last_numbers: given_out,
+            ..Harness::default()
+        },
         Some(_) => {
             let mut fields = object(op, "content")?.clone();
             fields.insert("id".into(), json!(id));
             fields.insert("name".into(), json!(name));
             fields.insert("links".into(), json!(links));
             let mut harness: Harness = read(fields, "content")?;
-            harness.last_numbers = b.doc.harness_numbers.get(&id).cloned().unwrap_or_default();
+            harness.last_numbers = given_out;
             let given: Vec<(String, u32)> = harness
                 .ids()
                 .filter_map(|(id, _)| numbered(id).map(|(l, n)| (l.to_owned(), n)))

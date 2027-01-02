@@ -7,7 +7,7 @@
 
 use super::clear::{Solid, detour, faces, hindrances, lifted};
 use super::out::{HarnessOut, Run, RunSource};
-use super::section::section;
+use super::section::{Packings, section};
 use crate::out::Seat;
 use crate::pose::cross;
 use std::collections::{HashMap, HashSet};
@@ -58,7 +58,7 @@ pub(super) fn unit(a: Vec3) -> Option<Vec3> {
 }
 
 /// Give every bundle its run, once the ends have their seats, among `solids`.
-pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid]) {
+pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid], packings: &mut Packings) {
     let seats: HashMap<&str, &Seat> = h
         .ends
         .iter()
@@ -86,7 +86,7 @@ pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid]) {
                     (clear_of(a, z, exits, solids), RunSource::Estimated)
                 }
             };
-            let (section, diameter_mm) = section(h, &b.item.id);
+            let (section, diameter_mm) = section(h, &b.item.id, packings);
             Some(Run {
                 points,
                 source,

@@ -24,9 +24,10 @@ pub use out::{
 pub(super) use checks::check_runs;
 pub(super) use clear::Solid;
 pub(super) use runs::run;
+pub(super) use section::Packings;
 
 use super::findings::Findings;
-use super::mates::{intent, name_pairs};
+use super::mates::name_pairs;
 use super::nets::{Union, net_nodes};
 use super::{Context, is_reserved, node};
 use crate::connector::{Connector, Pin};
@@ -684,9 +685,7 @@ fn bundle_out(
     for wire in inside {
         // A cable with a known diameter counts once, in its jacket, while all of it is here.
         let jacket = wire.item.cable.as_deref().and_then(|id| {
-            let cable = work.harness.cable(id)?;
-            let of = |mpn: &str| work.cx.catalog.facts(mpn)?.od_mm;
-            let size = cable.od_mm.or_else(|| cable.part.as_deref().and_then(of))?;
+            let size = jacket_mm(work.cx, work.harness.cable(id)?)?;
             let all = cable_counts.get(id).copied().unwrap_or(0);
             let here = here_counts.get(id).copied().unwrap_or(0);
             (all == here).then_some((id, size))
@@ -735,6 +734,12 @@ fn rounded(mm: f64) -> f64 {
     (mm * 1000.0).round() / 1000.0
 }
 
+/// A cable's diameter over its jacket: its own, or its part's.
+fn jacket_mm(cx: &Context<'_>, cable: &crate::harness::Cable) -> Option<f64> {
+    let of = |mpn: &str| cx.catalog.facts(mpn)?.od_mm;
+    cable.od_mm.or_else(|| cable.part.as_deref().and_then(of))
+}
+
 fn cable_out(cx: &Context<'_>, cable: &crate::harness::Cable, inside: &[&WireOut]) -> CableOut {
     let lengths: Option<Vec<f64>> = inside.iter().map(|w| w.cut_mm).collect();
     CableOut {
@@ -746,6 +751,7 @@ fn cable_out(cx: &Context<'_>, cable: &crate::harness::Cable, inside: &[&WireOut
             .filter(|_| cable.bought)
             .and_then(|p| cx.catalog.by_mpn(p)?.pinout.clone()),
         cut_mm: lengths.and_then(|l| l.into_iter().reduce(f64::max)),
+        jacket_mm: jacket_mm(cx, cable),
         item: cable.clone(),
     }
 }

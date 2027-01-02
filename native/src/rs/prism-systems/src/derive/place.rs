@@ -10,11 +10,11 @@
 
 use super::Context;
 use super::harness::Solid;
-use crate::connector::{Connector, Pad};
+use crate::connector::Connector;
 use crate::document::{Kind, Placed};
 use crate::out::{BodyPose, Bounds, ConnectionOut};
 use crate::pose::Pose;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The space between two mated boards until someone places them, mm.
 const GAP_MM: f64 = 10.0;
@@ -227,22 +227,22 @@ pub(super) fn turned_over(cx: &Context<'_>, c: &ConnectionOut) -> Option<bool> {
 fn fitted(cx: &Context<'_>, c: &ConnectionOut) -> Option<([f64; 2], f64, bool)> {
     let conn_a = cx.connector(&c.a.occ, &c.a.conn)?;
     let conn_b = cx.connector(&c.b.occ, &c.b.conn)?;
+    let (pads_a, pads_b) = (pads(conn_a)?, pads(conn_b)?);
     let rows = |only: bool| -> Vec<Pair> {
+        let pad = |pads: &Pads<'_>, pin: &str| {
+            let (at, several) = pads.get(pin)?;
+            (!only || !several).then_some(*at)
+        };
         let rows = c.pins.iter();
-        rows.filter_map(|row| {
-            Some((
-                pad(conn_a, &row.a.number, only)?,
-                pad(conn_b, &row.b.number, only)?,
-            ))
-        })
-        .collect()
+        rows.filter_map(|row| Some((pad(&pads_a, &row.a.number)?, pad(&pads_b, &row.b.number)?)))
+            .collect()
     };
     // Of a pin with several pads, as a shield has, nothing says which meets which.
-    let mut pads = rows(true);
-    if pads.len() < 3 {
-        pads = rows(false);
+    let mut pairs = rows(true);
+    if pairs.len() < 3 {
+        pairs = rows(false);
     }
-    fit(&pads)
+    fit(&pairs)
 }
 
 /// Where `b`'s board may sit in `a`'s, from the pads of the pins the mate joins.
@@ -262,12 +262,18 @@ fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
     })
 }
 
-/// Where a pin's pad is: its first, or with `only` none unless it has just one.
-fn pad(connector: &Connector, pin: &str, only: bool) -> Option<[f64; 2]> {
-    let pads: &[Pad] = &connector.board.as_ref()?.pads;
-    let mut of = pads.iter().filter(|p| p.pin == pin);
-    let first = of.next()?;
-    (!only || of.next().is_none()).then_some([first.x, first.y])
+/// Pin → where its first pad is, and whether it has several.
+type Pads<'a> = HashMap<&'a str, ([f64; 2], bool)>;
+
+fn pads(connector: &Connector) -> Option<Pads<'_>> {
+    let mut found: Pads<'_> = HashMap::new();
+    for pad in &connector.board.as_ref()?.pads {
+        found
+            .entry(&pad.pin)
+            .and_modify(|(_, several)| *several = true)
+            .or_insert(([pad.x, pad.y], false));
+    }
+    Some(found)
 }
 
 /// The offset, turn and flip that carry the second points onto the first; None unless exactly

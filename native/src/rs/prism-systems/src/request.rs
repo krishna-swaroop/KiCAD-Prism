@@ -1,11 +1,12 @@
 //! `prism.system_engine.request.a0` in, `prism.system_engine.result.a0` out (cli-spec.md §5.12).
 
 use crate::document::Document;
+use crate::out::View;
 use crate::sources::{CachedBoard, Sources};
 use crate::view::{self, Filter};
 use crate::{assembly, cad, changes, ops, revision, trace};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
 
@@ -333,8 +334,52 @@ fn levels(
         .collect()
 }
 
+/// The answer to one request. It is written as it is: a big system's view takes as long to turn
+/// into a [`Value`] as to derive.
+#[derive(Debug, Serialize)]
+pub struct Answer {
+    schema: &'static str,
+    result: Found,
+}
+
+impl Answer {
+    /// The view, where that is all the answer is.
+    pub fn view(&self) -> Option<&View> {
+        match &self.result {
+            Found::View { view, delta: None } => Some(view),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Found {
+    Applied {
+        document: String,
+    },
+    Refused {
+        refusal: ops::Refusal,
+    },
+    View {
+        view: Box<View>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delta: Option<view::Delta>,
+    },
+    Changes {
+        changes: Vec<changes::Change>,
+    },
+    Revision(Box<revision::Revision>),
+    Trace {
+        trace: Option<trace::Trace>,
+    },
+    Nets(trace::Found),
+    Assembly(assembly::Review),
+    Cad(cad::Compared),
+}
+
 /// Run one request, already valid against its schema.
-pub fn run(request: Value) -> Result<Value, InputError> {
+pub fn run(request: Value) -> Result<Answer, InputError> {
     let request: Request = serde_json::from_value(request).map_err(|e| InputError {
         field: "operation",
         message: e.to_string(),
@@ -347,7 +392,10 @@ pub fn run(request: Value) -> Result<Value, InputError> {
 /// Parses via [`Value`] first because `Operation` uses `#[serde(tag = "kind")]` and the
 /// workspace enables `serde_json`'s `arbitrary_precision` feature, which breaks direct
 /// `from_str` buffering of `f64` fields inside internally tagged enums.
-pub fn run_raw_with_shared_cache(raw: &str, cache: &RwLock<BoardCache>) -> Result<Value, RunError> {
+pub fn run_raw_with_shared_cache(
+    raw: &str,
+    cache: &RwLock<BoardCache>,
+) -> Result<Answer, RunError> {
     let value: Value = serde_json::from_str(raw).map_err(|e| InputError {
         field: "operation",
         message: e.to_string(),
@@ -364,7 +412,7 @@ pub fn run_raw_with_shared_cache(raw: &str, cache: &RwLock<BoardCache>) -> Resul
     Ok(execute(request.operation)?)
 }
 
-fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputError> {
+fn compared(doc: &Document, harness: &str, link: &str) -> Result<Found, InputError> {
     let own = doc
         .harnesses
         .iter()
@@ -377,10 +425,7 @@ fn compared(doc: &Document, harness: &str, link: &str) -> Result<Value, InputErr
         field: "link",
         message: format!("not a CAD link: {e}"),
     })?;
-    let found = cad::compare(own, &link);
-    Ok(
-        json!({ "kind": "cad", "bundles": found.bundles, "unmatched": found.unmatched, "shape": found.shape }),
-    )
+    Ok(Found::Cad(cad::compare(own, &link)))
 }
 
 fn viewed(
@@ -388,7 +433,7 @@ fn viewed(
     baseline: Option<&str>,
     sources: &Sources,
     filter: Option<Filter>,
-) -> Result<Value, InputError> {
+) -> Result<Found, InputError> {
     let after = crate::view(&document(doc, "document")?, sources);
     let delta = match baseline {
         Some(text) => Some(view::delta(
@@ -398,25 +443,20 @@ fn viewed(
         )),
         None => None,
     };
-    let view = view::filtered(after, &filter.unwrap_or_default());
-    let mut result = json!({ "kind": "view", "view": view });
-    if let Some(delta) = delta {
-        result["delta"] = json!(delta);
-    }
-    Ok(result)
+    let view = Box::new(view::filtered(after, &filter.unwrap_or_default()));
+    Ok(Found::View { view, delta })
 }
 
-fn reviewed(doc: &Document, placements: &str) -> Result<Value, InputError> {
+fn reviewed(doc: &Document, placements: &str) -> Result<Found, InputError> {
     let listed: Vec<assembly::Listed> =
         serde_json::from_str(placements).map_err(|e| InputError {
             field: "placements",
             message: format!("not an assembly's placements: {e}"),
         })?;
-    let found = assembly::review(doc, &listed);
-    Ok(json!({ "kind": "assembly", "parts": found.parts, "added": found.added }))
+    Ok(Found::Assembly(assembly::review(doc, &listed)))
 }
 
-fn execute(operation: Operation) -> Result<Value, InputError> {
+fn execute(operation: Operation) -> Result<Answer, InputError> {
     let result = match operation {
         Operation::Apply {
             document: doc,
@@ -439,10 +479,10 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
                 nesting.as_ref(),
                 sources.as_ref(),
             ) {
-                Ok(applied) => {
-                    json!({ "kind": "applied", "document": serde_json::to_string(&applied).unwrap_or_default() })
-                }
-                Err(refusal) => json!({ "kind": "refused", "refusal": refusal }),
+                Ok(applied) => Found::Applied {
+                    document: serde_json::to_string(&applied).unwrap_or_default(),
+                },
+                Err(refusal) => Found::Refused { refusal },
             }
         }
         Operation::View {
@@ -456,21 +496,17 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             sources,
             occurrence,
         } => {
-            let found = changes::review(
-                &document(&doc, "document")?,
-                &sources,
-                occurrence.as_deref(),
-            );
-            json!({ "kind": "changes", "changes": found })
+            let doc = document(&doc, "document")?;
+            let changes = changes::review(&doc, &sources, occurrence.as_deref());
+            Found::Changes { changes }
         }
         Operation::Revision {
             document: doc,
             sources,
             system_id,
         } => {
-            let made = revision::revision(&document(&doc, "document")?, &sources, &system_id);
-            json!({ "kind": "revision", "view": made.view, "contains": made.contains,
-                    "blockers": made.blockers })
+            let doc = document(&doc, "document")?;
+            Found::Revision(Box::new(revision::revision(&doc, &sources, &system_id)))
         }
         Operation::Trace {
             document: doc,
@@ -480,8 +516,8 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             through,
         } => {
             let doc = document(&doc, "document")?;
-            let found = trace::trace(&doc, &sources, &levels(&packages)?, &start, &through);
-            json!({ "kind": "trace", "trace": found })
+            let trace = trace::trace(&doc, &sources, &levels(&packages)?, &start, &through);
+            Found::Trace { trace }
         }
         Operation::Nets {
             document: doc,
@@ -491,8 +527,8 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             limit,
         } => {
             let doc = document(&doc, "document")?;
-            let found = trace::search(&doc, &sources, &levels(&packages)?, &query, limit);
-            json!({ "kind": "nets", "status": found.status, "nets": found.nets, "total": found.total })
+            let packages = levels(&packages)?;
+            Found::Nets(trace::search(&doc, &sources, &packages, &query, limit))
         }
         Operation::Assembly {
             document: doc,
@@ -504,13 +540,17 @@ fn execute(operation: Operation) -> Result<Value, InputError> {
             link,
         } => compared(&document(&doc, "document")?, &harness, &link)?,
     };
-    Ok(json!({ "schema": RESULT_SCHEMA, "result": result }))
+    Ok(Answer {
+        schema: RESULT_SCHEMA,
+        result,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::board::{Occurrences, SystemInterface};
+    use serde_json::json;
 
     fn empty_board() -> CachedBoard {
         CachedBoard::new(
@@ -565,6 +605,6 @@ mod tests {
         })
         .to_string();
         let out = run_raw_with_shared_cache(&raw, &cache).expect("view with floats succeeds");
-        assert_eq!(out["result"]["kind"], "view");
+        assert_eq!(json!(out)["result"]["kind"], "view");
     }
 }

@@ -121,6 +121,15 @@ fn a_trace_and_a_net_search_are_results() {
     assert!(ask("system-no-trace", "trace", none)["trace"].is_null());
 }
 
+fn check_raw_view([head, line]: &[String; 2], view: &Value) {
+    let head: Value = serde_json::from_str(head).unwrap();
+    assert_eq!((&head["ok"], &head["reqId"]), (&json!(true), &json!(7)));
+    assert!(head.get("document").is_none());
+    assert_eq!(head["status"], view["status"]);
+    assert_eq!(head["bytes"], json!(line.len() - 1));
+    assert_eq!(&serde_json::from_str::<Value>(line).unwrap(), view);
+}
+
 #[test]
 fn serve_caches_boards_by_path_and_answers_as_a_request_file_does() {
     use std::io::{BufRead, BufReader, Write};
@@ -161,22 +170,27 @@ fn serve_caches_boards_by_path_and_answers_as_a_request_file_does() {
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut send = |msg: Value| -> Value {
-        writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
-        stdin.flush().unwrap();
+    let mut next = || {
         let mut line = String::new();
         stdout.read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
+        line
     };
+    let mut send = |msg: Value| -> [String; 2] {
+        writeln!(stdin, "{}", serde_json::to_string(&msg).unwrap()).unwrap();
+        stdin.flush().unwrap();
+        let raw = msg["rawView"] == true;
+        [next(), if raw { next() } else { String::new() }]
+    };
+    let mut ask = |msg: Value| -> Value { serde_json::from_str(&send(msg)[0]).unwrap() };
 
     // 1. Before caching, run reports cache-miss with the missing board key.
-    let miss = send(json!({ "kind": "run", "request": req }));
+    let miss = ask(json!({ "kind": "run", "request": req }));
     assert_eq!(miss["ok"], false);
     assert_eq!(miss["code"], "cache-miss");
     assert_eq!(miss["missing"], json!([board_key]));
 
     // 2. put-board loads from disk, caches it, and returns extracted MPNs.
-    let put = send(json!({
+    let put = ask(json!({
         "kind": "put-board",
         "key": board_key,
         "systemInterfacePath": s(&si_path),
@@ -192,13 +206,17 @@ fn serve_caches_boards_by_path_and_answers_as_a_request_file_does() {
     );
 
     // 3. Subsequent runs reuse the cached board and match --request byte-for-byte.
-    let hit1 = send(json!({ "kind": "run", "request": req }));
+    let hit1 = ask(json!({ "kind": "run", "request": req }));
     assert_eq!(hit1["ok"], true);
     assert_eq!(hit1["document"], expected);
 
-    let hit2 = send(json!({ "kind": "run", "request": req }));
+    let hit2 = ask(json!({ "kind": "run", "request": req }));
     assert_eq!(hit2["ok"], true);
     assert_eq!(hit2["document"], expected);
+
+    // 4. A raw view is the same view on a line of its own, after one that says how long it is.
+    let raw = json!({ "kind": "run", "reqId": 7, "rawView": true, "request": req });
+    check_raw_view(&send(raw), &expected["result"]["view"]);
 
     drop(stdin);
     assert!(child.wait().unwrap().success());

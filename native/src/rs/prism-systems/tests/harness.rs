@@ -301,6 +301,29 @@ fn removed_items_come_back_and_their_numbers_are_never_reused() {
 }
 
 #[test]
+fn a_harness_put_back_empty_goes_on_counting() {
+    let gone = done(&wired(), &json!([{ "op": "remove-harness", "id": "h1" }]));
+    let back = json!([{ "op": "add-harness", "id": "h1", "restore": true, "name": "Main", "links": ["l1"] }]);
+    let back = done(&gone, &back);
+    assert_eq!(back["harnesses"][0]["ends"][0]["id"], "c3");
+    let wire = json!([{ "a": cav("c3", "1"), "b": cav("c4", "1") }]);
+    let wired = done(&back, &json!([add("wires", &wire)]));
+    assert_eq!(wired["harnesses"][0]["wires"][0]["id"], "w5");
+}
+
+#[test]
+fn a_connector_has_one_end_in_a_harness() {
+    let mut content = wired()["harnesses"][0].clone();
+    let mut twin = content["ends"][0].clone();
+    twin["id"] = json!("c9");
+    content["ends"].as_array_mut().unwrap().push(twin);
+    let gone = done(&wired(), &json!([{ "op": "remove-harness", "id": "h1" }]));
+    let again = json!([{ "op": "add-harness", "id": "h1", "restore": true, "name": "Main",
+                         "links": ["l1"], "content": content }]);
+    assert_eq!(refused(&gone, &again).0, "id-taken");
+}
+
+#[test]
 fn a_harness_keeps_what_its_wires_use() {
     let doc = wired();
     let reason = |op: Value| refused(&doc, &json!([op])).0;

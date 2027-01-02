@@ -117,6 +117,11 @@ impl Called {
         (!all.is_empty()).then_some(Self(all))
     }
 
+    /// Its last word.
+    pub fn end(&self) -> &str {
+        self.0.last().map_or("", String::as_str)
+    }
+
     /// One is the other with a board's prefix: `IN1_JTAG_TMS` and `JTAG_TMS`.
     pub fn agrees(&self, other: &Self) -> bool {
         self.0.ends_with(&other.0) || other.0.ends_with(&self.0)

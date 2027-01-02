@@ -3,7 +3,7 @@
 //! A patch connector is the system's, not a harness's, because two harnesses share it. It has
 //! one pinout: which pin of which link is on each of its pins, the same on both halves.
 
-use crate::document::{Connection, Document, Spot};
+use crate::document::{Connection, Spot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -127,15 +127,6 @@ impl Patch {
             .is_ok_and(|n| (1..=self.pin_count).contains(&n) && n.to_string() == pin)
     }
 
-    /// The pin that carries `pin` of `link`.
-    pub fn pin_of(&self, link: &str, pin: &str) -> Option<&str> {
-        let on = |list: &Vec<PatchPin>| list.iter().any(|p| p.link == link && p.pin == pin);
-        self.pins
-            .iter()
-            .find(|(_, l)| on(l))
-            .map(|(n, _)| n.as_str())
-    }
-
     /// Take everything of `link` off it.
     pub(crate) fn clear(&mut self, link: &str) {
         for list in self.pins.values_mut() {
@@ -172,18 +163,11 @@ impl Connection {
         ])
     }
 
-    /// The stretches a pin of the link takes: through each patch connector it has a pin on.
-    /// Without a pin, those of the link as a whole.
-    pub(crate) fn way(&self, document: &Document, pin: Option<&str>) -> Vec<Stretch> {
-        let on = |t: &&Through| {
-            pin.is_none_or(|pin| {
-                let patch = document.patch(&t.patch);
-                patch.is_some_and(|p| p.pin_of(&self.id, pin).is_some())
-            })
-        };
+    /// The stretches it takes through those of its patch connectors that `on` picks.
+    pub(crate) fn way(&self, on: impl Fn(&Through) -> bool) -> Vec<Stretch> {
         let mut from = None;
         let mut found = Vec::new();
-        for t in self.through.iter().filter(on) {
+        for t in self.through.iter().filter(|t| on(t)) {
             found.push(Stretch {
                 link: self.id.clone(),
                 from: from.replace(t.patch.clone()),
