@@ -351,7 +351,7 @@ export function SystemSheet(props: SystemSheetProps) {
         // Where it cannot go, or would push another off its place, it stays at the last place it could.
         const fits = next.wires.every((w) => (w.id === g.id ? w.held : (w.held || !before.get(w.id)?.held) && (!w.blocked || before.get(w.id)?.blocked)));
         if (!fits) continue;
-        setDragged({ to, geometry: next });
+        setDragged({ to, geometry: { ...next, page: geometry.page } });
         return;
       }
     } else if (!g.moved) {

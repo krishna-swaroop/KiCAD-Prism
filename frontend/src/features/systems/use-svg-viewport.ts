@@ -61,8 +61,9 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     // In the middle of the whole view while it clears what floats at the top and bottom, between them otherwise.
     const half = (b.h * zoom) / 2;
     const [high, low] = [above + half, size.h - below - half];
-    const middle = high > low ? (high + low) / 2 : Math.min(Math.max(size.h / 2, high), low);
-    return { cx: b.x + b.w / 2, cy: b.y + b.h / 2 + (size.h / 2 - middle) / zoom, zoom };
+    const most = (size.h - free) / 2;
+    const up = size.h / 2 - Math.min(Math.max(size.h / 2, high), low);
+    return { cx: b.x + b.w / 2, cy: b.y + b.h / 2 + Math.max(-most, Math.min(up, most)) / zoom, zoom };
   };
   const fitted = bounds && size.w > 0 && size.h > 0 ? fit(bounds) : null;
   const camera = moved && moved.fit === fitRequest ? moved.camera : fitted;

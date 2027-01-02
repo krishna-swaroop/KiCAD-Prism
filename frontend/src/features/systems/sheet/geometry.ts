@@ -26,7 +26,7 @@ export const PIN_NAME = 1.4;
 /** About how wide `text` is in the sheet's font, semibold. */
 export function textWidth(text: string, size: number): number {
   let em = 0;
-  for (const c of text) em += "ijlI.,:;'|! ".includes(c) ? 0.28 : "frt-()/[]".includes(c) ? 0.4 : "mwMW@%&".includes(c) ? 0.88 : c >= "a" && c <= "z" ? 0.58 : 0.66;
+  for (const c of text) em += "ijlI.,:;'|! ".includes(c) ? 0.28 : "frt-()/[]".includes(c) ? 0.4 : "W@%".includes(c) ? 1.05 : "mwM&".includes(c) ? 0.88 : "GOQ".includes(c) ? 0.78 : c > "\u2e7f" ? 1 : c >= "a" && c <= "z" ? 0.58 : 0.66;
   return em * size;
 }
 
@@ -54,7 +54,7 @@ export interface SheetPin {
   mount: string | null;
   /** The side of a stack-through connector a mate takes: with a mate on each, it is drawn once for each. */
   face?: Face;
-  /** Something is on it: a mate, a link, a sub-port or an export. */
+  /** Something is on it, a mate, a link, a sub-port or an export, or its pins are shown. */
   used?: boolean;
 }
 
@@ -145,7 +145,7 @@ const LEAST_W = 140;
 const RATIO = [1.3, 1.55] as const;
 
 /** A landscape sheet round what is drawn, with room for the title block under it. */
-function paper(items: readonly SheetItem[], wires: readonly SheetWire[], branches: SheetGeometry["groups"], buses: SheetGeometry["buses"], hierLabels: SheetGeometry["labels"]): Box {
+function paper(items: readonly SheetItem[], wires: readonly { points: Point[] }[], branches: SheetGeometry["groups"], buses: SheetGeometry["buses"], hierLabels: SheetGeometry["labels"]): Box {
   let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
   const add = (x: number, y: number) => {
     if (x < minX) minX = x;
@@ -314,7 +314,7 @@ export function wireText(wire: Pick<SheetWire, "id" | "kind" | "pinCount" | "pat
   const id = connectionName(wire.id);
   const count = wire.kind === "link" && wire.pinCount ? String(wire.pinCount) : "";
   const idWidth = textWidth(id, PIN_NAME);
-  return { id, count, idWidth, width: idWidth + (count ? 0.7 + textWidth(count, PIN_NAME) : 0), lift: wire.kind === "link" && !wire.patched ? 0.75 : 1.3 };
+  return { id, count, idWidth, width: idWidth + (count ? 0.7 + textWidth(count, PIN_NAME) : 0), lift: wire.kind === "link" && !wire.patched ? 0.75 : 1.1 };
 }
 
 interface MarkSeg {
@@ -532,7 +532,7 @@ const geometryMeta = new WeakMap<SheetGeometry, {
 function wireMarkerAt(wire: SheetWire, items: readonly SheetItem[]): Point {
   const { width, lift } = wireText(wire);
   const away = width / 2 + 0.4 + TRIANGLE;
-  const { x, y } = { x: wire.mark.x + away, y: wire.mark.y - lift - 0.5 };
+  const { x, y } = { x: wire.mark.x + away, y: wire.mark.y - lift - 0.35 };
   const block = items.some((i) => x + TRIANGLE > i.x && x - TRIANGLE < i.x + i.w && y + TRIANGLE > i.y && y - TRIANGLE < i.y + i.h);
   return { x: block ? wire.mark.x - away : x, y };
 }
@@ -971,7 +971,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
   const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
-    page: paper(items, wires, branches, buses, hierLabels),
+    page: paper(items, [...wires, ...ghosts], branches, buses, hierLabels),
   };
   geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
   return result;

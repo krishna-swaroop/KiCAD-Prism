@@ -101,7 +101,7 @@ const Group = memo(function Group({ group, selected, hot, trace }: { group: Shee
       ) : null}
       {selected ? <rect x={Math.min(x0, x1) - 0.5} y={y - n - 0.5} width={group.w + 1} height={2 * n + 1} fill={SCH.halo} rx={0.3} /> : null}
       <path d={d} fill={SCH.paper} stroke={group.colour} strokeWidth={selected ? 0.3 : 0.2} strokeLinejoin="round" />
-      <Text at={{ x: x0 + dir * 0.7, y: y + TEXT * MIDDLE }} fill={group.colour} weight={500} anchor={dir > 0 ? "start" : "end"}>{group.name}</Text>
+      <Text at={{ x: x0 + dir * 0.7, y: y + TEXT * MIDDLE }} fill={group.colour} size={Math.min(TEXT, (group.w - 1.9) / textWidth(group.name, 1))} weight={500} anchor={dir > 0 ? "start" : "end"}>{group.name}</Text>
       <Text at={{ x: x0 - dir * 1.4, y: y - 0.45 }} fill={SCH.pinNumber} size={0.95} anchor="middle">{group.count}</Text>
       {hot ? <circle cx={group.tip.x} cy={y} r={0.55} fill="none" stroke={SCH.link} strokeWidth={STROKE * 1.4} /> : null}
     </g>
