@@ -113,6 +113,56 @@ class HarnessLabelTests(unittest.TestCase):
         for e in (*words_a, *words_b):
             self.assertLessEqual(text_width(e.value, e.size, bold=e.bold), room + 0.05, e.value)
 
+    def test_wire_labels_keep_connector_arrow_and_pin_across_lengths_and_spaces(self) -> None:
+        from app.release_studio.documents.layout import text_width
+        from tests.test_systems_harness_outputs import _end, _pin, _wire
+
+        def check_wire(pin_a: str, pin_b: str, stock: str) -> None:
+            s = labels.STOCKS[stock]
+            room = (s.width - 5.0) - min(s.height - 5.0, (s.width - 5.0) * 0.45) - 2.0
+            h = harness(
+                ends=[_end("c12", "A J1", [_pin(pin_a, wires=["w1"])]), _end("c15", "B J1", [_pin(pin_b, wires=["w1"])])],
+                nodes=[], bundles=[], cables=[], bom=[],
+                wires=[_wire("w1", {"at": "c12", "cavity": pin_a}, {"at": "c15", "cavity": pin_b}, signal="BUS_A")],
+            )
+            near_lbl, far_lbl = labels.labels(h, "sys_1", BASE, ["wires"])
+            (sheet_near,) = labels.sheets([near_lbl], stock, "Rev 3 · Main")
+            (sheet_far,) = labels.sheets([far_lbl], stock, "Rev 3 · Main")
+            near_texts = [e for e in sheet_near.elements if isinstance(e, Text)]
+            far_texts = [e for e in sheet_far.elements if isinstance(e, Text)]
+            near_vals = [e.value for e in near_texts]
+            far_vals = [e.value for e in far_texts]
+            # Both ends always print differently, even when both pins are identical.
+            self.assertNotEqual(near_vals, far_vals, (stock, pin_a, pin_b))
+            # Neither connector designator nor the arrow is ever trimmed or dropped.
+            self.assertTrue(any(v == "C12" or v.startswith("C12 ") for v in near_vals), (stock, pin_a, near_vals))
+            self.assertTrue(any(v == "→ C15" or v.startswith("→ C15 ") for v in near_vals), (stock, pin_b, near_vals))
+            self.assertTrue(any(v == "C15" or v.startswith("C15 ") for v in far_vals), (stock, pin_b, far_vals))
+            self.assertTrue(any(v == "→ C12" or v.startswith("→ C12 ") for v in far_vals), (stock, pin_a, far_vals))
+            # All pin characters appear intact (joined across continuation lines when wrapped).
+            near_joined = "".join(near_vals)
+            self.assertIn(pin_a.replace(" ", ""), near_joined.replace(" ", ""), (stock, pin_a, near_vals))
+            self.assertIn(pin_b.replace(" ", ""), near_joined.replace(" ", ""), (stock, pin_b, near_vals))
+            for e in (*near_texts, *far_texts):
+                self.assertLessEqual(text_width(e.value, e.size, bold=e.bold), room + 0.05, (stock, pin_a, e.value))
+            self.assertLessEqual(max(e.y for e in near_texts), s.top + s.height - 2.5 + 0.05)
+
+        for stock in labels.STOCKS:
+            # Pin lengths 1 to 40, same pin on both ends and different pins on both ends.
+            for length in range(1, 41):
+                pin_same = ("SHIELD_PIN_" + "0" * 40)[:length]
+                check_wire(pin_same, pin_same, stock)
+                pin_other = ("ALT_CAVITY_" + "9" * 40)[:length]
+                if length in (1, 10, 16, 17, 20, 21, 32, 40):
+                    check_wire(pin_same, pin_other, stock)
+            # Pins containing spaces (same and different).
+            for spaced_a, spaced_b in (
+                ("POWER RETURN CHASSIS 1", "POWER RETURN CHASSIS 1"),
+                ("POWER RETURN CHASSIS 1", "SIGNAL GND SHIELD 2"),
+                ("A B", "C D E F G H I J K L M N"),
+            ):
+                check_wire(spaced_a, spaced_b, stock)
+
     def test_duplicate_qr_urls_are_encoded_once_per_sheet_set(self) -> None:
         from unittest.mock import patch
 
