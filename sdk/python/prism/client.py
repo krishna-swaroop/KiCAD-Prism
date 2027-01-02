@@ -41,7 +41,7 @@ Transport = Callable[
 
 #: The job statuses after which polling stops.
 TERMINAL_JOB_STATUSES = frozenset({"completed", "failed", "cancelled"})
-_CAD_HEARTBEAT_RE = re.compile(r"/api/systems/[^/]+(?:/harnesses/[^/]+)?/cad$")
+_CAD_HEARTBEAT_RE = re.compile(r"/systems/[^/]+(?:/harnesses/[^/]+)?/cad$|/harnesses/cad/seen$")
 
 
 def _maybe_gunzip(headers: Mapping[str, str], body: bytes) -> bytes:

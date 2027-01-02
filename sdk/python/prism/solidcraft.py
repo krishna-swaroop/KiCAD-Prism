@@ -223,14 +223,16 @@ class SolidCraft:
 
     def curves(self, document: str, sketch: int, wires: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """A sketch's 3D curves as Prism takes them, in one call. SolidCraft measures them, so a spline's length is exact."""
-        if not wires:
-            return {}
-        items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for w in wires]
-        measured = self._measure_items(document, items)
-        return {
-            w["id"]: {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
-            for w, m in zip(wires, measured)
-        }
+        return self.all_curves(document, {sketch: wires}).get(sketch, {})
+
+    def all_curves(self, document: str, sketches: Mapping[int, list[dict[str, Any]]]) -> dict[int, dict[str, dict[str, Any]]]:
+        """``curves`` of several sketches, in one call."""
+        every = [(sketch, w) for sketch, wires in sketches.items() for w in wires]
+        found: dict[int, dict[str, dict[str, Any]]] = {}
+        items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for sketch, w in every]
+        for (sketch, w), m in zip(every, self._measure_items(document, items)):
+            found.setdefault(sketch, {})[w["id"]] = {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
+        return found
 
     def paths(self, document: str, sketch: int, folder: Path, *,
               wires: list[dict[str, Any]] | None = None) -> dict[str, list[list[float]]]:
@@ -248,6 +250,9 @@ class SolidCraft:
                 math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1])))
 
         alone = self._sketch_curves(document, sketch, folder)
+        if alone is not None:
+            # A loose point is a wire of its own, and no curve.
+            alone = {**{c: pair for c, pair in ends.items() if pair[0] == pair[1]}, **alone}
         if alone is not None and these(alone):
             return alone
         path = folder / f"design-{uuid.uuid4().hex}.json"

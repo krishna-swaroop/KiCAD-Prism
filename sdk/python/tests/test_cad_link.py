@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -42,6 +43,9 @@ class Design:
 
     def curves(self, document, sketch, wires):
         return {w["id"]: {"from": w["start"], "to": w["end"], "lengthMm": math.dist(w["start"], w["end"])} for w in wires}
+
+    def all_curves(self, document, sketches):
+        return {sketch: self.curves(document, sketch, wires) for sketch, wires in sketches.items()}
 
     def batch(self, commands, document=None, *, coalesce_parameters=False):
         """All or nothing, as SolidCraft's is."""
@@ -95,7 +99,11 @@ class Design:
             for curve in p["entities"]:
                 del self.wires[curve]
         if name == "document.metadata.set":
+            if not re.fullmatch(r"[a-z]+(\.[A-Za-z0-9_-]+)+", p["key"]):
+                raise SolidCraftError("not a design property")
             self.notes[p["key"]] = copy.deepcopy(p["value"])
+        if name == "document.metadata.remove":
+            self.notes.pop(p["key"], None)
         if name == "parameters.add":
             self.parameters[p["name"]] = p["expression"]
         if name == "parameters.change":
@@ -158,13 +166,13 @@ class DrawingTests(unittest.TestCase):
     def test_a_tube_whose_note_was_undone_is_taken_up_again(self) -> None:
         drawn = view(("b1", "c1", "c2", 6.0))
         self.drawing.draw(drawn, {})
-        note = next(iter(self.cad.notes["io.prism.link"].values()))["bundles"]["b1"]
+        note = self.cad.notes["io.prism.link.sys_1.h1"]["bundles"]["b1"]
         tube = note.pop("tube")
         del note["mm"]
         self.assertEqual((self.drawing.draw(drawn, {}), list(self.cad.tubes)), (["sized B1"], [tube]))
         # One made along other curves, or a size without its tube, is made anew.
         for spoil in (lambda: self.cad.pipes[tube].update(path=["old"]), self.cad.tubes.clear):
-            note = next(iter(self.cad.notes["io.prism.link"].values()))["bundles"]["b1"]
+            note = self.cad.notes["io.prism.link.sys_1.h1"]["bundles"]["b1"]
             del note["tube"], note["mm"]
             spoil()
             self.assertEqual((self.drawing.draw(drawn, {}), list(self.cad.tubes.values()), self.cad.parameters), (["sized B1"], ["B1"], {"h1_b1_od": "6.0 mm"}))
@@ -189,7 +197,7 @@ class DrawingTests(unittest.TestCase):
         self.cad.refuse = "sketch.spline3d"
         with self.assertRaises(SolidCraftError):
             self.drawing.draw(view(("b1", "c1", "c2")), {})
-        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", {KEY: {}}))
+        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", {}))
 
     def test_it_waits_while_someone_is_drawing_or_elsewhere(self) -> None:
         self.assertFalse(self.drawing.busy())
@@ -203,7 +211,12 @@ class DrawingTests(unittest.TestCase):
     def test_two_harnesses_share_a_design(self) -> None:
         self.cad.notes[KEY] = {"sys_1/h2": {"sketch": 99, "name": "Other", "bundles": {}}}
         self.drawing.draw(view(("b1", "c1", "c2")), {})
-        self.assertEqual(sorted(self.cad.notes[KEY]), ["sys_1/h1", "sys_1/h2"])
+        self.assertEqual(sorted(self.cad.notes), [KEY, f"{KEY}.sys_1.h1"])
+        # Its note leaves the one all harnesses shared; the other's stays.
+        self.cad.notes = {KEY: {"sys_1/h2": {"sketch": 99}, "sys_1/h1": self.cad.notes[f"{KEY}.sys_1.h1"]}}
+        self.assertEqual(self.drawing.draw(view(("b1", "c1", "c2", 3.0)), {}), ["sized B1"])
+        self.assertEqual((list(self.cad.notes[KEY]), len(self.cad.wires)), (["sys_1/h2"], 1))
+        self.assertEqual(self.cad.notes[f"{KEY}.sys_1.h1"]["bundles"]["b1"]["mm"], 3.0)
 
     def test_a_leg_that_ends_partway_along_a_bundle_cuts_it(self) -> None:
         layout = {"h1/c1": {"lx": 0, "ly": 0}, "h1/c2": {"lx": 200, "ly": 0}, "h1/c3": {"lx": 100, "ly": -80}, "h1/n1": {"lx": 100, "ly": 0}}
@@ -355,7 +368,7 @@ class SeatTests(unittest.TestCase):
         self.cut_off("sketch.finish", lambda: self.drawing.follow(moved, {}))
         self.assertEqual(self.drawing.routes(), [])
         self.assertEqual(self.drawing.draw(moved, {}), [])
-        self.assertNotIn("doing", self.cad.notes[KEY]["sys_1/h1"])
+        self.assertNotIn("doing", self.cad.notes[f"{KEY}.sys_1.h1"])
         # It follows its connector still, and someone's own change to it counts.
         self.assertEqual(self.drawing.draw(self.see({**self.AT, "c1": [90, 0, 60]}), {}), ["moved the ends of Main at c1 J1"])
         w1, w2, _ = self.cad.wires

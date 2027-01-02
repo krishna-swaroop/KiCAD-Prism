@@ -203,6 +203,8 @@ class Placement:
         found: dict[str, dict[Path, tuple[str, str, str]]] = {}
         known: set[Path] = set()
         settled: dict[str, bool] = {}
+        nested = {i["parent"] for i in items.values()}
+        here = {t["source"] for t in placed.values()}
         for item in items.values():
             if item["restricted"]:
                 continue
@@ -212,7 +214,9 @@ class Placement:
             at = top["path"]
             if at not in settled:
                 # It is there as it should be, or someone deleted it there.
-                settled[at] = placed[at]["source"] in (None, _source(top, items)) if at in placed else at in self._seen
+                settled[at] = placed[at]["source"] in (None, _source(top, items)) if at in placed else (
+                    # Another of what is there already is a copy of it.
+                    at in self._seen or at not in nested and _source(top, items) in here)
             if settled[at]:
                 continue
             for path, spec in self._files(item).items():

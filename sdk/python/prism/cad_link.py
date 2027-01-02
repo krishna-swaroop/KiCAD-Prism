@@ -3,8 +3,8 @@
 The harness is one 3D sketch: a spline per bundle, sharing a point wherever bundles
 meet, so that dragging a branch point takes every bundle on it along. A bundle whose
 diameter Prism knows also has a tube, sized by a parameter. What was drawn is noted
-in the design (``io.prism.link``), so a saved design is recognised when it is opened
-again. Nothing else in the design is touched, and a shape someone has drawn is only
+in the design (``io.prism.link.`` and the harness), so a saved design is recognised when
+it is opened again. Nothing else in the design is touched, and a shape someone has drawn is only
 replaced when asked to.
 
 An end starts on its connector and goes where that goes, in Prism or in the design; the shape
@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import copy
 import math
-import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
@@ -28,6 +27,8 @@ from .cad_place import Placement
 from .cad_seats import Seat, arrange, carried, curve, exit_of
 from .solidcraft import SolidCraft, SolidCraftError
 
+#: Each harness has a note of its own under this: SolidCraft takes 64 KB a note, and 256 KB in all. Designs from before
+#: have them all in one.
 KEY = "io.prism.link"
 #: Ends closer than this are one point.
 MEET_MM = 0.05
@@ -36,6 +37,45 @@ _SAMPLES = 24
 _MOST_POINTS = 500
 #: The most points Prism takes along one curve.
 _MOST_TRACED = 2000
+
+
+def _notes(state: Mapping[str, Any]) -> dict[str, Any]:
+    """What is noted of each harness drawn in the design."""
+    metadata = state.get("metadata") or {}
+    return {**(metadata.get(KEY) or {}), **{key[len(KEY) + 1:].replace(".", "/"): note for key, note in metadata.items() if key.startswith(f"{KEY}.")}}
+
+
+class Look:
+    """A design at one moment, read once for every harness in it."""
+
+    def __init__(self, cad: SolidCraft, document: str, parts: Placement) -> None:
+        self._cad, self._document, self._parts = cad, document, parts
+        self.state = cad.inspect(document, sketches=True)
+        self._curves: dict[int, dict[str, dict[str, Any]]] | None = None
+        self._others: list[dict[str, Any]] | None = None
+        self._poses: dict[str, Any] | None = None
+
+    def _own(self) -> set[int]:
+        return {n["sketch"] for n in _notes(self.state).values() if isinstance(n, Mapping) and isinstance(n.get("sketch"), int)}
+
+    def curves(self, sketch: int, wires: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        if self._curves is None:
+            own = self._own() | {sketch}
+            self._curves = self._cad.all_curves(self._document, {s["id"]: s["wires"] for s in self.state.get("sketches") or [] if s["id"] in own and s.get("wires")})
+        found = self._curves.get(sketch, {})
+        return {c: found[c] for c in wires} if wires.keys() <= found.keys() else self._cad.curves(self._document, sketch, list(wires.values()))
+
+    def others(self, sketch: int | None) -> list[dict[str, Any]]:
+        """The sketches and cable routes that are no harness's own."""
+        if self._others is None:
+            own = self._own() | ({sketch} if sketch is not None else set())
+            self._others = self._cad.routes(self._document, skip=own or None, state=self.state)
+        return list(self._others)
+
+    def poses(self) -> dict[str, Any]:
+        if self._poses is None:
+            self._poses = self._parts.poses()
+        return self._poses
 
 
 class Drawing:
@@ -47,10 +87,10 @@ class Drawing:
         self._harness = harness
         self._cache = cache
         self._seen: dict[str, list[float]] = {}
+        #: The notes of an older design, all in one, while this harness's is among them.
+        self._older: dict[str, Any] | None = None
         # The curves as they were when last read point by point, and those points.
         self._read: tuple[list[dict[str, Any]], dict[str, list[list[float]]]] = ([], {})
-        #: How long reading those points last took. It copies the whole design, which with its boards in it is gigabytes.
-        self.slow_s = 0.0
         self._parts = Placement(cad, design, system, cache=cache, download=lambda *_: None, upload=lambda *_: "", read_only=True)
 
     def _state(self, *, sketches: bool) -> dict[str, Any]:
@@ -59,7 +99,9 @@ class Drawing:
     def _drawn(self, state: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, Any]]:
         """The design's notes, this harness's note, the curves still in its sketch, and the inspected state."""
         inspected = state if state is not None else self._state(sketches=True)
-        notes = dict(inspected.get("metadata", {}).get(KEY) or {})
+        notes = _notes(inspected)
+        older = (inspected.get("metadata") or {}).get(KEY) or {}
+        self._older = older if self._owner in older else None
         own = notes.get(self._owner)
         if own and "doing" in own:
             own = self._mended(own, inspected.get("sketches") or [])
@@ -68,10 +110,21 @@ class Drawing:
 
     def _note(self, notes: dict[str, Any], own: dict[str, Any], **doing: Any) -> None:
         """Keep the harness's note in the design. ``doing``: what is about to be drawn, in case the link is cut off before it is noted."""
-        kept = {**notes, self._owner: {**own, "doing": doing} if doing else own}
-        self.cad.command("document.metadata.set", self.document, key=KEY, value=kept)
+        self._store({**own, "doing": doing} if doing else own)
         if not doing:
             notes[self._owner] = own
+
+    def _store(self, note: Mapping[str, Any] | None) -> None:
+        """Keep this harness's note as it is given, or take it out."""
+        # SolidCraft takes letters, digits, dots, dashes and underscores.
+        key = f"{KEY}.{self._owner.replace('/', '.')}"
+        if note is not None:
+            self.cad.command("document.metadata.set", self.document, key=key, value=_short(note))
+        else:
+            self.cad.command("document.metadata.remove", self.document, key=key)
+        if self._older is not None:
+            self.cad.command("document.metadata.set", self.document, key=KEY, value={o: n for o, n in self._older.items() if o != self._owner})
+            self._older = None
 
     def _mended(self, own: dict[str, Any], sketches: list[dict[str, Any]]) -> dict[str, Any]:
         """The note of a drawing the link was cut off from, by what is in the design now.
@@ -119,14 +172,14 @@ class Drawing:
         try:
             return self.cad.command(name, self.document, **params)
         except SolidCraftError:
-            self.cad.command("document.metadata.set", self.document, key=KEY, value=notes)
+            self._store(notes.get(self._owner))
             raise
 
     def _take_back(self, notes: Mapping[str, Any]) -> None:
         """Leave the sketch and its note as they were. Without an answer, the note of what was being drawn stays."""
         try:
             self.cad.command("sketch.cancel", self.document)
-            self.cad.command("document.metadata.set", self.document, key=KEY, value=notes)
+            self._store(notes.get(self._owner))
         except SolidCraftError:
             pass
 
@@ -135,11 +188,8 @@ class Drawing:
             return {}
         return self.cad.curves(self.document, sketch, list(curves.values()))
 
-    def _all_skip(self, notes: Mapping[str, Any], own: Mapping[str, Any] | None) -> set[int] | int | None:
-        sketches = {n["sketch"] for n in notes.values() if isinstance(n, Mapping) and isinstance(n.get("sketch"), int)}
-        if own and isinstance(own.get("sketch"), int):
-            sketches.add(own["sketch"])
-        return sketches or None
+    def look(self) -> Look:
+        return Look(self.cad, self.document, self._parts)
 
     def routes(self) -> list[dict[str, Any]]:
         """Every path in the design, the harness's own under their bundles' names.
@@ -147,22 +197,22 @@ class Drawing:
         A bundle still as Prism first drew it is left out: Layout is not to scale, so
         its length means nothing until someone has moved it.
         """
-        notes, own, curves, measured, state = self._measured()
-        return self._routes(notes, own, curves, measured, state)
+        look = self.look()
+        own, _curves, measured = self._measured(look)
+        return self._routes(own, measured, look)
 
-    def read(self, *, state: dict[str, Any] | None = None) -> dict[str, Any]:
+    def read(self, look: Look | None = None) -> dict[str, Any]:
         """The paths and how the harness is drawn, from one look at the design: the open app answers one question a frame."""
-        notes, own, curves, measured, inspected = self._measured(state=state)
-        return {"routes": self._routes(notes, own, curves, measured, inspected), "sketch": self._sketched(own, curves, measured)}
+        look = look or self.look()
+        own, curves, measured = self._measured(look)
+        return {"routes": self._routes(own, measured, look), "sketch": self._sketched(own, curves, measured)}
 
-    def _measured(self, *, state: dict[str, Any] | None = None) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, Any]]:
-        notes, own, curves, inspected = self._drawn(state=state)
-        return notes, own, curves, self._measure_curves(own["sketch"], curves) if own else {}, inspected
+    def _measured(self, look: Look) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        _all, own, curves, _state = self._drawn(state=look.state)
+        return own, curves, look.curves(own["sketch"], curves) if own and curves else {}
 
-    def _routes(self, notes: Mapping[str, Any], own: dict[str, Any] | None, curves: Mapping[str, Any],
-                measured: Mapping[str, dict[str, Any]], state: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        skip = self._all_skip(notes, own)
-        found = self.cad.routes(self.document, skip=skip, state=state)
+    def _routes(self, own: dict[str, Any] | None, measured: Mapping[str, dict[str, Any]], look: Look) -> list[dict[str, Any]]:
+        found = look.others(own["sketch"] if own else None)
         if own:
             users = Counter(c for note in own["bundles"].values() for c in note["curves"])
             for bundle, note in own["bundles"].items():
@@ -174,7 +224,7 @@ class Drawing:
 
     def sketch(self) -> dict[str, Any] | None:
         """How the harness is drawn now, for Prism to tell where it branches."""
-        _notes, own, curves, measured, _state = self._measured()
+        own, curves, measured = self._measured(self.look())
         return self._sketched(own, curves, measured)
 
     def _sketched(self, own: dict[str, Any] | None, curves: Mapping[str, Any], measured: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -190,13 +240,10 @@ class Drawing:
         """The curves with the points along them, cut wherever another one ends partway."""
         # Reading the points takes a copy of the whole design.
         if self._read[0] != pieces:
-            began = time.monotonic()
             try:
                 self._read = (pieces, self.cad.paths(self.document, sketch, self._cache, wires=wires))
             except (SolidCraftError, OSError, ValueError):
                 return pieces
-            finally:
-                self.slow_s = time.monotonic() - began
         paths = self._read[1]
         ends = [(p["curve"], p[side]) for p in pieces for side in ("from", "to")]
         out = []
@@ -268,11 +315,11 @@ class Drawing:
         return (not active or self._state(sketches=False).get("active_sketch") is not None
                 or bool(self.cad.command("component.list", self.document).get("active")))
 
-    def follow(self, view: Mapping[str, Any], layout: Mapping[str, Any], *, state: dict[str, Any] | None = None) -> list[str]:
+    def follow(self, view: Mapping[str, Any], layout: Mapping[str, Any], look: Look | None = None) -> list[str]:
         """Take the ends to where their connectors now are in the design."""
         harness = next(h for h in view["harnesses"] if h["id"] == self._harness)
-        seats = self._seats(view, harness)
-        notes, own, curves, _state = self._drawn(state=state) if seats else ({}, None, {}, {})
+        seats = self._seats(view, harness, look)
+        notes, own, curves, _state = self._drawn(state=look.state if look else None) if seats else ({}, None, {}, {})
         if own and "doing" in notes[self._owner]:
             self._note(notes, own)
         return self._followed(notes, own, curves, harness, seats, _flat(layout, harness)) if own else []
@@ -367,12 +414,12 @@ class Drawing:
     def _wires(self, own: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         return {w["id"]: w for w in next(s for s in self._state(sketches=True)["sketches"] if s["id"] == own["sketch"])["wires"]}
 
-    def _seats(self, view: Mapping[str, Any], harness: Mapping[str, Any]) -> dict[str, Seat]:
+    def _seats(self, view: Mapping[str, Any], harness: Mapping[str, Any], look: Look | None = None) -> dict[str, Seat]:
         """Where each end's connector is. A part moved in the design counts before Prism has taken the move."""
         seats = {e["id"]: (e["at"]["pointMm"], e["at"]["normal"]) for e in harness["ends"] if e.get("at")}
         if not seats:
             return {}
-        was, now = {p["id"]: p for p in view.get("places") or []}, self._parts.poses()
+        was, now = {p["id"]: p for p in view.get("places") or []}, look.poses() if look else self._parts.poses()
         on = {e["id"]: e.get("patch") or e.get("occ") for e in harness["ends"]}
         return {e: carried(seat, was[on[e]], now[on[e]]) if on[e] in was and on[e] in now else seat for e, seat in seats.items()}
 
@@ -539,6 +586,15 @@ class Drawing:
             self._note(notes, own)
             said.append(f"sized {_names(sized)}")
         return said
+
+
+def _short(value: Any) -> Any:
+    """A note without the digits nobody reads: a design holds 256 KB of them."""
+    if isinstance(value, float):
+        return round(value, 5)
+    if isinstance(value, Mapping):
+        return {key: _short(v) for key, v in value.items()}
+    return [_short(v) for v in value] if isinstance(value, (list, tuple)) else value
 
 
 def _parts(pieces: list[dict[str, Any]]) -> int:
