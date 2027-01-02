@@ -76,7 +76,7 @@ connector, the side panel also suggests groups from its net names.
 
 ## Check the problems
 
-The bar at the bottom counts errors, warnings and notes. Open it to read them,
+The bar at the bottom counts errors, warnings and info. Open it to read them,
 and select a row to go to what it is about. Prism reports, for example, two
 outputs driving each other, a supply joined to ground, or an open-drain net with
 no pull-up on any board.

@@ -16,7 +16,7 @@ type Severity = ViewFinding["severity"];
 const GROUPS: { severity: Severity; one: string; many: string; variant: "destructive" | "warning" | "info" }[] = [
   { severity: "error", one: "error", many: "errors", variant: "destructive" },
   { severity: "warning", one: "warning", many: "warnings", variant: "warning" },
-  { severity: "info", one: "note", many: "notes", variant: "info" },
+  { severity: "info", one: "info", many: "info", variant: "info" },
 ];
 
 /** Wrong on the board, not only in the drawing: these come first. */
