@@ -11,7 +11,7 @@ const PITCH = 2.54;
 /** Room round everything drawn, in cells, for a wire to go round the outside. */
 const ROOM = 60;
 /** Walls grow by this much: wires may pass one grid step from a body, never on its edge. */
-const CLEAR = 0.6;
+export const CLEAR = 0.6;
 const BEND = 6;
 const CROSS = 3;
 /** For each cell right beside another wire: wires keep a pin pitch apart where there is room. */
