@@ -137,6 +137,32 @@ class MaskingTests(unittest.TestCase):
         after = kept(edited, before)
         self.assertEqual(after["dismissedSuggestions"], ["sug:b/J1~a/J1", "sug:a/J3~b/J3", "sug:a/J4~a/J5"])
 
+    def test_package_visible_export_suggestion_is_not_masked_and_can_be_dismissed_and_restored(self) -> None:
+        # Package p1 holds both a hidden board (port PWR) and an open board (port DATA).
+        doc = {
+            "occurrences": [{"id": "p1"}, {"id": "u1"}],
+            "connections": [], "subports": [], "patches": [], "harnesses": [],
+            "acceptedFindings": [], "dismissedSubportSuggestions": [],
+            "dismissedSuggestions": ["sug:p1/DATA~u1/J1", "sug:p1/PWR~u1/J1"],
+            "layout": {},
+        }
+        pkg_hidden = lambda occ, conn: occ == "p1" and conn == "PWR"  # noqa: E731
+        shown = masking.mask(doc, "sys_1", pkg_hidden, {"p1"})
+        # Only the hidden port's suggestion is masked; the visible port's dismissal remains readable.
+        self.assertEqual(shown["dismissedSuggestions"], ["sug:p1/DATA~u1/J1"])
+        # The reader can restore (remove) the visible port's dismissal without losing the hidden port's.
+        edited = copy.deepcopy(shown)
+        edited["dismissedSuggestions"] = []
+        after = masking.unmask(edited, doc, "sys_1", pkg_hidden, {"p1"})
+        self.assertEqual(after["dismissedSuggestions"], ["sug:p1/PWR~u1/J1"])
+        # And the reader can dismiss the visible port's suggestion again and keep seeing it.
+        re_dismissed = copy.deepcopy(masking.mask(after, "sys_1", pkg_hidden, {"p1"}))
+        re_dismissed["dismissedSuggestions"].append("sug:p1/DATA~u1/J1")
+        stored_again = masking.unmask(re_dismissed, after, "sys_1", pkg_hidden, {"p1"})
+        self.assertEqual(stored_again["dismissedSuggestions"], ["sug:p1/PWR~u1/J1", "sug:p1/DATA~u1/J1"])
+        self.assertEqual(masking.mask(stored_again, "sys_1", pkg_hidden, {"p1"})["dismissedSuggestions"],
+                         ["sug:p1/DATA~u1/J1"])
+
     def test_optimized_mask_and_unmask_are_byte_identical_to_reference_algorithm(self) -> None:
         import base64
         import hashlib

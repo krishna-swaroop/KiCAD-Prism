@@ -141,7 +141,23 @@ def _about_pattern(ids: set[str]) -> re.Pattern[str] | None:
     return re.compile(rf"(?<![\w-])(?:{joined})(?![\w-])")
 
 
-def _set_apart(document: Mapping[str, Any], occurrences: set[str]) -> dict[str, list[Any]]:
+def _hidden_suggestion(key: str, hidden: Hidden, occurrences: set[str]) -> bool:
+    """Whether a mate suggestion key ``sug:occ/conn~occ/conn`` names a connector the reader may not see."""
+    if not key.startswith("sug:"):
+        return False
+    sides = key[4:].split("~")
+    if len(sides) != 2:
+        return False
+    for side in sides:
+        occ, sep, conn = side.partition("/")
+        if not sep:
+            return False
+        if occ in occurrences and hidden(occ, conn):
+            return True
+    return False
+
+
+def _set_apart(document: Mapping[str, Any], hidden: Hidden, occurrences: set[str]) -> dict[str, list[Any]]:
     """What is kept by a key that may name a hidden board's pins or nets: of the board, or of what reaches it."""
     def reaches(*ends: Mapping[str, Any]) -> bool:
         return any(end.get("occ") in occurrences for end in ends)
@@ -157,7 +173,7 @@ def _set_apart(document: Mapping[str, Any], occurrences: set[str]) -> dict[str, 
     return {
         "acceptedFindings": [f for f in document.get("acceptedFindings") or [] if match(f["key"])],
         "dismissedSubportSuggestions": [k for k in document.get("dismissedSubportSuggestions") or [] if match(k)],
-        "dismissedSuggestions": [k for k in document.get("dismissedSuggestions") or [] if match(k)],
+        "dismissedSuggestions": [k for k in document.get("dismissedSuggestions") or [] if _hidden_suggestion(k, hidden, occurrences)],
     }
 
 
@@ -181,7 +197,7 @@ def _has_token(value: Any, system_id: str) -> bool:
 def mask(document: Mapping[str, Any], system_id: str, hidden: Hidden, occurrences: set[str]) -> dict[str, Any]:
     """``document`` as someone reads it who may not see ``occurrences`` whole."""
     made = _pins_of_hidden(document, hidden, lambda pin: _token(system_id, pin))
-    for group, apart in _set_apart(document, occurrences).items():
+    for group, apart in _set_apart(document, hidden, occurrences).items():
         if apart:
             apart_frozen = {_freeze(item) for item in apart}
             made[group] = [item for item in made[group] if _freeze(item) not in apart_frozen]
@@ -202,7 +218,7 @@ def unmask(masked: Mapping[str, Any], before: Mapping[str, Any], system_id: str,
 
     made = _pins_of_hidden(masked, hidden, back)
     left = {o["id"] for o in made.get("occurrences") or []}
-    for group, apart in _set_apart(before, occurrences & left).items():
+    for group, apart in _set_apart(before, hidden, occurrences & left).items():
         if apart:
             edited = made.get(group) or []
             edited_frozen = {_freeze(item) for item in edited}
