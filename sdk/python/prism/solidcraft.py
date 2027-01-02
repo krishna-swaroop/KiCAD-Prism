@@ -206,8 +206,13 @@ class SolidCraft:
         return data if start < 0 or end < 0 else data[:start] + b"FILE_NAME('','',(''),(''),'','','')" + data[end:]
 
     def inspect(self, document: str, *, sketches: bool) -> dict[str, Any]:
-        return self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
-                                             "bodies": False, "joints": False})
+        found = self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
+                                              "bodies": False, "joints": False})
+        for sketch in found.get("sketches") or []:
+            if "wires" in sketch:
+                # A loose point is listed as a wire, but is no curve and has no length.
+                sketch["wires"] = [w for w in sketch["wires"] if w.get("points") != 1]
+        return found
 
     def _measure_items(self, document: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Measure each item independently: SolidCraft's ``measure`` treats 2+ items as a pair/circle."""
@@ -223,14 +228,16 @@ class SolidCraft:
 
     def curves(self, document: str, sketch: int, wires: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """A sketch's 3D curves as Prism takes them, in one call. SolidCraft measures them, so a spline's length is exact."""
-        if not wires:
-            return {}
-        items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for w in wires]
-        measured = self._measure_items(document, items)
-        return {
-            w["id"]: {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
-            for w, m in zip(wires, measured)
-        }
+        return self.all_curves(document, {sketch: wires}).get(sketch, {})
+
+    def all_curves(self, document: str, sketches: Mapping[int, list[dict[str, Any]]]) -> dict[int, dict[str, dict[str, Any]]]:
+        """``curves`` of several sketches, in one call."""
+        every = [(sketch, w) for sketch, wires in sketches.items() for w in wires]
+        found: dict[int, dict[str, dict[str, Any]]] = {}
+        items = [{"type": "sketch_curve", "sketch": sketch, "id": w["id"]} for sketch, w in every]
+        for (sketch, w), m in zip(every, self._measure_items(document, items)):
+            found.setdefault(sketch, {})[w["id"]] = {"from": w["start"], "to": w["end"], "lengthMm": float(m["length_mm"])}
+        return found
 
     def paths(self, document: str, sketch: int, folder: Path, *,
               wires: list[dict[str, Any]] | None = None) -> dict[str, list[list[float]]]:

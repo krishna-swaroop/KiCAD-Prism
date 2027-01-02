@@ -141,6 +141,7 @@ To get real lengths, shape the harness in CAD beside Prism:
 
 ```bash
 prism systems link <system> <harness>
+prism systems link <system> --harnesses   # every harness of the system
 ```
 
 Prism draws the harness in the open SolidCraft design. Drag its curves to where the

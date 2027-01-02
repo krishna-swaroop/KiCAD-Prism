@@ -250,7 +250,7 @@ class SolidCraftTests(unittest.TestCase):
 
     def followed(self, edits, slow, seconds=40.0, **options):
         """When the link looks at a harness edited at ``edits``, each look taking ``slow``."""
-        from prism import cad_link
+        from prism import cad_follow
 
         clock, looks = [100.0], []
 
@@ -262,7 +262,7 @@ class SolidCraftTests(unittest.TestCase):
                 pass
 
         class Drawing:
-            document, design, slow_s = "d1", {"name": "Sat", "document_id": "d1"}, 0.0
+            document, design = "d1", {"name": "Sat", "document_id": "d1"}
 
             def __init__(self, cad, *_, **__):
                 self.cad = cad
@@ -270,10 +270,12 @@ class SolidCraftTests(unittest.TestCase):
             def busy(self):
                 return False
 
-            def read(self):
+            def look(self):
+                return None
+
+            def read(self, _look=None):
                 looks.append((round(clock[0] - 100, 1), self.cad.revision("d1")))
                 clock[0] += slow
-                self.slow_s = slow
                 return {"routes": [], "sketch": None}
 
             def adopt(self, _shape):
@@ -297,13 +299,16 @@ class SolidCraftTests(unittest.TestCase):
             def put_harness_cad(self, *_, body):
                 return {"bundles": []}
 
+            def put_cad_seen(self, _system, body):
+                return body
+
         def sleep(wait):
             clock[0] += wait
             if clock[0] > 100 + seconds:
                 raise KeyboardInterrupt
 
         with (patch.object(solidcraft, "SolidCraft", lambda command: Cad()), patch.object(solidcraft, "find", lambda: "x"),
-              patch.object(cad_link, "Drawing", Drawing), patch("prism.cli_systems._design", lambda *_: Drawing.design),
+              patch.object(cad_follow, "Drawing", Drawing), patch("prism.cli_systems._design", lambda *_: Drawing.design),
               patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", Server), patch.object(time, "sleep", sleep),
               patch.object(time, "monotonic", lambda: clock[0]), redirect_stderr(io.StringIO())):
             self.assertEqual(cli.main(["systems", "link", "sys_1", "h1", *options.get("more", ())]), 0)

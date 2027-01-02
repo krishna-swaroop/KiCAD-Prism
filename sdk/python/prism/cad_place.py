@@ -31,6 +31,8 @@ FILLING = "prism.filling"
 UNFINISHED = "unfinished"
 #: How long a design must hold still before its own parts are read again.
 QUIET_S = 1.0
+#: How often a reader asks whether parts with no name of Prism's have been given one.
+UNNAMED_S = 10.0
 MAX_CACHE_BYTES = 500 * 1024 * 1024
 #: How many boards and parts have their files downloaded at a time.
 _AHEAD = 4
@@ -67,7 +69,7 @@ class Placement:
         self._shapes: dict[int, tuple[str, str]] = {}
         #: Each component's tags. The open app answers one call a frame, so they are read again only when it is quiet.
         self._tags: dict[int, dict[str, str]] = {}
-        self._changed_at = time.monotonic()
+        self._changed_at = self._asked_at = time.monotonic()
         self._unread = True
 
     def _run(self, name: str, /, **params: Any) -> dict[str, Any]:
@@ -101,12 +103,15 @@ class Placement:
         unless the design may only be read."""
         found: dict[str, dict[str, Any]] = {}
         self._halves = []
+        if again := time.monotonic() - self._asked_at >= UNNAMED_S:
+            self._asked_at = time.monotonic()
         self._tags = {number: tags for number, tags in self._tags.items() if number in components}
         for number, component in components.items():
             here = [o for o in component["occurrences"] if o.get("parent") == 0]
             if not number or not here:
                 continue
-            if number not in self._tags:
+            # One the other link is still filling is asked about again, and one it has yet to name now and then.
+            if number not in self._tags or self._read_only and (self._tags[number].get(SOURCE) == UNFINISHED or again and not self._tags[number].get(ITEMS)):
                 self._tags[number] = self._run("component.metadata", component=number).get("properties") or {}
             tags = self._tags[number]
             if tags.get(SYSTEM, self.system) != self.system:
@@ -203,6 +208,8 @@ class Placement:
         found: dict[str, dict[Path, tuple[str, str, str]]] = {}
         known: set[Path] = set()
         settled: dict[str, bool] = {}
+        nested = {i["parent"] for i in items.values()}
+        here = {t["source"] for t in placed.values()}
         for item in items.values():
             if item["restricted"]:
                 continue
@@ -212,7 +219,9 @@ class Placement:
             at = top["path"]
             if at not in settled:
                 # It is there as it should be, or someone deleted it there.
-                settled[at] = placed[at]["source"] in (None, _source(top, items)) if at in placed else at in self._seen
+                settled[at] = placed[at]["source"] in (None, _source(top, items)) if at in placed else (
+                    # Another of what is there already is a copy of it.
+                    at in self._seen or at not in nested and _source(top, items) in here)
             if settled[at]:
                 continue
             for path, spec in self._files(item).items():

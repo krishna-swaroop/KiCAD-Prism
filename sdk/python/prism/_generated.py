@@ -843,6 +843,11 @@ class CadRoute(TypedDict, total=False):
     odMm: float | None
 
 
+class CadSeen(TypedDict, total=True):
+    design: str
+    harnesses: list[str]
+
+
 class CadShape(TypedDict, total=True):
     """How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on."""
     bundles: list[dict[str, Any]]
@@ -857,6 +862,10 @@ class CadSketch(TypedDict, total=True):
     drawn: list[CadDrawn]
     pieces: list[dict[str, Any]]
     places: dict[str, list[Any]]
+
+
+class CadStillLinked(TypedDict, total=True):
+    harnesses: list[str]
 
 
 class CallsToday(TypedDict, total=True):
@@ -13130,6 +13139,15 @@ class GeneratedClient:
         return self._request(
             "PUT",
             "/api/v1/supply/settings/assessment",
+            body=body,
+        )
+
+    def put_cad_seen(self, system_id: str, *, body: dict[str, Any] | None = None) -> CadStillLinked:
+        """Say that a CAD design is still open"""
+        return self._request(
+            "PUT",
+            "/api/v1/systems/{system_id}/harnesses/cad/seen",
+            path_params={"system_id": system_id},
             body=body,
         )
 

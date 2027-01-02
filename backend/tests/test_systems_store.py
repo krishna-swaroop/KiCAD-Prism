@@ -376,6 +376,10 @@ class SystemStoreTests(StoreCase):
             self.assertNotEqual(links.live(system["id"]), before)
             client.put(url, json=link("/a.sc", 223.1))
             self.assertEqual(client.put(url, json=link("/b.sc", 1)).json()["code"], "cad_linked_elsewhere")
+            # The design says it is still open for many at once; only what is linked to it counts.
+            seen = f"/api/systems/{system['id']}/harnesses/cad/seen"
+            for design, still in (("/a.sc", ["h1"]), ("/b.sc", [])):
+                self.assertEqual(client.put(seen, json={"design": design, "harnesses": ["h1", "h9", ""]}).json(), {"harnesses": still})
             self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
             self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
             with self.schema.connection() as conn:

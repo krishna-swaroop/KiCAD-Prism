@@ -63,6 +63,15 @@ class CadLinks:
         if stored is None:
             raise LinkedElsewhere("Another CAD design is linked to this " + ("harness" if harness_id else "system"))
 
+    def seen(self, system_id: str, harness_ids: list[str], design_id: str) -> list[str]:
+        """Those of the harnesses still linked to this design, which is open now."""
+        with self._connect() as conn:
+            rows = conn.execute("UPDATE ws_system_cad_links SET seen_at = now()"
+                                " WHERE system_id = %s AND harness_id = ANY(%s) AND harness_id <> %s AND design_id = %s RETURNING harness_id",
+                                (system_id, harness_ids, PLACEMENT, design_id)).fetchall()
+            conn.commit()
+        return sorted(row["harness_id"] for row in rows)
+
     def remove(self, system_id: str, harness_id: str) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM ws_system_cad_links WHERE system_id = %s AND harness_id = %s", (system_id, harness_id))

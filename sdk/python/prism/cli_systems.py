@@ -367,43 +367,38 @@ def _design(cad: Any, wanted: tuple[str, ...]) -> dict[str, Any]:
     return found[0]
 
 
-_HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends on nothing", "loop": "two ways round between connectors",
-         "same-point": "two connectors at one point", "changed-in-both": "it has changed here and in Prism"}
-
-
 #: Seconds between looks at the design, which cost a millisecond, and at Prism.
-_LOOK_S, _ASK_S, _DRAG_DEBOUNCE_S, _IDLE_RESET_S = 0.03, 0.1, 0.12, 0.2
-#: The longest a harness waits for the design to be still before its curves are read point by point.
-_LONGEST_WAIT_S = 15.0
+_LOOK_S, _ASK_S = 0.03, 0.1
 
 
 def _link(client: Any, args: argparse.Namespace) -> int:
-    """Keep a harness and a design in step until interrupted. A lost connection on either side is tried again."""
-    if args.harness is None:
+    """Keep harnesses and a design in step until interrupted. A lost connection on either side is tried again."""
+    if args.harness is not None and args.harnesses:
+        raise SystemExit("give one harness, or --harnesses for all of them")
+    if args.harness is None and not args.harnesses:
         return _link_places(client, args)
-    from .cad_link import Drawing
+    from .cad_follow import Follower
     from .client import PrismError
     from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
 
     if args.unlink:
-        client.delete_harness_cad(args.system, args.harness)
+        for harness in [args.harness] if args.harness else [h["id"] for h in client.get_system(args.system)["document"].get("harnesses") or []]:
+            client.delete_harness_cad(args.system, harness)
         return 0
     client.keep_connection()
     cache = cache_folder()
-    cad = drawing = None
+    cad = follower = None
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
-    said, body, revision, sent, asked, etag, view, layout = "", None, None, 0.0, 0.0, None, None, {}
-    last_change, glimpsed, redraw = 0.0, None, args.redraw
+    #: What is left to draw anew, kept over a lost connection.
+    redraw: set[str] | None = None if args.redraw else set()
+    said = ""
 
     def say(text: str) -> None:
         nonlocal said
         if text != said:
             print(text, file=sys.stderr, flush=True)
             said = text
-
-    def read() -> dict[str, Any]:
-        return {"tool": "solidcraft", "design": {"id": drawing.design.get("path") or drawing.document, "name": drawing.design["name"]}, **drawing.read()}
 
     try:
         while True:
@@ -412,68 +407,10 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     cad = SolidCraft([find(), "mcp", "--compact", "--allow-path", str(cache)])
                     design = _design(cad, wanted)
                     wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
-                    drawing, revision, etag = Drawing(cad, design, args.system, args.harness, cache=cache), None, None
-                    view = None
-                # Said again every few seconds, so that Prism knows the design is still open.
-                due = time.monotonic() - sent >= 3 or not sent
-                if (due or time.monotonic() - asked >= _ASK_S) and not args.read_only:
-                    asked = time.monotonic()
-                    system = client.get_system_if_changed(args.system, etag)
-                    if system is not None:
-                        if drawing.busy():
-                            say(f"Waiting to draw: finish the sketch or component, or bring {drawing.design['name']} to the front")
-                        else:
-                            etag = system["etag"]
-                            # The design is read again only when it has changed since.
-                            if body is None or cad.revision(drawing.document) != revision:
-                                body = read()
-                            revision = None
-                            shape = client.put_harness_cad(args.system, args.harness, body=body).get("shape") or {}
-                            drawing.adopt(shape)
-                            view, layout = client.get_system_view(args.system, harness=args.harness), system["document"].get("layout") or {}
-                            unplaced = [e["name"] for e in view["harnesses"][0]["ends"] if e.get("name") and not e.get("at")]
-                            if unplaced:
-                                say(f"Not placed in 3D: {', '.join(unplaced)}")
-                            try:
-                                for line in drawing.draw(view, layout, redraw=redraw, reshaped=shape.get("state") in ("proposed", "held")):
-                                    say(f"{drawing.design['name']}: {line}")
-                            except SolidCraftError as failure:
-                                say(f"Not drawn: {failure}")
-                            redraw = False
-                            drawn_rev = cad.revision(drawing.document)
-                            if drawn_rev != revision:
-                                body = read()
-                                revision, due = drawn_rev, True
-                now = cad.revision(drawing.document)
-                now_t = time.monotonic()
-                if now not in (revision, glimpsed):
-                    glimpsed = now
-                    quiet_before = now_t - last_change >= _IDLE_RESET_S
-                    last_change = now_t
-                    # Where a look takes long, it waits until the design has been still for as long.
-                    if args.once or quiet_before and drawing.slow_s < _DRAG_DEBOUNCE_S:
-                        if view is not None and not args.read_only and not drawing.busy():
-                            for line in drawing.follow(view, layout):
-                                say(f"{drawing.design['name']}: {line}")
-                            now = cad.revision(drawing.document)
-                        body = read()
-                        revision, due = now, True
-                elif now != revision and now_t - last_change >= max(_DRAG_DEBOUNCE_S, min(drawing.slow_s, _LONGEST_WAIT_S)):
-                    if view is not None and not args.read_only and not drawing.busy():
-                        for line in drawing.follow(view, layout):
-                            say(f"{drawing.design['name']}: {line}")
-                        now = cad.revision(drawing.document)
-                    body = read()
-                    revision, due = now, True
-                if due and body is not None:
-                    found = client.put_harness_cad(args.system, args.harness, body=body)
-                    sent = time.monotonic()
-                    named = {s: [b["bundle"].upper() for b in found["bundles"] if b["state"] == s]
-                             for s in ("same", "changed", "missing", "broken", "ambiguous")}
-                    say(f"{drawing.design['name']}: {len(named['same'])} agree, {len(named['changed'])} differ, {len(named['missing'])} not routed"
-                        + "".join(f"; {what}: {', '.join(named[s])}" for s, what in (("broken", "cannot be measured"), ("ambiguous", "drawn twice")) if named[s])
-                        + {"proposed": "; branches another way, to accept in Prism", "held": f"; cannot be taken: {_HELD.get((found.get('shape') or {}).get('reason'), 'unclear')}"}.get(
-                            (found.get("shape") or {}).get("state"), ""))
+                    follower = Follower(client, cad, design, args.system, args.harness, cache=cache, read_only=args.read_only,
+                                        redraw=redraw, say=say)
+                follower.step(once=args.once)
+                redraw = follower.to_redraw
             except SolidCraftError as failure:
                 if args.once:
                     raise SystemExit(str(failure)) from failure
@@ -487,14 +424,12 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                 if args.once or failure.status in (401, 403, 404, 409, 422):
                     raise
                 say(f"Prism: {failure}")
-                sent = 0.0
                 time.sleep(3)
             except OSError as failure:
                 # No answer, or a slow one: Prism may be restarting, or the machine busy.
                 if args.once:
                     raise
                 say(f"Prism: {failure}")
-                sent = 0.0
                 time.sleep(3)
             if args.once:
                 return 0
@@ -825,8 +760,9 @@ def register(commands: Any) -> None:
     bom = add("bom", "Download the BOM of all a system's harnesses", _bom)
     bom.add_argument("--revision", type=int, metavar="N", help="an exported revision; without it, the working copy as a draft")
     bom.add_argument("-o", "--output", metavar="FILE", help="where to write it, or - for standard output")
-    link = add("link", "Keep a system's boards, or one harness, in step with a design in SolidCraft", _link)
+    link = add("link", "Keep a system's boards, or its harnesses, in step with a design in SolidCraft", _link)
     link.add_argument("harness", nargs="?", help="a harness to draw and measure; without it, where everything sits")
+    link.add_argument("--harnesses", action="store_true", help="every harness of the system, in one design")
     link.add_argument("--design", metavar="NAME", help="an open design's name or path; without it, the active one")
     link.add_argument("--read-only", action="store_true", help="only read the design; change nothing in SolidCraft")
     link.add_argument("--redraw", action="store_true", help="replace drawn bundles whose ends have changed in Prism")

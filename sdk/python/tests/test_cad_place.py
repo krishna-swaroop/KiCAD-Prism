@@ -149,6 +149,21 @@ class PlacementTests(unittest.TestCase):
         self.placement.apply(scene(package, *inside, item("gone", 9, asset="other@c1")))
         self.assertEqual(self.read, [])
 
+    def test_a_reader_sees_a_board_once_the_other_link_has_filled_it(self) -> None:
+        reader = self.link(read_only=True)
+        seen = []
+        fill = self.placement._fill
+        self.placement._fill = lambda *a: (seen.append(reader.poses()), fill(*a))[1]
+        self.placement.apply(scene(item("a", 40)))
+        self.assertEqual(seen, [{}])
+        self.assertEqual(reader.poses()["a"]["translationMm"], [40, 0, 0])
+        # Someone's own parts are not asked about at every look.
+        self.cad.add("Bracket", ["b"])
+        reader.poses()
+        self.cad.calls.clear()
+        reader.poses()
+        self.assertEqual(self.cad.calls, ["component.list"])
+
     def test_a_board_goes_in_where_prism_has_it_and_only_once(self) -> None:
         turned = [0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)]
         self.assertEqual(self.placement.apply(scene(item("a", 40, rotation=turned), item("b", 5))), ["added A, B"])

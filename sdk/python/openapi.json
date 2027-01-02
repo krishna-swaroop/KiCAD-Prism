@@ -5016,6 +5016,30 @@
         "title": "CadRoute",
         "type": "object"
       },
+      "CadSeen": {
+        "properties": {
+          "design": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Design",
+            "type": "string"
+          },
+          "harnesses": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Harnesses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "design",
+          "harnesses"
+        ],
+        "title": "CadSeen",
+        "type": "object"
+      },
       "CadShape": {
         "description": "How the harness's own sketch branches. A new branch is ``new1``, ``new2`` and so on.",
         "properties": {
@@ -5213,6 +5237,22 @@
           "drawn"
         ],
         "title": "CadSketch",
+        "type": "object"
+      },
+      "CadStillLinked": {
+        "properties": {
+          "harnesses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "harnesses"
+        ],
+        "title": "CadStillLinked",
         "type": "object"
       },
       "CallsToday": {
@@ -83980,6 +84020,59 @@
           }
         },
         "summary": "Read only the etag of a system's working copy",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/cad/seen": {
+      "put": {
+        "description": "What `prism systems link` sends every few seconds for harnesses nobody has changed in the design.",
+        "operationId": "put_cad_seen",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadSeen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CadStillLinked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say that a CAD design is still open",
         "tags": [
           "systems"
         ]

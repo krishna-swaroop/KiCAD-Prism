@@ -870,6 +870,24 @@ def put_harness_cad(system_id: str, harness_id: str, body: CadLink, user: Authen
     return _harness_cad(document, system_id, harness_id)
 
 
+class CadSeen(BaseModel):
+    #: The design's id, as the links were sent with.
+    design: str = Field(min_length=1, max_length=2000)
+    harnesses: list[str] = Field(max_length=5000)
+
+
+class CadStillLinked(BaseModel):
+    #: Of those asked for, the ones linked to this design. Any other has to be sent whole.
+    harnesses: list[str]
+
+
+@router.put("/{system_id}/harnesses/cad/seen", response_model=CadStillLinked, summary="Say that a CAD design is still open")
+def put_cad_seen(system_id: str, body: CadSeen, user: AuthenticatedUser = Depends(require_designer)):
+    """What `prism systems link` sends every few seconds for harnesses nobody has changed in the design."""
+    _store.check(user.role, system_id)
+    return {"harnesses": _cad_links.seen(system_id, body.harnesses, body.design)}
+
+
 @router.delete("/{system_id}/harnesses/{harness_id}/cad", status_code=204, summary="Unlink a harness's CAD design")
 def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser = Depends(require_designer)):
     """Lengths already taken from it stay."""
