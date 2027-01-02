@@ -12,10 +12,9 @@ is only ever read back in a place that is masked again when they read it.
 from __future__ import annotations
 
 import base64
-import copy
+import functools
 import hashlib
 import hmac
-import json
 import re
 from typing import Any, Callable, Mapping
 
@@ -32,34 +31,66 @@ _TAG = 5
 _BLOCK = 4
 
 
-def _digest(system_id: str, use: bytes, value: bytes) -> bytes:
-    key = hashlib.sha256(b"system-pins\0" + settings.SESSION_SECRET.encode() + b"\0" + system_id.encode()).digest()
+@functools.lru_cache(maxsize=256)
+def _key(secret: str, system_id: str) -> bytes:
+    return hashlib.sha256(b"system-pins\0" + secret.encode() + b"\0" + system_id.encode()).digest()
+
+
+def _digest_with_key(key: bytes, use: bytes, value: bytes) -> bytes:
     return hmac.new(key, use + value, hashlib.sha256).digest()
 
 
-def _cover(system_id: str, tag: bytes, value: bytes) -> bytes:
-    stream = b"".join(_digest(system_id, b"cover" + bytes([n]), tag) for n in range(len(value) // 32 + 1))
+def _cover_with_key(key: bytes, tag: bytes, value: bytes) -> bytes:
+    stream = b"".join(_digest_with_key(key, b"cover" + bytes([n]), tag) for n in range(len(value) // 32 + 1))
     return bytes(a ^ b for a, b in zip(value, stream))
 
 
-def _token(system_id: str, pin: str) -> str:
+@functools.lru_cache(maxsize=8192)
+def _token_cached(secret: str, system_id: str, pin: str) -> str:
+    key = _key(secret, system_id)
     raw = pin.encode()
     raw += b"\0" * (-len(raw) % _BLOCK)
-    tag = _digest(system_id, b"tag", raw)[:_TAG]
-    return "?" + base64.b32encode(tag + _cover(system_id, tag, raw)).decode().rstrip("=").lower()
+    tag = _digest_with_key(key, b"tag", raw)[:_TAG]
+    return "?" + base64.b32encode(tag + _cover_with_key(key, tag, raw)).decode().rstrip("=").lower()
 
 
-def _pin(system_id: str, token: str) -> str | None:
-    """The pin of a token, or None for other text that only looks like one."""
+def _token(system_id: str, pin: str) -> str:
+    return _token_cached(settings.SESSION_SECRET, system_id, pin)
+
+
+@functools.lru_cache(maxsize=8192)
+def _pin_cached(secret: str, system_id: str, token: str) -> str | None:
     text = token[1:].upper()
     try:
         whole = base64.b32decode(text + "=" * (-len(text) % 8))
     except ValueError:
         whole = b""
-    raw = _cover(system_id, whole[:_TAG], whole[_TAG:])
-    if not raw or not hmac.compare_digest(_digest(system_id, b"tag", raw)[:_TAG], whole[:_TAG]):
+    key = _key(secret, system_id)
+    raw = _cover_with_key(key, whole[:_TAG], whole[_TAG:])
+    if not raw or not hmac.compare_digest(_digest_with_key(key, b"tag", raw)[:_TAG], whole[:_TAG]):
         return None
     return raw.rstrip(b"\0").decode()
+
+
+def _pin(system_id: str, token: str) -> str | None:
+    """The pin of a token, or None for other text that only looks like one."""
+    return _pin_cached(settings.SESSION_SECRET, system_id, token)
+
+
+def _clone(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _clone(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clone(v) for v in value]
+    return value
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, dict):
+        return tuple(sorted((k, _freeze(v)) for k, v in value.items()))
+    if isinstance(value, list):
+        return tuple(_freeze(v) for v in value)
+    return value
 
 
 def _each(value: Any, change: _Change) -> Any:
@@ -70,7 +101,7 @@ def _each(value: Any, change: _Change) -> Any:
 
 def _pins_of_hidden(document: Mapping[str, Any], hidden: Hidden, change: _Change) -> dict[str, Any]:
     """A copy with every pin of a hidden connector changed."""
-    made = copy.deepcopy(dict(document))
+    made = _clone(dict(document))
 
     def shut(end: Mapping[str, Any]) -> bool:
         return hidden(str(end.get("occ")), str(end.get("conn")))
@@ -103,8 +134,11 @@ def _pins_of_hidden(document: Mapping[str, Any], hidden: Hidden, change: _Change
     return made
 
 
-def _about(key: str, ids: set[str]) -> bool:
-    return any(re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", key) for name in ids)
+def _about_pattern(ids: set[str]) -> re.Pattern[str] | None:
+    if not ids:
+        return None
+    joined = "|".join(re.escape(name) for name in sorted(ids, key=len, reverse=True))
+    return re.compile(rf"(?<![\w-])(?:{joined})(?![\w-])")
 
 
 def _set_apart(document: Mapping[str, Any], occurrences: set[str]) -> dict[str, list[Any]]:
@@ -116,8 +150,32 @@ def _set_apart(document: Mapping[str, Any], occurrences: set[str]) -> dict[str, 
              *(h["id"] for h in document.get("harnesses") or [] if reaches(*(h.get("ends") or []))),
              *(c["id"] for c in document.get("connections") or [] if reaches(c["a"], c["b"])),
              *(s["id"] for s in document.get("subports") or [] if reaches(s))}
-    return {"acceptedFindings": [f for f in document.get("acceptedFindings") or [] if _about(f["key"], about)],
-            "dismissedSubportSuggestions": [k for k in document.get("dismissedSubportSuggestions") or [] if _about(k, about)]}
+    pattern = _about_pattern(about)
+    if pattern is None:
+        return {"acceptedFindings": [], "dismissedSubportSuggestions": [], "dismissedSuggestions": []}
+    match = pattern.search
+    return {
+        "acceptedFindings": [f for f in document.get("acceptedFindings") or [] if match(f["key"])],
+        "dismissedSubportSuggestions": [k for k in document.get("dismissedSubportSuggestions") or [] if match(k)],
+        "dismissedSuggestions": [k for k in document.get("dismissedSuggestions") or [] if match(k)],
+    }
+
+
+def _has_token(value: Any, system_id: str) -> bool:
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "?" in item and any(_pin(system_id, tok) is not None for tok in _TOKEN.findall(item)):
+                return True
+        elif isinstance(item, dict):
+            for key, val in item.items():
+                if isinstance(key, str) and "?" in key and any(_pin(system_id, tok) is not None for tok in _TOKEN.findall(key)):
+                    return True
+                stack.append(val)
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
 
 
 def mask(document: Mapping[str, Any], system_id: str, hidden: Hidden, occurrences: set[str]) -> dict[str, Any]:
@@ -125,7 +183,8 @@ def mask(document: Mapping[str, Any], system_id: str, hidden: Hidden, occurrence
     made = _pins_of_hidden(document, hidden, lambda pin: _token(system_id, pin))
     for group, apart in _set_apart(document, occurrences).items():
         if apart:
-            made[group] = [item for item in made[group] if item not in apart]
+            apart_frozen = {_freeze(item) for item in apart}
+            made[group] = [item for item in made[group] if _freeze(item) not in apart_frozen]
     return made
 
 
@@ -146,11 +205,14 @@ def unmask(masked: Mapping[str, Any], before: Mapping[str, Any], system_id: str,
     for group, apart in _set_apart(before, occurrences & left).items():
         if apart:
             edited = made.get(group) or []
+            edited_frozen = {_freeze(item) for item in edited}
+            apart_frozen = {_freeze(item) for item in apart}
             # In the order they were in, so that an edit elsewhere changes nothing here.
-            kept = [item for item in before[group] if item in edited or item in apart]
-            made[group] = [*kept, *[item for item in edited if item not in kept]]
+            kept = [item for item in before[group] if (frozen := _freeze(item)) in edited_frozen or frozen in apart_frozen]
+            kept_frozen = {_freeze(item) for item in kept}
+            made[group] = [*kept, *[item for item in edited if _freeze(item) not in kept_frozen]]
     # A token anywhere else came there with its connector's board, or was put there to be read.
-    if any(_pin(system_id, token) is not None for token in _TOKEN.findall(json.dumps(made))):
+    if _has_token(made, system_id):
         raise errors.Forbidden("This would show pins of a board you do not have access to", code="hidden_pin")
     return made
 
