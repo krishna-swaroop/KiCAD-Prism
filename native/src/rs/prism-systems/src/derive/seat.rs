@@ -52,8 +52,8 @@ impl<'a> Seats<'a> {
         let key = datum(conn, self.cx.part(conn)).map(|d| d.key);
         let own = match (&conn.owner, &conn.board) {
             (_, Some(board)) => key.map(|k| board.vector(k)),
-            // How it is turned inside its package only its contacts say.
-            (Owner::Package, _) => None,
+            // How it is turned inside its package its contacts say, where they are known.
+            (Owner::Package, _) if !seat.pins.is_empty() => None,
             _ => key.map(|[x, y, z]| [x, -y, z]),
         };
         let key = own.and_then(|k| Some(self.poses.get(occ)?.vector(k)));

@@ -160,16 +160,17 @@ fn together<'a>(
     let mut ways = free.iter().filter_map(|start| {
         let by = start.anchor.pose().then(&first.at.pose().inverse());
         let mut way: Vec<(&str, &Listed)> = Vec::with_capacity(things.len());
+        let mut taken: Vec<usize> = Vec::with_capacity(things.len());
         for (id, part) in things {
             let there = At::from(by.then(&part.at.pose()));
-            let taken = |l: &Listed| way.iter().any(|(_, w)| w.path == l.path);
             let least = there.translation_mm[0] - 2.0 * SAME_MM;
             let from = along.partition_point(|(_, l)| x(l) < least);
-            let (_, l) = along[from..]
+            let (n, l) = along[from..]
                 .iter()
                 .take_while(|(_, l)| x(l) <= least + 4.0 * SAME_MM)
-                .filter(|(_, l)| near(&l.anchor, &there) && !taken(l))
+                .filter(|(n, l)| near(&l.anchor, &there) && !taken.contains(n))
                 .min_by_key(|(n, _)| *n)?;
+            taken.push(*n);
             way.push((id, l));
         }
         Some(way)
