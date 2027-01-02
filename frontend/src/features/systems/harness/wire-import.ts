@@ -131,8 +131,11 @@ interface Read {
   color?: string; stripe?: string; part?: string; length?: number; label?: string; markers?: string[]; note?: string;
 }
 
+/** A cell as it reads: a list of ours puts a mark nobody sees before what a spreadsheet would take for a formula. */
+const said = (cell: string | undefined) => (cell ?? "").replace(/^\u200b/, "").trim();
+
 function readCells(h: ViewHarness, cells: readonly string[], mapping: Mapping, shown: Row["cells"]): Read | { why: string } {
-  const raw = (field: Field) => { const at = mapping.indexOf(field); return at < 0 ? "" : (cells[at] ?? "").trim(); };
+  const raw = (field: Field) => { const at = mapping.indexOf(field); return at < 0 ? "" : said(cells[at]); };
   const given = (field: Field) => { const text = raw(field); return blank(text) ? "" : text; };
   const out: Read = { name: given("wire"), ends: [null, null], pins: ["", ""] };
   let why: string | undefined;
@@ -203,8 +206,9 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
   const seen = new Set<string>();
   const column = mapping.indexOf("wire");
   return settle(h, reads.map((r, key): Row => {
-    const named = column < 0 ? "" : rows[key][column]?.trim().toLowerCase();
-    const row: Row = { key, status: "same", wire: wires[key] ?? h.wires.find((w) => w.id === named) ?? null, name: column < 0 ? "" : rows[key][column]?.trim() ?? "", cells: shown[key], set: {} };
+    const name = column < 0 ? "" : said(rows[key][column]);
+    const named = name.toLowerCase();
+    const row: Row = { key, status: "same", wire: wires[key] ?? h.wires.find((w) => w.id === named) ?? null, name, cells: shown[key], set: {} };
     const refuse = (why: string): Row => ({ ...row, status: "refused", why });
     if ("why" in r) return refuse(r.why);
     const { wire } = row;
