@@ -78,19 +78,69 @@ def file_name(source: Source, output: str, to_scale: bool = False) -> str:
     return "_".join(filter(None, [*what, source.version, last])) + f".{kind}"
 
 
-def make(source: Source, output: str, options: Options) -> bytes:
+class _BundleCache:
+    """Derived rows shared across the files of one ``make_all`` ZIP; discarded once the ZIP returns."""
+
+    def __init__(self, source: Source, options: Options) -> None:
+        self._source, self._options = source, options
+        self._wired: list[harness_outputs.Row] | None = None
+        self._labels: tuple[Any, Exception | None] | None = None
+        self._continuity: tuple[Any, Exception | None] | None = None
+
+    def wire_rows(self) -> list[harness_outputs.Row]:
+        if self._wired is None:
+            self._wired = harness_outputs.wire_rows(self._source.harness)
+        return self._wired
+
+    def labels(self) -> Any:
+        from app.systems import harness_labels
+
+        if self._labels is None:
+            try:
+                self._labels = (harness_labels.labels(self._source.harness, self._source.system_id, self._source.base_url,
+                                                      self._options.label, wired=self.wire_rows()), None)
+            except harness_labels.NothingToLabel as exc:
+                self._labels = (None, exc)
+        value, exc = self._labels
+        if exc is not None:
+            raise exc
+        return value
+
+    def continuity_rows(self) -> list[dict[str, Any]]:
+        from app.systems import harness_continuity
+
+        if self._continuity is None:
+            try:
+                self._continuity = (harness_continuity.rows(self._source.harness), None)
+            except (harness_continuity.NoChecks, harness_continuity.NothingToCheck) as exc:
+                self._continuity = (None, exc)
+        value, exc = self._continuity
+        if exc is not None:
+            raise exc
+        return value
+
+
+def _make(source: Source, output: str, options: Options, cache: _BundleCache | None = None) -> bytes:
     from app.systems import harness_continuity, harness_drawing, harness_formboard, harness_labels
 
     h = source.harness
     stem, kind = output.split(".")
     said = about(source.system, h["name"], source.revision, source.date, source.partial, h)
     if stem == "labels":
-        found = harness_labels.labels(h, source.system_id, source.base_url, options.label)
+        found = cache.labels() if cache is not None else harness_labels.labels(h, source.system_id, source.base_url, options.label)
         state = "Draft" if source.revision is None else f"Rev {source.revision}"
         if kind == "pdf":
             return harness_labels.pdf(found, options.label_size, f"{state} · {h['name']}", (h.get("partNumber") or "", h.get("partRevision") or ""))
         return encoded(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, h, state)))
     if kind == "csv":
+        if output == "wires.csv" and cache is not None:
+            return encoded(harness_outputs.csv_text(harness_outputs.WIRE_COLUMNS, cache.wire_rows(), said))
+        if output == "cut-list.csv" and cache is not None:
+            return encoded(harness_outputs.csv_text(harness_outputs.CUT_COLUMNS, harness_outputs.cut_rows(h, wired=cache.wire_rows()), said))
+        if output == "continuity.csv" and cache is not None:
+            return encoded(harness_outputs.csv_text(harness_continuity.COLUMNS, cache.continuity_rows(), said))
+        if output == "tester.csv" and cache is not None:
+            return encoded(harness_outputs.csv_text(harness_continuity.TESTER_COLUMNS, harness_continuity.tester_rows(h, found=cache.continuity_rows()), said))
         continuity = {"continuity.csv": (harness_continuity.COLUMNS, harness_continuity.rows),
                       "tester.csv": (harness_continuity.TESTER_COLUMNS, harness_continuity.tester_rows)}
         columns, rows = {**harness_outputs.TABLES, **continuity}[output]
@@ -98,10 +148,14 @@ def make(source: Source, output: str, options: Options) -> bytes:
     title = harness_drawing.Title(system=source.system, revision=source.revision, date=source.date, file=file_name(source, output, options.to_scale),
                                   label=source.label, partial=source.partial)
     if stem == "continuity":
-        return harness_continuity.pdf(h, title)
+        return harness_continuity.pdf(h, title, found=cache.continuity_rows() if cache is not None else None)
     if stem == "drawing":
-        return harness_drawing.pdf(h, source.layout, title, options.to_scale, source.picture)
+        return harness_drawing.pdf(h, source.layout, title, options.to_scale, source.picture, wired=cache.wire_rows() if cache is not None else None)
     return harness_formboard.pdf(h, source.layout, title, options.paper)
+
+
+def make(source: Source, output: str, options: Options) -> bytes:
+    return _make(source, output, options)
 
 
 def make_all(source: Source, options: Options) -> tuple[bytes, list[str]]:
@@ -109,11 +163,12 @@ def make_all(source: Source, options: Options) -> tuple[bytes, list[str]]:
     from app.systems import harness_continuity, harness_formboard, harness_labels
 
     nothing = (harness_continuity.NoChecks, harness_continuity.NothingToCheck, harness_continuity.PinsHidden, harness_formboard.FormboardBlocked, harness_labels.NothingToLabel)
+    cache = _BundleCache(source, options)
     out, absent = io.BytesIO(), []
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as made:
         for output in FILES:
             try:
-                body = make(source, output, options)
+                body = _make(source, output, options, cache)
             except nothing:
                 absent.append(output)
                 continue

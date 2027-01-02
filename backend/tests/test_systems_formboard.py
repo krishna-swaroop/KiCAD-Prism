@@ -147,6 +147,28 @@ class FormboardTests(unittest.TestCase):
         self.assertEqual(document.design(plain), {"formboard": {"h1/c1": {"lx": 1, "ly": 2}}})
         self.assertEqual(document.design(turned)["formboard"]["h1/b1"], {"turn": 15})
 
+    def test_bucketed_tiling_matches_full_overlap_scan(self) -> None:
+        h = harness(b1=300.0, b2=950.0, b3=250.0)
+        layout = {"h1/b1": {"turn": 20}, "h1/b2": {"turn": 35}, "h1/b3": {"turn": -40}}
+        elements, wide, high = formboard._drawn(h, layout)
+        found = formboard.sheets(h, layout, TITLE, "a4")
+        self.assertGreater(len(found), 4)
+        size = found[0].paper
+        across, down = size[0] - 2 * formboard._EDGE, size[1] - 2 * formboard._EDGE - formboard._FOOT
+        grid = (formboard._tiles(wide, across), formboard._tiles(high, down))
+        step = across - formboard._LAP, down - formboard._LAP
+        boxed = [(e, formboard._box(e)) for e in elements]
+        idx = 0
+        for row in range(grid[1]):
+            for col in range(grid[0]):
+                x, y = col * step[0], row * step[1]
+                expected = [formboard._moved(e, formboard._EDGE - x, formboard._EDGE - y) for e, box in boxed
+                            if box[0] < x + across and box[2] > x and box[1] < y + down and box[3] > y]
+                lines, labels = formboard._grid(x, y, across, down)
+                actual = list(found[idx].elements[len(lines):len(lines) + len(expected)])
+                self.assertEqual(actual, expected)
+                idx += 1
+
 
 if __name__ == "__main__":
     unittest.main()

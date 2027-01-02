@@ -93,6 +93,36 @@ class HarnessLabelTests(unittest.TestCase):
         drawn = {(round((b.y - top) / size), round((b.x - left) / size) + i) for b in bars for i in range(round(b.width / size))}
         self.assertEqual(drawn, {(y, x) for y, row in enumerate(matrix) for x, dark in enumerate(row) if dark})
 
+    def test_long_wire_pins_and_long_part_revisions_are_never_cut_off(self) -> None:
+        from app.release_studio.documents.layout import text_width
+
+        wire = labels.Label("Wire", "H1-W110", "BUS_A", "C12 SHIELD_PIN_01 → C15 SHIELD_PIN_02", "https://prism.example/system/s?item=h1/w110")
+        rev_a = "2027-01-RELEASE-CANDIDATE-REV-40CHARS-01"
+        rev_b = "2027-01-RELEASE-CANDIDATE-REV-40CHARS-02"
+        s = labels.STOCKS["small"]
+        room = (s.width - 5.0) - min(s.height - 5.0, (s.width - 5.0) * 0.45) - 2.0
+        (sheet_a,) = labels.sheets([wire], "small", "Rev 12 · Main", ("CBL-10023-004", rev_a))
+        (sheet_b,) = labels.sheets([wire], "small", "Rev 12 · Main", ("CBL-10023-004", rev_b))
+        words_a = [e for e in sheet_a.elements if isinstance(e, Text)]
+        words_b = [e for e in sheet_b.elements if isinstance(e, Text)]
+        self.assertTrue(any(e.value.endswith("SHIELD_PIN_01") for e in words_a), [e.value for e in words_a])
+        self.assertTrue(any(e.value.endswith("SHIELD_PIN_02") for e in words_a), [e.value for e in words_a])
+        own_a = next(e for e in words_a if rev_a in e.value)
+        own_b = next(e for e in words_b if rev_b in e.value)
+        self.assertNotEqual(own_a.value, own_b.value)
+        for e in (*words_a, *words_b):
+            self.assertLessEqual(text_width(e.value, e.size, bold=e.bold), room + 0.05, e.value)
+
+    def test_duplicate_qr_urls_are_encoded_once_per_sheet_set(self) -> None:
+        from unittest.mock import patch
+
+        wire_labels = made("wires")
+        unique_urls = {x.url for x in wire_labels}
+        self.assertLess(len(unique_urls), len(wire_labels))
+        with patch.object(segno, "make", wraps=segno.make) as make_spy:
+            labels.sheets(wire_labels, "small", "Main")
+        self.assertEqual(make_spy.call_count, len(unique_urls))
+
 
 if __name__ == "__main__":
     unittest.main()

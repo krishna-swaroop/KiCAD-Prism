@@ -177,6 +177,14 @@ def _girth(b: Mapping[str, Any]) -> float:
     return min(56.0, max(6.0, (b.get("diameterMm") or 1.7 * math.sqrt(len(b["wires"]))) * 4))
 
 
+_CIRCLE_16 = tuple((math.cos(math.tau * i / 16), math.sin(math.tau * i / 16)) for i in range(16))
+_CIRCLE_8 = tuple((math.cos(math.tau * i / 8), math.sin(math.tau * i / 8)) for i in range(8))
+#: Pin-dot radius in mm below which adjacent pins merge into vertical strips per column.
+_PIN_STRIP_MM = 0.15
+#: Pin-dot radius in mm below which an 8-point octagon is indistinguishable from 16 points.
+_PIN_OCTAGON_MM = 0.25
+
+
 class _Pen:
     """Draws in layout units about a point and direction, onto the sheet."""
 
@@ -193,9 +201,8 @@ class _Pen:
     def box(self, x: float, y: float, w: float, h: float, **style: Any) -> None:
         self.path((x, y), (x + w, y), (x + w, y + h), (x, y + h), close=True, **{"fill": _PAPER, **style})
 
-    def dot(self, x: float, y: float, r: float, *, fill: str, width: float = 0.2) -> None:
-        turn = [2 * math.pi * i / 16 for i in range(16)]
-        self.path(*((x + r * math.cos(t), y + r * math.sin(t)) for t in turn), fill=fill, close=True, width=width)
+    def dot(self, x: float, y: float, r: float, *, fill: str, width: float = 0.2, circle: Sequence[Point] = _CIRCLE_16) -> None:
+        self.path(*((x + r * cx, y + r * cy) for cx, cy in circle), fill=fill, close=True, width=width)
 
 
 def _housing(pen: _Pen, end: Mapping[str, Any]) -> None:
@@ -207,9 +214,31 @@ def _housing(pen: _Pen, end: Mapping[str, Any]) -> None:
     columns = 4 if len(pins) > 60 else 3 if len(pins) > 30 else 2
     rows = max(1, math.ceil(len(pins) / columns))
     step = min(8.0, (2 * half - 8) / rows)
+    radius = min(2.0, step * 0.36)
+    paper_r = radius * pen.scale
+    if paper_r < _PIN_STRIP_MM:
+        # At 200-400 pins each dot is narrower than its stroke; merge contiguous wired/empty runs per column.
+        for col in range(columns):
+            start = col * rows
+            if start >= len(pins):
+                break
+            cx = -24 - (col - (columns - 1) / 2) * 8
+            col_pins = pins[start:start + rows]
+            run_start = 0
+            while run_start < len(col_pins):
+                wired = bool(col_pins[run_start]["wires"])
+                run_end = run_start + 1
+                while run_end < len(col_pins) and bool(col_pins[run_end]["wires"]) == wired:
+                    run_end += 1
+                y0 = (run_start - (rows - 1) / 2) * step - radius
+                y1 = (run_end - 1 - (rows - 1) / 2) * step + radius
+                pen.box(cx - radius, y0, 2 * radius, y1 - y0, fill=INK if wired else _PAPER, width=0.12)
+                run_start = run_end
+        return
+    circle = _CIRCLE_8 if paper_r < _PIN_OCTAGON_MM else _CIRCLE_16
     for i, pin in enumerate(pins):
-        pen.dot(-24 - (i // rows - (columns - 1) / 2) * 8, (i % rows - (rows - 1) / 2) * step, min(2.0, step * 0.36),
-                fill=INK if pin["wires"] else _PAPER, width=0.12)
+        pen.dot(-24 - (i // rows - (columns - 1) / 2) * 8, (i % rows - (rows - 1) / 2) * step, radius,
+                fill=INK if pin["wires"] else _PAPER, width=0.12, circle=circle)
 
 
 def _fitted(pen: _Pen, end: Mapping[str, Any], girth: float) -> None:
@@ -335,7 +364,7 @@ def _along(builder: SheetBuilder, a: Point, b: Point, half: float, words: tuple[
                          anchor="middle", rotation=angle, colour=colour)
 
 
-def _notes(h: Mapping[str, Any], scaled: bool) -> list[str]:
+def _notes(h: Mapping[str, Any], scaled: bool, *, wired: Sequence[Mapping[str, Any]] | None = None) -> list[str]:
     given = h["defaults"]
     out = [f"{'Bundles are drawn in proportion to their lengths' if scaled else 'Not to scale'}. Lengths are in millimetres."]
     unknown = [b["designator"] for b in h["bundles"] if b.get("lengthMm") is None] if scaled else []
@@ -347,7 +376,7 @@ def _notes(h: Mapping[str, Any], scaled: bool) -> list[str]:
         out.append("Lengths marked ~ are estimates nobody has measured.")
     if any(p.get("unchecked") for e in h["ends"] for p in e["pins"]):
         out.append("Contacts and seals marked * are not checked against their wire.")
-    rows = outputs.wire_rows(h)
+    rows = outputs.wire_rows(h) if wired is None else wired
     if any(w.get("lengthBasis") == "bundles" and (term or {}).get("mm") for w in h["wires"] for end in ("a", "b")
            for key, term in ((w.get("lengths") or {}).get(end) or {}).items() if key != "strip"):
         out.append("Cut lengths taken from bundles include what each end takes: insertion depth, entry length and extra.")
@@ -493,11 +522,11 @@ def draw_harness(builder: SheetBuilder, h: Mapping[str, Any], places: Mapping[st
             _numbers(builder, (spot[0], y + (out * symbol + _ROUND + 1) * (1 if up else -1)), noted[key], (0, 1 if up else -1))
 
 
-def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool) -> SheetBuilder:
+def _formboard(h: Mapping[str, Any], layout: Mapping[str, Any], scaled: bool, *, wired: Sequence[Mapping[str, Any]] | None = None) -> SheetBuilder:
     places = _to_scale(h, layout) if scaled else _places(layout, h)
     xs, ys = [p.at[0] for p in places.values()] or [0.0], [p.at[1] for p in places.values()] or [0.0]
     span = max(max(xs) - min(xs), 1.0), max(max(ys) - min(ys), 1.0)
-    notes = _notes(h, scaled)
+    notes = _notes(h, scaled, wired=wired)
     for size in ("A3", "A2", "A1"):
         body = body_rect(size)
         # To scale, short bundles need the whole sheet for their words; symbols keep their size.
@@ -650,7 +679,7 @@ def _inner_table(h: Mapping[str, Any]) -> list[Table]:
     return [_table("INSIDE THE HARNESS", (("ITEM", 14), ("KIND", 20), ("VALUE", 24), ("PART", 34), ("WIRES", 60), ("COVERING", 40)), rows)] if rows else []
 
 
-def _wire_table(h: Mapping[str, Any]) -> Table:
+def _wire_table(h: Mapping[str, Any], *, wired: Sequence[Mapping[str, Any]] | None = None) -> Table:
     def end(row: Mapping[str, Any], side: str) -> str:
         return " ".join(filter(None, (row[side], row[f"{side}_connector"])))
 
@@ -659,7 +688,7 @@ def _wire_table(h: Mapping[str, Any]) -> Table:
         (r["wire"], r["signal"], end(r, "from"), r["from_pin"], end(r, "to"), r["to_pin"], r["awg"], r["mm2"], _color(r),
          " ".join(filter(None, (r["cable"], r["core"], r["twist"]))), " / ".join(r["markers"]) or r["label"], r["part"] or r["comes_with"] and f"With {r['comes_with']}",
          (number(r["cut_length_mm"]) or "Unknown") + ("*" if r["not_in_catalog"] else ""), r["length_source"] if r["cut_length_mm"] is not None else "", r["note"])
-        for r in outputs.wire_rows(h)])
+        for r in (outputs.wire_rows(h) if wired is None else wired)])
 
 
 def _length_source(bundle: Mapping[str, Any]) -> str:
@@ -748,16 +777,19 @@ def _finish(builder: SheetBuilder, index: int, count: int, h: Mapping[str, Any],
     return replace(sheet, elements=(*shell, *sheet.elements))
 
 
-def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None) -> list[Sheet]:
+def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None,
+           *, wired: Sequence[Mapping[str, Any]] | None = None) -> list[Sheet]:
     """``picture`` reads one of the system's pictures by its name; without it none is printed."""
     h = {**h, "designator": h["id"].upper()}
-    tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_mating_table(h), *_bom_table(h)]
-    drawn = [_formboard(h, layout, scaled), *_note_sheets(h, picture), *_table_sheets(tables, h["name"])]
+    rows = outputs.wire_rows(h) if wired is None else wired
+    tables = [*_connector_tables(h), *_inner_table(h), *([_wire_table(h, wired=rows)] if h["wires"] else []), *_cable_table(h), *_bundle_table(h), *_mating_table(h), *_bom_table(h)]
+    drawn = [_formboard(h, layout, scaled, wired=rows), *_note_sheets(h, picture), *_table_sheets(tables, h["name"])]
     return [_finish(builder, i, len(drawn), h, title) for i, builder in enumerate(drawn, 1)]
 
 
-def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None) -> bytes:
-    return render_pdf_pages(sheets(h, layout, title, scaled, picture))
+def pdf(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, scaled: bool = False, picture: Callable[[str], bytes] | None = None,
+        *, wired: Sequence[Mapping[str, Any]] | None = None) -> bytes:
+    return render_pdf_pages(sheets(h, layout, title, scaled, picture, wired=wired))
 
 
 __all__ = ["Title", "draw_harness", "pdf", "sheets"]

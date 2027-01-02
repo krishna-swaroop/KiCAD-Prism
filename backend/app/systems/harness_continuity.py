@@ -210,9 +210,16 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
         return f"{listed}, in series" if len(run.parts) > 1 else listed
 
     runs = _between(nets, checks["parts"], anode)
+    by_pair: dict[frozenset[int], list[Run]] = {}
+    by_net: dict[int, list[Run]] = {}
+    for run in runs:
+        by_pair.setdefault(frozenset((run.way[0], run.way[-1])), []).append(run)
+        by_net.setdefault(run.way[0], []).append(run)
+        if run.way[-1] != run.way[0]:
+            by_net.setdefault(run.way[-1], []).append(run)
     for run in runs:
         near, far = run.way[0], run.way[-1]
-        beside = [" and ".join(map(part, other.parts)) for other in runs if {other.way[0], other.way[-1]} == {near, far} and other != run]
+        beside = [" and ".join(map(part, other.parts)) for other in by_pair[frozenset((near, far))] if other != run]
         kinds = {nodes[p]["kind"] for p in run.parts}
         out.append({"check": PART, "type": None if run.blocked else kinds.pop().capitalize() if len(run.parts) == 1 else "Several parts", "signal": signal(nets[near]), **probe(nets[near]["points"][0], "from"), **probe(nets[far]["points"][0], "to"),
                     "expect": f"{reads(run)}, with {', '.join(beside)} across it" if beside else reads(run),
@@ -220,7 +227,7 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
     reached = [i for i, net in enumerate(nets) if net["points"]]
     if len(reached) > 1:
         for i in reached:
-            through = ", ".join(" and ".join(map(part, run.parts)) for run in runs if i in (run.way[0], run.way[-1]))
+            through = ", ".join(" and ".join(map(part, run.parts)) for run in by_net.get(i, ()))
             out.append({"check": OPEN, "signal": signal(nets[i]), **probe(nets[i]["points"][0], "from"), "to": "Every other net",
                         "expect": f"Open, but for {through}" if through else "Open", "wires": [called[w] for w in nets[i]["wires"]]})
     for end in h["ends"]:
@@ -231,13 +238,14 @@ def rows(h: Mapping[str, Any]) -> list[Row]:
     return [{"number": n, **row} for n, row in enumerate(out, 1)]
 
 
-def tester_rows(h: Mapping[str, Any]) -> list[Row]:
+def tester_rows(h: Mapping[str, Any], *, found: list[Row] | None = None) -> list[Row]:
     """What joins and through which part, from pin to pin: splices are inside, where no tester reaches. A diode conducts
     from ``from`` to ``to``; what diodes keep open either way is left out."""
-    found = [row for row in ({"type": "Wire", **row} for row in rows(h) if row["check"] in (JOINED, PART)) if row["type"]]
-    if any(masking.HIDDEN in (row["from_pin"], row["to_pin"]) for row in found):
+    source = rows(h) if found is None else found
+    kept = [row for row in ({"type": "Wire", **row} for row in source if row["check"] in (JOINED, PART)) if row["type"]]
+    if any(masking.HIDDEN in (row["from_pin"], row["to_pin"]) for row in kept):
         raise PinsHidden()
-    return found
+    return kept
 
 
 def _table(title: str, columns: tuple[tuple[str, str, float], ...], found: list[Row]) -> Table:
@@ -252,8 +260,8 @@ def _table(title: str, columns: tuple[tuple[str, str, float], ...], found: list[
                  rows=tuple(tuple(drawing._text(cell(row, key)) for _, key, _ in columns) for row in found), max_cell_lines=40, row_height=5.4)
 
 
-def tables(h: Mapping[str, Any]) -> list[Table]:
-    found = rows(h)
+def tables(h: Mapping[str, Any], *, found: list[Row] | None = None) -> list[Table]:
+    items = rows(h) if found is None else found
     number, signal, read, ok = ("NO", "number", 10.0), ("SIGNAL", "signal", 38.0), ("READING", "", 20.0), ("OK", "", 9.0)
     start = (("FROM", "from", 34.0), ("PIN", "from_pin", 19.0))
     end = (("TO", "to", 34.0), ("PIN", "to_pin", 19.0))
@@ -264,17 +272,17 @@ def tables(h: Mapping[str, Any]) -> list[Table]:
         (EMPTY, "EMPTY PINS: OPEN TO EVERY NET", (number, ("CONNECTOR", "from", 38.0), ("PINS", "from_pin", 106.0), read, ok)),
     )
     signed = _table("TEST RECORD: HARNESS UNPLUGGED AT EVERY END", (("SERIAL NUMBER", "", 45.0), ("INSTRUMENT", "", 52.0), ("TESTED BY", "", 52.0), ("DATE", "", 34.0)), [{}])
-    return [signed, *(_table(title, columns, picked) for check, title, columns in shapes if (picked := [r for r in found if r["check"] == check]))]
+    return [signed, *(_table(title, columns, picked) for check, title, columns in shapes if (picked := [r for r in items if r["check"] == check]))]
 
 
-def sheets(h: Mapping[str, Any], title: drawing.Title) -> list[Any]:
+def sheets(h: Mapping[str, Any], title: drawing.Title, *, found: list[Row] | None = None) -> list[Any]:
     h = {**h, "designator": h["id"].upper()}
-    drawn = drawing._table_sheets(tables(h), h["name"])
+    drawn = drawing._table_sheets(tables(h, found=found), h["name"])
     return [drawing._finish(builder, i, len(drawn), h, title) for i, builder in enumerate(drawn, 1)]
 
 
-def pdf(h: Mapping[str, Any], title: drawing.Title) -> bytes:
-    return render_pdf_pages(sheets(h, title))
+def pdf(h: Mapping[str, Any], title: drawing.Title, *, found: list[Row] | None = None) -> bytes:
+    return render_pdf_pages(sheets(h, title, found=found))
 
 
 __all__ = ["COLUMNS", "NoChecks", "NothingToCheck", "PinsHidden", "TESTER_COLUMNS", "pdf", "rows", "sheets", "tables", "tester_rows"]
