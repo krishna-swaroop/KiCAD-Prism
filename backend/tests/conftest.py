@@ -42,6 +42,17 @@ if _WORKER:
     _worker_databases(_WORKER)
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item):
+    """A job pins the KiCad library folders for its whole process. Here the next test shares that process, and would
+    read the last one's folders."""
+    import sys
+
+    libraries = sys.modules.get("app.services.kicad_libraries")
+    if libraries is not None:
+        libraries.unpin()
+
+
 # ---------------------------------------------------------------------------
 # CI shards (``--shard k/n``): whole test modules, balanced by their recorded duration.
 
