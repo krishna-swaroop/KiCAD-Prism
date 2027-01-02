@@ -113,6 +113,8 @@ Join two connectors.
 | `b` | Yes | An [`end`](#end). |
 | `mapping` |  | Which pins join: a [`mapping`](#mapping). Without one, a mate joins by its connectors' geometry and a link joins nothing yet. |
 | `through` |  | For a link: a list of [`through`](#through), from its `a` end. |
+| `faces` |  | For a mate: the sides of its stack-through connectors it takes, a [`faces`](#faces). Left out, Prism takes the free ones. |
+| `gapMm` |  | For a mate: the space between its two boards. Left out, they are drawn 10 mm apart. |
 | `testOnly` |  | For a link: `true` when it is only there for testing. |
 
 ```json
@@ -142,6 +144,32 @@ Set which pins a mate or link joins. It replaces the whole map.
 
 ```json
 {"op": "set-mapping", "id": "l1", "mapping": {"1": "1", "2": "2", "3": "3", "4": "4"}}
+```
+
+### set-mate
+
+Set the sides a mate takes, or the space between its boards. What is left out stays.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `id` | Yes | The mate. |
+| `faces` |  | A [`faces`](#faces). `null` lets Prism take the free ones. |
+| `gapMm` |  | From 0 to 1000. `null` goes back to 10. |
+
+```json
+{"op": "set-mate", "id": "m1", "faces": {"a": "top", "b": "bottom"}, "gapMm": 15.24}
+```
+
+### set-stack-through
+
+Say that connectors take a board on each side, with their pins going straight through. For those neither the catalog nor KiCad says so of.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `items` | Yes | `occurrence/connector` to `true` or `false`. |
+
+```json
+{"op": "set-stack-through", "items": {"carrier/J1": true}}
 ```
 
 ### set-link
@@ -721,6 +749,15 @@ A connector of the system.
 | `occ` | Yes | The occurrence. |
 | `conn` | Yes | Its connector, such as `J4`. |
 | `subport` |  | Only the pins of this sub-port. A mate takes none. |
+
+### faces
+
+The sides a mate takes where its connectors are stack-through. A top plugs into a bottom.
+
+| Field | Required | What it is |
+| --- | --- | --- |
+| `a` |  | `top` or `bottom`, for the `a` end. |
+| `b` |  | The same for the `b` end. |
 
 ### mapping
 

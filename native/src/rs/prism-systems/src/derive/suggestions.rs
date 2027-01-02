@@ -106,7 +106,10 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                 .iter()
                 .map(move |conn| Free { occ, conn })
         })
-        .filter(|f| !used.contains(&(f.occ, f.conn.name.as_str())) && !cable(cx, f.conn))
+        .filter(|f| {
+            !used.contains(&(f.occ, f.conn.name.as_str()))
+                && cx.mount(f.occ, f.conn).as_deref() != Some("cable")
+        })
         .collect();
     let dismissed: HashSet<&str> = cx
         .document
@@ -154,16 +157,6 @@ fn end(f: &Free<'_>) -> End {
         conn: f.conn.name.clone(),
         subport: None,
     }
-}
-
-/// The connector's mount, its own else its part's, is `cable`.
-fn cable(cx: &Context<'_>, conn: &Connector) -> bool {
-    let mount = conn
-        .mount
-        .clone()
-        .filter(|m| !m.is_empty())
-        .or_else(|| cx.part(conn).and_then(|p| p.mount.clone()));
-    mount.as_deref() == Some("cable")
 }
 
 /// Why the two connectors mate, and whether the pair data is complete; None when they do not.

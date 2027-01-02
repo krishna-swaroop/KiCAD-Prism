@@ -167,7 +167,9 @@ export function PinMap({ connection, names, canEdit, onMap, onTrace }: {
   const shown = tab ?? (connection.pins.length || !loose ? "joined" : "free");
   const lines = rows.map(({ a, b }) => {
     const [near, far] = [label(a), label(b)];
-    return { id: a.number, whole: [a, b].map((p) => (unconnected(p) ? "" : spelt(p.net ?? ""))).join(" → "), net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
+    // Units have no nets to tell their pins apart by; then the names do, else the numbers.
+    const nets = [a, b].map((p) => (unconnected(p) ? "" : spelt(p.net ?? "")));
+    return { id: a.number, whole: nets.some(Boolean) ? nets.join(" → ") : near || far ? undefined : a.number, net: near && far && near.toLowerCase() !== far.toLowerCase() ? `${near} → ${far}` : near || far, look: "", stops: [{ pin: a.number }, { pin: b.number }] };
   });
 
   return (

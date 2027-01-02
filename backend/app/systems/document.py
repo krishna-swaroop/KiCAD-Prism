@@ -1,7 +1,7 @@
 """The ``prism.system.v5`` document: a system's authored decisions.
 
 It holds occurrences and their pinned sources, mates and links, sub-ports,
-exports, harnesses, patch connectors, connector savers, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
+exports, harnesses, patch connectors, connector savers, connectors marked stack-through, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
 Everything else is derived on read. The ops that edit it are applied by the
 engine (``native/src/rs/prism-systems/src/ops.rs``), all or nothing.
 """

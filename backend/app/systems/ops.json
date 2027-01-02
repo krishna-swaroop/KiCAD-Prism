@@ -46,6 +46,8 @@
     {"name": "b", "required": true, "description": "An `end`.", "shapes": ["end"]},
     {"name": "mapping", "required": false, "description": "Which pins join: a `mapping`. Without one, a mate joins by its connectors' geometry and a link joins nothing yet.", "shapes": ["mapping"]},
     {"name": "through", "required": false, "description": "For a link: a list of `through`, from its `a` end.", "shapes": ["through"]},
+    {"name": "faces", "required": false, "description": "For a mate: the sides of its stack-through connectors it takes, a `faces`. Left out, Prism takes the free ones.", "shapes": ["faces"]},
+    {"name": "gapMm", "required": false, "description": "For a mate: the space between its two boards. Left out, they are drawn 10 mm apart."},
     {"name": "testOnly", "required": false, "description": "For a link: `true` when it is only there for testing."}],
    "example": {"op": "connect", "id": "l3", "kind": "link", "a": {"occ": "carrier", "conn": "J6"}, "b": {"occ": "fan", "conn": "J2"}, "mapping": {"1": "1", "2": "2"}}},
   {"op": "disconnect", "group": "Mates and links", "description": "Remove a mate or link. Refused while a harness carries it.",
@@ -57,6 +59,16 @@
     {"name": "id", "required": true, "description": "The connection."},
     {"name": "mapping", "required": false, "description": "A `mapping`. `null` or left out clears it.", "shapes": ["mapping"]}],
    "example": {"op": "set-mapping", "id": "l1", "mapping": {"1": "1", "2": "2", "3": "3", "4": "4"}}},
+  {"op": "set-mate", "group": "Mates and links", "description": "Set the sides a mate takes, or the space between its boards. What is left out stays.",
+   "fields": [
+    {"name": "id", "required": true, "description": "The mate."},
+    {"name": "faces", "required": false, "description": "A `faces`. `null` lets Prism take the free ones.", "shapes": ["faces"]},
+    {"name": "gapMm", "required": false, "description": "From 0 to 1000. `null` goes back to 10."}],
+   "example": {"op": "set-mate", "id": "m1", "faces": {"a": "top", "b": "bottom"}, "gapMm": 15.24}},
+  {"op": "set-stack-through", "group": "Mates and links", "description": "Say that connectors take a board on each side, with their pins going straight through. For those neither the catalog nor KiCad says so of.",
+   "fields": [
+    {"name": "items", "required": true, "description": "`occurrence/connector` to `true` or `false`."}],
+   "example": {"op": "set-stack-through", "items": {"carrier/J1": true}}},
   {"op": "set-link", "group": "Mates and links", "description": "Mark a link as for testing only, or not.",
    "fields": [
     {"name": "id", "required": true, "description": "The link."},
@@ -289,6 +301,10 @@
     {"name": "occ", "required": true, "description": "The occurrence."},
     {"name": "conn", "required": true, "description": "Its connector, such as `J4`."},
     {"name": "subport", "required": false, "description": "Only the pins of this sub-port. A mate takes none."}]},
+  {"name": "faces", "description": "The sides a mate takes where its connectors are stack-through. A top plugs into a bottom.",
+   "fields": [
+    {"name": "a", "required": false, "description": "`top` or `bottom`, for the `a` end."},
+    {"name": "b", "required": false, "description": "The same for the `b` end."}]},
   {"name": "mapping", "description": "A map of the `a` end's pin numbers to the `b` end's, such as `{\"1\": \"3\"}`, or the text `by-number`. To join no pins, `{\"kind\": \"pin-map\", \"pinMap\": {}}`.",
    "fields": []},
   {"name": "connector", "description": "A connector of a device that is not in the catalog.",

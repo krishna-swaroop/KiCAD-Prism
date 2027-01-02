@@ -8,13 +8,14 @@ import { useServerState } from "@/lib/server-state";
 import { formatDate } from "@/lib/format-date";
 
 import {
-  connectionName, connectorKey, listRevisions, nextId, usedIds, when,
-  type ConnectionEnd, type Op, type Stretch, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnector, type ViewOccurrence,
+  STACK_THROUGH, connectionName, connectorKey, listRevisions, nextId, usedIds, when,
+  type ConnectionEnd, type Face, type Op, type Stretch, type SystemDocument, type SystemRecord, type SystemView, type TraceStart, type ViewConnection, type ViewConnector, type ViewOccurrence,
 } from "./api";
 import { CommitField } from "./commit-field";
 import { ConnectorPins, PinMap } from "./pin-map";
 import { Figure, Progress, Way, type Leg, type Stop } from "./rail-figures";
 import { Between, Fact, Folded, Head, Issues, Item, Row, Section, Title, type PanelType } from "./rail-parts";
+import { ChoiceField, NumberField } from "./harness/fields";
 import { pinText } from "./harness/model";
 import { freeStretches } from "./harness/stretches";
 import { AssemblyFact, SectionField, SectionList, SectionPanel, TypedConnectors } from "./section-rail";
@@ -75,7 +76,17 @@ const UNREAD: Record<string, string> = { pending: "is being read", failed: "cann
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /** The name of the pins a connection ends on, which is a sub-port's where it has one. */
 const endKey = (end: ConnectionEnd) => end.subport ?? connectorKey(end.occ, end.conn);
-const joined = (view: SystemView, occ: string, conn: string) => new Map(view.connections.flatMap((c) => (["a", "b"] as const).flatMap((side) => (c[side].occ === occ && c[side].conn === conn ? c.pins.map((p) => [p[side].number, connectionName(c.id)] as const) : []))));
+const joined = (view: SystemView, occ: string, conn: string) => {
+  const on = new Map<string, string>();
+  for (const c of view.connections) {
+    for (const side of ["a", "b"] as const) {
+      if (c[side].occ !== occ || c[side].conn !== conn) continue;
+      // A stacked connector's pin is in the mates on both its sides.
+      for (const { [side]: pin } of c.pins) on.set(pin.number, [on.get(pin.number), connectionName(c.id)].filter(Boolean).join(", "));
+    }
+  }
+  return on;
+};
 
 const KINDS: { kind: ViewOccurrence["kind"]; title: string }[] = [{ kind: "board", title: "Boards" }, { kind: "package", title: "Packages" }, { kind: "device", title: "Devices" }];
 
@@ -230,6 +241,8 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
   const connections = view.connections.filter((c) => here(c.a) || here(c.b));
   const taken = joined(view, board.id, connector.name);
   const key = connectorKey(board.id, connector.name);
+  const stacks = connector.mount === STACK_THROUGH;
+  const marked = !!document.stackThrough?.includes(key);
   const subports = (document.subports ?? []).filter(here);
   const exported = (document.exports ?? []).filter((x) => here(x.end));
   const offered = view.subportSuggestions.filter((s) => here(s) && !subports.some((p) => p.pins.some((n) => s.pins.includes(n))));
@@ -244,8 +257,17 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
       {connections.length > 0 ? (
         <Section title="Goes to" count={connections.length}>
           {connections.map((c) => (
-            <Item key={c.id} code={connectionName(c.id)} onClick={() => onSelect(c.id)} detail={c.pins.length ? count(c.pins.length, "pin") : "No pins"}><span className="text-foreground">{endName(document, here(c.a) ? c.b : c.a)}</span></Item>
+            <Item key={c.id} code={connectionName(c.id)} onClick={() => onSelect(c.id)} detail={[here(c.a) ? c.faces?.a : c.faces?.b, c.pins.length ? count(c.pins.length, "pin") : "no pins"].filter(Boolean).join(" · ").replace(/^./, (first) => first.toUpperCase())}><span className="text-foreground">{endName(document, here(c.a) ? c.b : c.a)}</span></Item>
           ))}
+        </Section>
+      ) : null}
+      {board.kind !== "package" && connector.mount !== "cable" ? (
+        <Section title="Settings">
+          <Row label="Stack-through">
+            <Switch aria-label="Stack-through" checked={stacks} disabled={!canEdit || (stacks && !marked)}
+              onCheckedChange={(on) => onApply([{ op: "set-stack-through", items: { [key]: on } }])} />
+            {stacks && !marked ? <span className="text-muted-foreground">Set in the catalog or KiCad</span> : null}
+          </Row>
         </Section>
       ) : null}
       {subports.length > 0 ? (
@@ -278,7 +300,7 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
 }
 
 const BASIS: Record<string, string> = {
-  geometry: "Position", "pin-map": "Catalog", system: "Hand",
+  geometry: "Position", "by-number": "Pin number", "pin-map": "Catalog", system: "Hand",
 };
 
 /** Puts links no harness has yet in one: a new one, or one that already ends on their connectors. */
@@ -295,6 +317,31 @@ function HarnessButtons({ document, free, without = [], onApply, onOpenHarness, 
         </Button>
       ))}
       <Button size="xs" variant="outline" onClick={() => onNewHarness(free)}><Plus /> {free.length > 1 ? `Create from ${free.length} links` : "Create harness"}</Button>
+    </>
+  );
+}
+
+const SIDES: Record<Face, string> = { top: "Top", bottom: "Bottom" };
+const across = (face: Face): Face => (face === "top" ? "bottom" : "top");
+
+/** The sides of its stack-through connectors a mate takes, and how far apart its boards are. */
+function MateSettings({ connection: { id, a, b, faces, gapMm }, names, view, canEdit, onApply }: { connection: ViewConnection; names: { a: string; b: string }; view: SystemView; canEdit: boolean; onApply: (ops: Op[]) => void }) {
+  const board = (end: ConnectionEnd) => view.occurrences.find((o) => o.id === end.occ);
+  const ends = { a, b };
+  const stacks = (["a", "b"] as const).filter((side) => board(ends[side])?.connectors.find((c) => c.name === ends[side].conn)?.mount === STACK_THROUGH);
+  // A top plugs into a bottom, so both ends turn over together.
+  const turned = (side: "a" | "b", face: Face) => Object.fromEntries(stacks.map((s) => [s, s === side ? face : across(face)]));
+  const taken = (side: "a" | "b", face: Face) => view.connections.some((c) => c.id !== id && c.kind === "mate" && (["a", "b"] as const).some((s) => endKey(c[s]) === endKey(ends[side]) && c.faces?.[s] === face));
+  const canTurn = (side: "a" | "b") => { const now = faces?.[side]; return !now || Object.entries(turned(side, across(now))).every(([s, face]) => !taken(s as "a" | "b", face)); };
+  return (
+    <>
+      {stacks.map((side) => (
+        <ChoiceField key={side} label={names[side]} value={faces?.[side] ?? ("" as Face)} choices={SIDES} disabled={!canEdit || !canTurn(side)}
+          onSave={(face) => onApply([{ op: "set-mate", id, faces: turned(side, face) }])} />
+      ))}
+      {board(a)?.kind === "board" && board(b)?.kind === "board" ? (
+        <NumberField label="Board gap" unit="mm" max={1000} inherited="10" value={gapMm} disabled={!canEdit} onSave={(gap) => onApply([{ op: "set-mate", id, gapMm: gap }])} />
+      ) : null}
     </>
   );
 }
@@ -343,6 +390,7 @@ function ConnectionPanel(props: RailProps & { id: string }) {
         </Section>
       )}
       <Section title="Settings">
+        {mate ? <MateSettings connection={connection} names={names} view={view} canEdit={canEdit} onApply={onApply} /> : null}
         {mate ? (
           <Fact label="Pins joined by">
             {connection.basis ? BASIS[connection.basis] ?? connection.basis : "—"}

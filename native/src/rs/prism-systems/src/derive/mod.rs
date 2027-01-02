@@ -18,6 +18,7 @@ mod parts;
 mod patches;
 mod place;
 mod seat;
+pub(crate) mod stack;
 mod subports;
 pub mod suggestions;
 
@@ -499,7 +500,7 @@ fn occurrence(
         connectors: source
             .connectors
             .iter()
-            .map(|c| public(c, cx.part(c)))
+            .map(|c| public(c, cx.part(c), cx.mount(id, c)))
             .collect(),
     }
 }
@@ -525,7 +526,7 @@ pub(crate) fn change_fields(pinned: &Source, candidate: &Source) -> (&'static st
     }
 }
 
-fn public(connector: &Connector, part: Option<&Part>) -> ConnectorOut {
+fn public(connector: &Connector, part: Option<&Part>, mount: Option<String>) -> ConnectorOut {
     ConnectorOut {
         name: connector.name.clone(),
         mpn: connector.mpn.clone().filter(|m| !m.is_empty()),
@@ -535,11 +536,7 @@ fn public(connector: &Connector, part: Option<&Part>) -> ConnectorOut {
             name: p.name.clone(),
             manufacturer: p.manufacturer.clone(),
         }),
-        mount: connector
-            .mount
-            .clone()
-            .filter(|m| !m.is_empty())
-            .or_else(|| part.and_then(|p| p.mount.clone())),
+        mount,
         has_datum: datum(connector, part).is_some(),
         pin_count: connector.pins.len(),
         pins: connector.pins.iter().map(Into::into).collect(),

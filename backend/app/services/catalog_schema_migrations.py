@@ -38,7 +38,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from app.services.catalog import system_builder_migration
+from app.services.catalog import connector_datum, system_builder_migration
 from app.services.catalog.harness_fields import FIRST_ROLES, GROUP as HARNESS_GROUP, HARNESS_FIELDS, ROLES, SECOND_ROLES, THIRD_ROLES
 from app.services.catalog.metadata_schema import CatalogMetadataSchema
 from app.services.catalog.normalization import utc_now_iso
@@ -822,6 +822,16 @@ def _harness_bought_roles(conn: Any) -> None:
     )
 
 
+def _stack_through_mount(conn: Any) -> None:
+    """Let a connector be stack-through, unless someone changed the list of mounts."""
+    conn.execute(
+        "UPDATE catalog_field_definitions SET enum_values_json = %s, updated_at = %s "
+        "WHERE id = 'builtin:connector_mount' AND enum_values_json = %s",
+        # A new database has it from migration 26.
+        (json.dumps(list(connector_datum.MOUNTS)), utc_now_iso(), json.dumps(list(connector_datum.FIRST_MOUNTS))),
+    )
+
+
 def _pinout_in_revisions(conn: Any) -> None:
     """A pinout is in a revision's ``interface_json`` now. The columns of migration 31 go, unless a database of the time has one in them."""
     kept = conn.execute("SELECT component_id FROM catalog_harness_parts WHERE pinout IS NOT NULL").fetchall()
@@ -868,6 +878,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (31, "harness_pinout", _harness_pinout),
     (32, "harness_bought_roles", _harness_bought_roles),
     (33, "pinout_in_revisions", _pinout_in_revisions),
+    (34, "stack_through_mount", _stack_through_mount),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

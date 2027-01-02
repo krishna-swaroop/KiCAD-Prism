@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 
 import { BoxMark } from "./box-mark";
 import {
-  connectorKey, snap, type ConnectionEnd, type ConnectionKind, type ItemLayout, type Stretch, type SystemDocument, type SystemView,
+  STACK_THROUGH, connectorKey, snap, type ConnectionEnd, type ConnectionKind, type ItemLayout, type Stretch, type SystemDocument, type SystemView,
 } from "./api";
 import { focusSoon } from "./focus";
 import { freeStretches, isCarried } from "./harness/stretches";
@@ -172,9 +172,11 @@ export function SystemSheet(props: SystemSheetProps) {
     ? endsOf(geometry).filter((e) => refusal(drawKind, e, draft?.from ?? null, rules) === null).map((e) => ({ id: endKey(e), at: e.end }))
     : [];
 
-  /** A pair the engine suggests as a mate is one; anything else drawn by hand is a link. */
+  /** A pair the engine suggests as a mate is one, as are two stack-through connectors; anything else drawn by hand is a link. */
   const kindOf = (a: ConnectionEnd, b: ConnectionEnd): ConnectionKind => {
     const is = (e: ConnectionEnd, f: ConnectionEnd) => e.occ === f.occ && e.conn === f.conn && !f.subport;
+    const stacks = (e: ConnectionEnd) => !e.subport && view.occurrences.find((o) => o.id === e.occ)?.connectors.find((c) => c.name === e.conn)?.mount === STACK_THROUGH;
+    if (stacks(a) && stacks(b)) return "mate";
     return view.suggestions.some((s) => (is(s.a, a) && is(s.b, b)) || (is(s.a, b) && is(s.b, a))) ? "mate" : "link";
   };
 

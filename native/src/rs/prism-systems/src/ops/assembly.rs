@@ -240,6 +240,11 @@ pub(super) fn set_connectors(b: &mut Batch<'_>, op: &Op) -> Step {
     if let Some(lost) = named.iter().find(|n| !list.iter().any(|c| c.name == **n)) {
         return Err(reject("in-use", format!("{lost} is in use")));
     }
+    let own = format!("{}/", b.doc.occurrences[at].id);
+    b.doc.stack_through.retain(|key| {
+        let conn = key.strip_prefix(&own);
+        conn.is_none_or(|conn| list.iter().any(|c| c.name == conn))
+    });
     b.doc.occurrences[at].connectors = Some(list);
     Ok(())
 }

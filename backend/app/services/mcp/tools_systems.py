@@ -367,16 +367,22 @@ def _harness(out: Output, harness: dict[str, Any]) -> None:
          items(b.get("items") or [])] for b in harness.get("bom") or []])
 
 
+def _faces(connection: dict[str, Any]) -> str | None:
+    """The sides a mate takes of its stack-through connectors: ``top:bottom``, with nothing for an ordinary one."""
+    faces = connection.get("faces") or {}
+    return f"{faces.get('a') or ''}:{faces.get('b') or ''}" if faces else None
+
+
 def _view(arguments: dict[str, Any], view: dict[str, Any]) -> Output:
     out = Output(more="get_system_view(occurrence= / connection= / harness= / net= / severity=)")
     out.scalars({"etag": view.get("etag"), "status": view.get("status"), "retry_after_s": view.get("retryAfterSeconds")})
     out.table("occurrences", ["id", "name", "kind", "status", "connectors"], [
         [o.get("id"), o.get("name"), o.get("kind"), o.get("status"), items(c.get("name") for c in o.get("connectors") or [])]
         for o in view.get("occurrences") or []])
-    out.table("connections", ["id", "kind", "a", "b", "status", "basis", "pins", "wired", "through", "test", "unpaired"], [
+    out.table("connections", ["id", "kind", "a", "b", "status", "basis", "pins", "wired", "through", "test", "unpaired", "faces", "gap_mm"], [
         [c.get("id"), c.get("kind"), _end(c.get("a")), _end(c.get("b")), c.get("status"), c.get("basis"),
          len(c.get("pins") or []), c.get("wired") if c.get("kind") == "link" else None,
-         items(f"{t['patch']}:{t['half']}" for t in c.get("through") or []), 1 if c.get("testOnly") else None, len(c.get("unpaired") or []) or None] for c in view.get("connections") or []])
+         items(f"{t['patch']}:{t['half']}" for t in c.get("through") or []), 1 if c.get("testOnly") else None, len(c.get("unpaired") or []) or None, _faces(c), c.get("gapMm")] for c in view.get("connections") or []])
     if arguments.get("connection"):
         out.table("pins", ["connection", "a", "a_net", "b", "b_net", "net"], [
             [c.get("id"), p["a"].get("number"), p["a"].get("net"), p["b"].get("number"), p["b"].get("net"), p.get("net")]

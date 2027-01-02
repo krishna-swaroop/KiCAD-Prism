@@ -38,6 +38,8 @@ fn system() -> Document {
           "a": { "occ": "carrier", "conn": "J4" }, "b": { "occ": "fan", "conn": "J1" } },
         { "op": "connect", "id": "l2", "kind": "link", "mapping": "by-number",
           "a": { "occ": "carrier", "conn": "J9" }, "b": { "occ": "module", "conn": "J9" } },
+        { "op": "connect", "id": "m1", "kind": "mate",
+          "a": { "occ": "carrier", "conn": "J1" }, "b": { "occ": "module", "conn": "J1" } },
         { "op": "add-body", "id": "cover", "name": "Cover", "model": key },
         { "op": "add-section", "id": "deck", "name": "Deck" },
         { "op": "add-patch", "id": "pc1", "name": "Panel", "pinCount": 9 },
@@ -165,6 +167,10 @@ fn a_shape_has_the_fields_the_engine_reads() {
         (
             "spot",
             device(json!({ "name": "J1", "pinCount": 1, "at": { "zz": 1 } })),
+        ),
+        (
+            "faces",
+            json!([{ "op": "set-mate", "id": "m1", "faces": { "zz": 1 } }]),
         ),
         (
             "through",

@@ -7,7 +7,7 @@
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
 import { patchedLinks } from "../harness/patch";
-import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type SystemDocument, type SystemView, type ViewConnection, type ViewOccurrence } from "../api";
+import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { routeAll, type Box } from "./router";
 
@@ -42,6 +42,8 @@ export interface SheetPin {
   name: string;
   number: string;
   mount: string | null;
+  /** The side of a stack-through connector a mate takes: with a mate on each, it is drawn once for each. */
+  face?: Face;
 }
 
 export interface SheetItem {
@@ -140,9 +142,12 @@ function origin(document: SystemDocument, id: string, index: number): Point {
  * number, odd right and even left. Its side depends on no other connector, so connecting,
  * adding or removing one never moves another across.
  */
-function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLinkByEnd: Map<string, ViewConnection>): Map<string, Side> {
+function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLinkByEnd: Map<string, ViewConnection>, stacked: Stacked): Map<string, Side> {
   const out = new Map<string, Side>();
   const here = centres.get(occurrence.id) ?? 0;
+  for (const connector of occurrence.connectors) {
+    for (const { face, other } of stacked.get(connectorKey(occurrence.id, connector.name)) ?? []) out.set(`${connector.name}\u0000${face}`, (centres.get(other) ?? here) >= here ? "right" : "left");
+  }
   for (const connector of occurrence.connectors) {
     const link = firstLinkByEnd.get(connectorKey(occurrence.id, connector.name));
     if (link) {
@@ -155,39 +160,65 @@ function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLi
   return out;
 }
 
-function widthOf(occurrence: ViewOccurrence, side: Map<string, Side>): number {
-  const longest = (wanted: Side) => {
-    let most = 0;
-    for (const c of occurrence.connectors) if (side.get(c.name) === wanted) most = Math.max(most, c.name.length);
-    return most;
-  };
+/** The mates on each stack-through connector, in order: the side each takes, and the block it goes to. */
+type Stacked = Map<string, { face: Face; other: string }[]>;
+
+function stackedMates(connections: ViewConnection[]): Stacked {
+  const out: Stacked = new Map();
+  for (const { a, b, kind, faces } of connections) {
+    if (kind !== "mate") continue;
+    for (const [end, face, other] of [[a, faces?.a, b.occ], [b, faces?.b, a.occ]] as const) {
+      if (!face) continue;
+      const key = connectorKey(end.occ, end.conn);
+      const on = out.get(key) ?? [];
+      if (!on.some((m) => m.face === face)) out.set(key, [...on, { face, other }]);
+    }
+  }
+  return out;
+}
+
+/** A connector's row in its block: one, or one for each side of a stacked one. */
+interface PinRow { connector: ViewConnector; name: string; side: Side; face?: Face; /** The second row, with nothing hung under it. */ extra?: boolean }
+
+function pinRows(occurrence: ViewOccurrence, side: Map<string, Side>, stacked: Stacked): PinRow[] {
+  return occurrence.connectors.flatMap((connector): PinRow[] => {
+    const { name } = connector;
+    const on = stacked.get(connectorKey(occurrence.id, name)) ?? [];
+    if (!on.length) return [{ connector, name, side: side.get(name)! }];
+    return on.map(({ face }, i) => ({ connector, name: `${name} ${face}`, face, ...(i ? { side: side.get(`${name}\u0000${face}`)!, extra: true } : { side: side.get(name)! }) }));
+  });
+}
+
+function widthOf(occurrence: ViewOccurrence, rows: PinRow[]): number {
+  const longest = (wanted: Side) => rows.reduce((most, r) => (r.side === wanted ? Math.max(most, r.name.length) : most), 0);
   const pins = (longest("left") + longest("right")) * CHAR + 2 * PITCH;
   return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
 }
 
-function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
+function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, stacked: Stacked, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
   const isSheet = occurrence.kind === "package";
-  const side = given;
-  const ordered = occurrence.connectors;
-  const w = widthOf(occurrence, side);
-  const left = ordered.filter((c) => side.get(c.name) === "left");
-  const right = ordered.filter((c) => side.get(c.name) === "right");
+  // The first mate's side is the connector's own row, with what hangs under it; the other side has one more row.
+  const pinned = pinRows(occurrence, given, stacked);
+  const w = widthOf(occurrence, pinned);
+  const left = pinned.filter((r) => r.side === "left");
+  const right = pinned.filter((r) => r.side === "right");
   // A connector takes a row for itself and one per row hung under it, so its entries never cross the next pin.
-  const span = (c: ViewOccurrence["connectors"][number]) => 1 + under(c.name, c.pins);
-  const height = (list: typeof left) => list.reduce((sum, c) => sum + span(c), 0);
+  const span = ({ connector: c, extra }: PinRow) => 1 + (extra ? 0 : under(c.name, c.pins));
+  const height = (list: typeof left) => list.reduce((sum, r) => sum + span(r), 0);
   const rows = Math.max(1, height(left), height(right));
   const h = PITCH * (rows + 1);
   const pins: SheetPin[] = [];
   for (const [list, s] of [[left, "left"], [right, "right"]] as const) {
     let row = 0;
-    list.forEach((connector) => {
+    list.forEach((entry) => {
+      const { connector, name, face } = entry;
       row += 1;
       const y = at.y + PITCH * row;
-      row += span(connector) - 1;
+      row += span(entry) - 1;
       const edge = s === "left" ? at.x : at.x + w;
       const stub = isSheet ? 0 : PIN_LENGTH;
       pins.push({
-        occ: occurrence.id, conn: connector.name, side: s, name: connector.name, number: String(connector.pinCount),
+        occ: occurrence.id, conn: connector.name, side: s, name, ...(face ? { face } : {}), number: String(connector.pinCount),
         mount: connector.mount, end: { x: s === "left" ? edge - stub : edge + stub, y },
       });
     });
@@ -295,6 +326,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     if (!firstLinkByEnd.has(ka)) firstLinkByEnd.set(ka, c);
     if (!firstLinkByEnd.has(kb)) firstLinkByEnd.set(kb, c);
   }
+  const stacked = stackedMates(connections);
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
   const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
   const isOpen = (occ: string, conn: string) => (document.layout?.[occ]?.unfolded ?? []).includes(conn);
@@ -303,9 +335,11 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     const key = connectorKey(sp.occ, sp.conn);
     subportsOf.set(key, [...(subportsOf.get(key) ?? []), sp]);
   }
-  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd),
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd, stacked), stacked,
     (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn))));
-  const pins = new Map(items.flatMap((i) => i.pins.map((p) => [connectorKey(p.occ, p.conn), p] as const)));
+  const allPins = items.flatMap((i) => i.pins);
+  // A connector drawn twice goes by its first row.
+  const pins = new Map([...allPins].reverse().map((p) => [connectorKey(p.occ, p.conn), p] as const));
   const buses: SheetBus[] = [];
   const branches: SheetGroup[] = [];
   // Bodies with their name above and value below: wires keep off the text too.
@@ -327,14 +361,16 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
 
   // Wires keep off every pin, connected or not.
-  for (const pin of pins.values()) {
+  for (const pin of allPins) {
     if (pin.side === "right") walls.push({ x: pin.end.x - PIN_LENGTH, y: pin.end.y, w: PIN_LENGTH, h: 0 });
     else walls.push({ x: pin.end.x, y: pin.end.y, w: PIN_LENGTH, h: 0 });
   }
 
   /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
   const missing: SheetGeometry["missing"] = [];
-  const portOf = (end: ConnectionEnd): Port | undefined => {
+  const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
+    const own = face && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+    if (own && own !== pins.get(connectorKey(end.occ, end.conn))) return own;
     const at = attachment(end, pins, branches, hierLabels);
     if (at) return at;
     const box = items.find((i) => i.id === end.occ);
@@ -347,7 +383,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   };
 
   const placed = [
-    ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a), b: portOf(c.b) })),
+    ...connections.map((c) => ({ kind: "wire" as const, c, a: portOf(c.a, c.faces?.a), b: portOf(c.b, c.faces?.b) })),
     ...(view?.suggestions ?? []).map((c) => ({ kind: "ghost" as const, c, a: pins.get(connectorKey(c.a.occ, c.a.conn)), b: pins.get(connectorKey(c.b.occ, c.b.conn)) })),
   ].filter((p): p is typeof p & { a: Port; b: Port } => p.a != null && p.b != null);
   const routes = routeAll(placed.map((p) => [p.a, p.b]), walls, placed.map((p) => (p.kind === "wire" ? document.layout?.[p.c.id]?.route : undefined)))

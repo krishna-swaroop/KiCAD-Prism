@@ -6,7 +6,7 @@ use crate::patch::{Patch, Saver, Stretch, Through};
 use crate::pose::{Pose, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The document's schema id.
 pub const SCHEMA: &str = "prism.system.v5";
@@ -35,6 +35,10 @@ pub struct Document {
     /// Connector savers, by `occ/conn`, or by the id of the patch connector they are on.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub savers: BTreeMap<String, Saver>,
+    /// Connectors a board plugs into from either side, as `occ/conn`, that neither the catalog nor
+    /// their own symbol says so of.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub stack_through: BTreeSet<String>,
     #[serde(default)]
     pub harnesses: Vec<Harness>,
     /// Harness id → designator letters → the highest number given out, so that no number is
@@ -88,6 +92,11 @@ impl Document {
             version: VERSION,
             ..Self::default()
         }
+    }
+
+    /// Whether the system itself says the connector is stack-through.
+    pub fn marked_stack_through(&self, occ: &str, conn: &str) -> bool {
+        !self.stack_through.is_empty() && self.stack_through.contains(&format!("{occ}/{conn}"))
     }
 
     /// The harnesses that carry any of this link, in document order.
@@ -285,9 +294,51 @@ pub struct Connection {
     /// The patch connectors a link goes through, from `a` to `b`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub through: Vec<Through>,
+    /// The sides of its stack-through connectors a mate takes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces: Option<Faces>,
+    /// The space between the two boards of a mate, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
     /// A link for testing only: it does not fly.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub test_only: bool,
+}
+
+/// A side of a stack-through connector.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Face {
+    Top,
+    Bottom,
+}
+
+impl Face {
+    /// The side that plugs into this one.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::Top => Self::Bottom,
+            Self::Bottom => Self::Top,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// The side each end of a mate takes, where its connector is stack-through.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Faces {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a: Option<Face>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<Face>,
 }
 
 /// A pin mapping the system's author decided: pin number to pin number,

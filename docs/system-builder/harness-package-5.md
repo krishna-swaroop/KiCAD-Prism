@@ -1,7 +1,7 @@
 # Package 5: variants, and connectors that mate more than once
 
 Status: **variants are parked** (2027-01-02) until the harness workflow has settled. Connectors that mate
-more than once are proposed, with no code yet.
+more than once: stacking is built, several parts in one connector is proposed.
 
 It answers the last two points of issue #1520 and follows
 [the harness plan](harness-plan.md).
@@ -84,26 +84,33 @@ left-out item is not printed.
 
 ## Connectors that mate more than once
 
-A second mate on a connector is refused on the sheet, and is an error when it comes from elsewhere. That is right for most
-connectors and wrong for two kinds.
+Most connectors take one mate, and a second one is refused on the sheet. Two kinds take more.
 
 A backplane whose slots are separate connectors already works, because each slot has one mate. So
 does a board with separate connectors on its top and bottom.
 
 ### Stacking connectors (PC/104)
 
-One connector takes a board above and one below, and its pins go straight through.
+Built in H5.1. One connector takes a board above and one below, and its pins go straight through.
 
-- An end of a mate can have a `face`: `top` or `bottom`. A connector can have one mate on each face.
-- Drawing a second mate on a connector offers the free face. The first mate gets the other one. **Top** and
-  **Bottom** in the mate's side panel change it.
-- Pins join by number, top to bottom. The nets go through without new code, because it is one
-  connector with one set of pins.
-- The face says which side the other board is on in 3D, which now is a guess. A mate gets a **Board gap**. Without
-  one it is the catalog's for the pair, else 10 mm as now.
-- A wired link on a stacked connector is fine while one face is free.
-- The catalog can say that a part mates with itself, which it refuses now. Prism can then suggest the
-  mates of a whole stack.
+**Which connectors are stack-through.** A footprint does not tell one from an ordinary header, so Prism
+never guesses. It is, in order of preference:
+
+1. the catalog part's **Connector mount**, `stack-through`, so every board that uses the part has it;
+2. the KiCad symbol's `Prism.Connector` field, `stack-through`;
+3. the **Stack-through** switch on the connector, for this system only.
+
+Any other connector still takes one mate.
+
+- A mate has `faces`: the side, `top` or `bottom`, it takes at each end. A connector can have one mate on each.
+- A new mate takes the free side, and keeps it if another mate is removed. **Top** and **Bottom** in the mate's
+  side panel turn it over, where the other side is free.
+- Pins join by number when both connectors are stack-through and the catalog says nothing else. Nets
+  go through without new code, because it is one connector with one set of pins.
+- The sides say which board is above in 3D. **Board gap** sets the space between the two boards, else 10 mm as before.
+- A wired link on a stacked connector is fine while one side is free.
+- A package that uses one side of a connector and exports it offers only the other.
+- Prism does not suggest the mates of a stack: nothing says in which order the boards go.
 
 ### Several parts in one connector
 
@@ -119,7 +126,7 @@ One long connector takes two or more parts, each on some of its pins.
 
 | Id | What | Needs |
 | --- | --- | --- |
-| H5.1 | Faces, board gap, parts that mate with themselves | – |
+| H5.1 (built) | Stack-through connectors: their mark, sides and board gap | – |
 | H5.2 | Mates on sub-ports | – |
 | H5.3 (parked) | Variants in the engine: the stored form, `for_variant`, ops, checks per variant | – |
 | H5.4 (parked) | Variants on screen: picker, edit switch, differences, **Compare variants** | H5.3 |
