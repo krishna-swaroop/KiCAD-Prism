@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
 import type { ViewFinding } from "./api";
-import { Issues, shortly } from "./rail-parts";
+import { Head, Issues, Title, shortly } from "./rail-parts";
 
 afterEach(cleanup);
 const finding = (code: string, subject: string, message: string, items: string[] = []) => ({ key: `${code}:${subject}`, code, severity: "warning", message, items, accepted: null }) as ViewFinding;
@@ -20,6 +20,20 @@ it("shows two voltages joined on whatever joins them, and only there", () => {
   expect(screen.queryByText("Nothing drives it")).toBeNull();
   rerender(<Issues findings={findings} about={() => false} nets={new Set(["net:u1#GND", null])} />);
   expect(screen.queryByText("Different voltages joined")).toBeNull();
+});
+
+it("opens the rest of a long problem with a press", () => {
+  const long = `Ground meets another net: ${Array.from({ length: 30 }, (_, i) => `GND on board-${i}`).join(", ")}`;
+  render(<Issues findings={[finding("electrical.ground", "u1", long, ["h1"])]} match={{ exact: "h1" }} />);
+  expect(screen.getByText(long).className).toContain("line-clamp");
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getByText(long).className).not.toContain("line-clamp");
+});
+
+it("gives someone who may not edit a name to read, not a field", () => {
+  render(<Head type="harness" name={<Title label="Harness name" name="Fan" canEdit={false} onRename={() => {}} />} note="H1" />);
+  expect(screen.getByRole("heading", { name: "Fan" })).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
 });
 
 it("indexes exact, prefix, and net findings identically to the predicate matcher, errors first", () => {

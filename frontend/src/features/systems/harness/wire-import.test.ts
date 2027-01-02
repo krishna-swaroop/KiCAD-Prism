@@ -130,7 +130,7 @@ it("keeps what it has no word for, and does not touch a stripe it is not told of
   const rows = plan("Wire,Colour,Stripe\nW4,turquoise,\nW1,blue,\nW2,,white", view);
   expect(said(rows)).toEqual([["w4", "same", {}], ["w1", "changed", { color: "blue" }], ["w2", "changed", { stripe: "white" }]]);
   expect(rows[1].cells.color).toEqual({ text: "blue/white", was: "red/white", changed: true });
-  expect(said(plan("From,To,Stripe\nC1-5,C2-5,white"))).toEqual([[null, "refused", "A stripe needs a colour"]]);
+  expect(said(plan("From,To,Stripe\nC1-5,C2-5,white"))).toEqual([[null, "refused", "A stripe needs a color"]]);
 });
 
 it("reads a size without a unit by its numbers, and a pin without its connector as the wire's own", () => {

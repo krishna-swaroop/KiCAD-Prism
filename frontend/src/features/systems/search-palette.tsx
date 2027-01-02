@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { cn } from "@/lib/utils";
 
-interface PaletteRow<T> { key: string; name: ReactNode; detail: ReactNode; value: T; disabled?: boolean }
+interface PaletteRow<T> { key: string; name: ReactNode; detail: ReactNode; value: T; disabled?: boolean; /** In place of the group's. */ icon?: LucideIcon }
 interface PaletteGroup<T> { key: string; title?: string; icon: LucideIcon; rows: PaletteRow<T>[] }
 
 interface SearchPaletteProps<T> {
@@ -64,10 +64,10 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
         <div className="max-h-[60vh] overflow-y-auto p-2" role="listbox" aria-label={title}>
           {error ? <p className="p-2 text-sm text-destructive-text">{error}</p> : null}
           {status ? <p className="p-4 text-center text-sm text-muted-foreground">{status}</p> : null}
-          {groups.filter((g) => g.rows.length > 0).map(({ key, title: heading, icon: Icon, rows }) => (
+          {groups.filter((g) => g.rows.length > 0).map(({ key, title: heading, icon, rows }) => (
             <div key={key} className="py-1">
               {heading ? <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{heading}</div> : null}
-              {rows.map((row) => (
+              {rows.map((row) => { const Icon = row.icon ?? icon; return (
                 <button key={row.key} type="button" role="option" aria-selected={row === active} disabled={row.disabled}
                   ref={row === active ? (element) => element?.scrollIntoView?.({ block: "nearest" }) : undefined}
                   onClick={() => pick(row)}
@@ -79,7 +79,7 @@ export function SearchPalette<T>({ title, placeholder, open, onOpenChange, query
                   <span className="min-w-0 flex-1 truncate">{row.name}</span>
                   <span className="shrink-0 truncate font-mono text-xs text-muted-foreground">{row.detail}</span>
                 </button>
-              ))}
+              ); })}
             </div>
           ))}
         </div>

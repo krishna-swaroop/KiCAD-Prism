@@ -66,17 +66,20 @@ export function Head({ type, name, of, mark, note, action, onDelete, deleteLabel
   action?: ReactNode; /** Absent when it cannot be deleted. */ onDelete?: () => void; deleteLabel?: string; /** Takes it out of its harness; it stays in the system. */ onTakeOut?: () => void;
 }) {
   const [word, Icon, tint] = TYPES[type];
-  // What it is part of keeps its name; the note after it gives way first.
-  const within = note ? "max-w-[65%] shrink-0" : "min-w-0";
   return (
     <header className="sticky top-0 z-sticky flex items-center gap-3 border-b bg-card px-4 py-3">
       <span aria-hidden className={cn("flex size-9 shrink-0 items-center justify-center rounded-md", TINT[tint])}>{mark ?? <Icon className="size-[18px]" />}</span>
       <div className="min-w-0 flex-1">
         {typeof name === "string" ? <h2 className="truncate text-sm font-semibold leading-5" title={name}>{name}</h2> : name}
-        <div className="flex text-xs leading-4 text-muted-foreground">
-          <span className="shrink-0 whitespace-pre">{of ? `${word} ${of.word} ` : word}</span>
-          {of?.onSelect ? <button type="button" className={cn("truncate text-foreground hover:underline", within)} onClick={of.onSelect}>{of.name}</button> : of ? <span className={cn("truncate text-foreground", within)}>{of.name}</span> : null}
-          {note ? <span className="min-w-0 truncate whitespace-pre"> · {note}</span> : null}
+        {/* The note goes under what it is part of where there is no room beside it, and the dot before it goes out of view. */}
+        <div className="overflow-hidden text-xs leading-4 text-muted-foreground">
+          <div className="-ml-3 flex flex-wrap">
+            <span className="flex min-w-0 max-w-full pl-3">
+              <span className="shrink-0 whitespace-pre">{of ? `${word} ${of.word} ` : word}</span>
+              {of?.onSelect ? <button type="button" className="min-w-0 truncate text-foreground hover:underline" onClick={of.onSelect}>{of.name}</button> : of ? <span className="min-w-0 truncate text-foreground">{of.name}</span> : null}
+            </span>
+            {note ? <span className="relative min-w-0 max-w-full truncate pl-3 before:absolute before:left-1 before:content-['·']">{note}</span> : null}
+          </div>
         </div>
       </div>
       <div className="-mr-1.5 flex shrink-0 items-center gap-0.5">
@@ -168,6 +171,21 @@ function PinsIssue({ finding, pins }: { finding: ViewFinding; pins: NonNullable<
 }
 
 const EMPTY_SKIP: readonly string[] = [];
+/** Characters that fill the lines a finding gets. */
+const LONG = 200;
+
+/** A finding in a few lines; the rest of a long one opens with a press. */
+function Said({ finding }: { finding: ViewFinding }) {
+  const [open, setOpen] = useState(false);
+  const text = shortly(finding);
+  if (text.length <= LONG) return <span className="min-w-0 [overflow-wrap:anywhere]" title={finding.message}>{text}</span>;
+  return (
+    <div className="min-w-0">
+      <span className={cn("[overflow-wrap:anywhere]", !open && "line-clamp-4")}>{text}</span>
+      <Button size="xs" variant="ghost" className="-ml-2 text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Less" : "More"}</Button>
+    </div>
+  );
+}
 
 /** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
 export function Issues({ findings, about, match, nets, skip = EMPTY_SKIP }: {
@@ -220,7 +238,7 @@ export function Issues({ findings, about, match, nets, skip = EMPTY_SKIP }: {
           return (
             <li key={f.key} className="flex gap-2 leading-4">
               <Icon aria-label={f.severity} className={cn("mt-px size-3.5 shrink-0", f.severity === "error" ? "text-destructive-text" : "text-warning-text")} />
-              {f.pins ? <PinsIssue finding={f} pins={f.pins} /> : <span className="min-w-0 [overflow-wrap:anywhere]" title={f.message}>{shortly(f)}</span>}
+              {f.pins ? <PinsIssue finding={f} pins={f.pins} /> : <Said finding={f} />}
             </li>
           );
         })}
@@ -288,9 +306,10 @@ export function Title({ name, canEdit, label, onRename }: { name: string; canEdi
     if (next && next !== name) onRename(next);
     setDraft(null);
   };
+  if (!canEdit) return <h2 className="truncate text-sm font-semibold leading-5" title={name}>{name}</h2>;
   return (
-    <Input aria-label={label} value={draft ?? name} disabled={!canEdit} maxLength={120} onChange={(event) => setDraft(event.target.value)} onBlur={save}
-      className="-ml-2 block h-5 rounded border-transparent bg-transparent px-2 py-0 text-sm font-semibold leading-5 shadow-none hover:border-input focus-visible:border-input disabled:opacity-100 dark:bg-transparent"
+    <Input aria-label={label} title={name} value={draft ?? name} maxLength={120} onChange={(event) => setDraft(event.target.value)} onBlur={save}
+      className="-ml-2 block h-5 text-ellipsis rounded border-transparent bg-transparent px-2 py-0 text-sm font-semibold leading-5 shadow-none hover:border-input focus-visible:border-input dark:bg-transparent"
       onKeyDown={(event) => {
         if (event.key === "Enter") event.currentTarget.blur();
         if (event.key === "Escape") setDraft(null);

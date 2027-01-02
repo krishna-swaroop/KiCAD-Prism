@@ -288,16 +288,16 @@ export const HoverMark = memo(function HoverMark({ geometry, id }: { geometry: S
   );
 });
 
-const Worksheet = memo(function Worksheet({ page, title, revision }: { page: { w: number; h: number }; title: string; revision: string }) {
+const Worksheet = memo(function Worksheet({ page, title, revision }: { page: SheetGeometry["page"]; title: string; revision: string }) {
   const m = 10;
   const bw = 110;
   const bh = 16;
-  const bx = page.w - m - bw;
-  const by = page.h - m - bh;
+  const bx = page.x + page.w - m - bw;
+  const by = page.y + page.h - m - bh;
   return (
     <g pointerEvents="none">
-      <rect x={0} y={0} width={page.w} height={page.h} fill={SCH.sheetBackground} />
-      <rect x={m} y={m} width={page.w - 2 * m} height={page.h - 2 * m} fill="none" stroke={SCH.worksheet} strokeWidth={STROKE} />
+      <rect x={page.x} y={page.y} width={page.w} height={page.h} fill={SCH.sheetBackground} />
+      <rect x={page.x + m} y={page.y + m} width={page.w - 2 * m} height={page.h - 2 * m} fill="none" stroke={SCH.worksheet} strokeWidth={STROKE} />
       <rect x={bx} y={by} width={bw} height={bh} fill="none" stroke={SCH.worksheet} strokeWidth={STROKE} />
       <line x1={bx} y1={by + bh / 2} x2={bx + bw} y2={by + bh / 2} stroke={SCH.worksheet} strokeWidth={STROKE} />
       <Text at={{ x: bx + 1.5, y: by + 5.4 }} fill={SCH.worksheet} size={TEXT * 1.3} weight={500}>{`Title: ${title}`}</Text>

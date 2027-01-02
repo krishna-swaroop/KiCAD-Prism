@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useSvgViewport } from "./use-svg-viewport";
 
 const menu = vi.fn();
-function Drawing() {
-  const { host, viewBox } = useSvgViewport({ x: 0, y: 0, w: 100, h: 100 }, { fitRequest: 0, minZoom: 0.1, maxZoom: 10, fitPadding: 1, onMenu: menu });
+function Drawing({ below }: { below?: number }) {
+  const { host, viewBox } = useSvgViewport({ x: 0, y: 0, w: 100, h: 100 }, { fitRequest: 0, minZoom: 0.1, maxZoom: 10, fitPadding: 1, below, onMenu: menu });
   return <div ref={host} data-testid="host" data-view={viewBox}><button data-overlay>Tool</button></div>;
 }
 
@@ -45,6 +45,11 @@ it("moves the view with the right and middle buttons, and never the left", () =>
   drag(2, screen.getByRole("button"));
   expect(view()).toEqual([-60, -40, 100, 100]);
   expect(menu).not.toHaveBeenCalled();
+});
+
+it("fits above what floats at the bottom", () => {
+  render(<Drawing below={20} />);
+  expect(view()).toEqual([-12, 0, 125, 125]);
 });
 
 it("asks for the menu when the right button comes up where it went down, wherever the browser would", () => {

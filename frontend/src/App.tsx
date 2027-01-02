@@ -60,6 +60,8 @@ function FullScreenMessage({ message, isError = false }: { message: string; isEr
 /** A lazily loaded page, with the route fallback while its chunk loads. */
 const suspended = (page: ReactNode) => <Suspense fallback={<RouteFallback />}>{page}</Suspense>;
 
+const UNDER_HEADER = { top: 'calc(3.5rem + var(--app-chrome-offset, 0px))' };
+
 /** The app inside KiCad's Remote Symbols webview: the part the panel opened, alone. */
 function InsideKiCad({ user }: { user: User }) {
     const params = new URLSearchParams(window.location.search);
@@ -322,7 +324,8 @@ function App() {
                     onFullSignIn={() => { stashCurrentLocation(); setUser(null); }}
                 />
             ) : null}
-            <Toaster theme="dark" richColors position="top-right" />
+            {/* Under the page header, whose buttons stay in reach. */}
+            <Toaster theme="dark" richColors position="top-right" offset={UNDER_HEADER} mobileOffset={UNDER_HEADER} />
             <HelpDialogHost authConfig={authConfig} />
             {paletteMounted ? (
                 <Suspense fallback={null}>

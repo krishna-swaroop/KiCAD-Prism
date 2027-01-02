@@ -1,11 +1,15 @@
 import { useDeferredValue, useMemo, useState } from "react";
-import { Network, Plug } from "lucide-react";
+import { Box, Cable, CircuitBoard, Cpu, Link2, Network, Plug, Spline, Unplug, type LucideIcon } from "lucide-react";
 
 import { useServerState } from "@/lib/server-state";
 
 import { searchNets, type SystemDocument, type SystemView, type TraceStart } from "./api";
-import { findPlaces } from "./find-places";
+import { findPlaces, type Place } from "./find-places";
 import { SearchPalette } from "./search-palette";
+
+const ICONS: Record<Place["kind"], LucideIcon> = {
+  Board: CircuitBoard, Device: Cpu, Package: Box, Mate: Unplug, Link: Link2, Harness: Cable, Connector: Plug, "Patch connector": Unplug, Bundle: Spline,
+};
 
 /** Shown at once; typing more narrows the rest. */
 const PLACES = 8;
@@ -49,7 +53,7 @@ export function NetPalette({ open, onOpenChange, systemId, etag, document, view,
       query={query} onQuery={setQuery} onPick={(to) => (typeof to === "string" ? onShow(to) : onPick(to))} stale={query.trim() !== q || placeholder || (q !== "" && !data && !error)} error={error?.message} status={status}
       groups={[{
         key: "places", icon: Plug, title: found.length > places.length ? `${places.length} of ${found.length}` : undefined,
-        rows: places.map((p) => ({ key: p.id, name: name(p.label, [p.about]), detail: p.kind, value: p.id })),
+        rows: places.map((p) => ({ key: p.id, name: name(p.label, [p.about]), detail: p.kind, value: p.id, icon: ICONS[p.kind] })),
       }, {
         key: "nets", icon: Network, title: data && q && data.total > nets.length ? `${nets.length} of ${data.total}` : undefined,
         rows: nets.map((net) => ({

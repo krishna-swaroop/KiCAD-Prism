@@ -193,6 +193,24 @@ describe("placing", () => {
   });
 });
 
+describe("the paper", () => {
+  const around = (y: number) => ({ ...doc([mate]), layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 }, m1: { route: [{ x: 40, y }, { x: 60, y }] } } }) as unknown as SystemDocument;
+  const sheet = (document: SystemDocument, findings: object[] = []) => sheetGeometry(document, fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, document));
+  const inside = ({ page, items, wires }: ReturnType<typeof sheet>) => [...wires.flatMap((w) => w.points), ...items.flatMap((i) => [{ x: i.x, y: i.y }, { x: i.x + i.w, y: i.y + i.h }])]
+    .every((p) => p.x > page.x + 10 && p.x < page.x + page.w - 10 && p.y > page.y + 10 && p.y < page.y + page.h - 10);
+
+  it("holds what is drawn up and left of the origin", () => {
+    expect(inside(sheet(around(-60)))).toBe(true);
+    expect(sheet(around(-60)).page.y).toBe(-80);
+  });
+
+  it("has the arrow of a wire's problem clear of a block beside its mark", () => {
+    const document = { ...doc([mate]), layout: { a: { x: 0, y: 0 }, b: { x: 27.94, y: 0 } } } as unknown as SystemDocument;
+    const { markers: [marker], items } = sheet(document, [{ key: "k", code: "c", severity: "error", message: "m1: no", items: ["m1"], accepted: null }]);
+    expect(items.some((i) => marker.at.x + 3.2 > i.x && marker.at.x < i.x + i.w && marker.at.y > i.y && marker.at.y - 3.2 < i.y + i.h)).toBe(false);
+  });
+});
+
 describe("a connector the board no longer has", () => {
   const gone = { id: "l2", kind: "link", a: { occ: "a", conn: "J9" }, b: { occ: "b", conn: "J2" } };
   const document = doc([gone]);
