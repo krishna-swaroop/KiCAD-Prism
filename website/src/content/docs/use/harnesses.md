@@ -167,7 +167,9 @@ design again.
 
 If the same bundle was changed in both, Prism says **Path changed here and in SolidCraft**
 in the side panel, and the 3D tab shows both paths. Select **Keep mine** to have SolidCraft
-draw Prism's path, or **Use SolidCraft's** to take the one from the design.
+draw Prism's path, or **Use SolidCraft's** to take the one from the design. Until you
+choose, neither is touched, and a branch stays where it is while a bundle on it needs a
+choice.
 
 ### Check what it passes through
 

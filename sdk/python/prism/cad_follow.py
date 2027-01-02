@@ -61,6 +61,8 @@ class Follower:
         self._unread: dict[str, float] = {}
         #: Bundles to draw as Prism has them, over what was done to them here, by harness.
         self._keep: dict[str, set[str]] = {}
+        #: What could not be drawn so last time, and what there was then: it is not tried again before something changes.
+        self._tried: dict[str, tuple[Any, ...]] = {}
         self._waiting = False
         self._asked, self._heard = 0.0, time.monotonic()
         #: The revision of the design last read, and the last one noticed.
@@ -107,7 +109,7 @@ class Follower:
         self._add({h: harness.get("name") or h for h, harness in found.items()})
         places = {p["id"]: p for p in view.get("places") or []}
         for harness in [h for h in self._drawings if h not in found]:
-            for kept in (self._drawings, self._bodies, self._told, self._found, self._facts, self._refused, self._failed, self._unread, self._keep):
+            for kept in (self._drawings, self._bodies, self._told, self._found, self._facts, self._refused, self._failed, self._unread, self._keep, self._tried):
                 kept.pop(harness, None)
             self._say(f"{self._design['name']}: {self._names[harness]} is no longer in Prism; its drawing stays")
         self._todo = [h for h in self._todo if h in found]
@@ -162,10 +164,11 @@ class Follower:
     def _kept(self, harness: str, bundles: Iterable[str] | None) -> None:
         if bundles:
             self._keep[harness] = set(bundles)
-            if harness not in self._todo:
+            if harness not in self._todo and self._tried.get(harness) != (self._keep[harness], self._etag, self._bodies.get(harness)):
                 self._todo.append(harness)
         else:
             self._keep.pop(harness, None)
+            self._tried.pop(harness, None)
 
     def _tell(self, once: bool, waiting: list[str]) -> None:
         """What has changed in the design; for the rest, that it is still open. Those ``waiting`` are about to be drawn,
@@ -236,7 +239,7 @@ class Follower:
             self._unread[harness] = time.monotonic()
             return False
         self._unread.pop(harness, None)
-        self._bodies[harness] = {"tool": "solidcraft", "design": {"id": self._id, "name": self._design["name"]}, **found}
+        self._bodies[harness] = {"tool": "solidcraft", "draws": not self._read_only, "design": {"id": self._id, "name": self._design["name"]}, **found}
         if len(self._drawings) == 1:
             self._slow_s = time.monotonic() - began
         return True
@@ -288,6 +291,8 @@ class Follower:
         after = self._cad.revision(self._document)
         if after != before:
             self._read(harness)
+        if (keep := self._keep.get(harness, set())) - drawing.redrawn:
+            self._tried[harness] = (keep, self._etag, self._bodies.get(harness))
         # With more than one, someone may have changed another meanwhile, and all are still to be read.
         if len(self._drawings) == 1:
             self._read_at = after

@@ -539,7 +539,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
               <HarnessRail document={document} view={view} model={model!} pins={pins} harness={railed} missing={missing} cad={cad} shapes={shapes} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={pickPin} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness} onCopyHarness={setCopying}
-                onKeepPath={(bundle) => void keepHarnessPath(systemId, railed.id, [bundle]).then(() => Promise.all([invalidateServerState(["systems", "cad", systemId]), invalidateServerState(["systems", "cad-harnesses", systemId])]), (failure: Error) => toast.error(failure.message))}
+                onKeepPath={(bundle, keep) => void keepHarnessPath(systemId, railed.id, [bundle], keep).then(() => Promise.all([invalidateServerState(["systems", "cad", systemId]), invalidateServerState(["systems", "cad-harnesses", systemId])]), (failure: Error) => toast.error(failure.message))}
                 onDeleteHarness={() => { applySaying([{ op: "remove-harness", id: railed.id }]); if (in3d) select(null); else openAll(); }} />
             ) : inAll && model ? (
               <SystemWiringRail system={record.name} document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}

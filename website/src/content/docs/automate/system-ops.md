@@ -930,8 +930,8 @@ A run between two ends or nodes. Bundles never form a loop.
 | `lengthMm` |  | Its length. |
 | `measured` |  | The CAD design the length was read from: `{tool, design}`. |
 | `estimated` |  | `true` when nobody has measured or typed the length. |
-| `path` |  | Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`, as it was shaped in CAD. Takes `points` away. |
-| `points` |  | The points it goes through in 3D: up to 100 `[x, y, z]`, from `a` to `b`, without its ends. In place of `path`. `null` goes back to an estimate. |
+| `path` |  | Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`, as shaped in CAD. Drops `points`. |
+| `points` |  | Up to 100 points it goes through in 3D, without its ends. Drops `path`. `null`: an estimate. |
 | `coverings` |  | A list of [`fitting`](#fitting): `braid`, `heat-shrink`, `sleeve`, `tape` or `boot`. |
 | `parts` |  | Other parts to buy for it: a list of `{part, quantity}`. |
 
@@ -947,7 +947,7 @@ A point inside a harness.
 | `part` |  | Part number. |
 | `fuse` |  | For a fuse: its part number, where `part` is the holder. |
 | `value` |  | Such as `120R` or `3 A`. |
-| `at` |  | Where it is in 3D: `[x, y, z]`. A bundle with a `path` has it where that ends. |
+| `at` |  | Where it is in 3D: `[x, y, z]`. A `path` ending there counts first. |
 | `coverings` |  | A list of [`fitting`](#fitting). |
 
 ### cable

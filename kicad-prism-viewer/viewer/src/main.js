@@ -2934,12 +2934,13 @@ function buildHarnessOverlay() {
     nodes.push(group);
     items.push({ key: `flag:${flag.harness}:${flag.kind}:${flag.id}`, atMm: flag.atMm, node: group });
   }
+  let count = 0;
   for (const handle of handles) {
     const key = `handle:${handle.harness}:${handle.kind}:${handle.id}`;
     const group = overlayNode("g", {
       class: `harness-handle ${handle.kind}${handle.selected ? " selected" : ""}`,
       "data-harness-handle": key,
-      ...(handle.kind === "end" ? {} : { role: "button" }),
+      ...(handle.kind === "end" ? {} : { role: "button", tabindex: "0", "aria-label": handle.kind === "waypoint" ? `Point ${++count}` : handle.kind === "branch-point" ? "Branch" : "Automatic breakout", "aria-pressed": String(handle.selected) }),
     });
     if (handle.selected) group.append(overlayNode("circle", { r: 11, class: "handle-halo" }));
     if (handle.kind === "end") group.append(overlayNode("rect", { x: -4.5, y: -4.5, width: 9, height: 9, class: "handle-body" }));
@@ -2952,7 +2953,9 @@ function buildHarnessOverlay() {
     nodes.push(group);
     items.push({ key, harness: handle.harness, kind: handle.kind, id: handle.id, selected: handle.selected, positionMm: handle.kind === "end" ? null : handle.positionMm, atMm: handle.positionMm, node: group });
   }
+  const focused = svg.getRootNode().activeElement?.dataset?.harnessHandle;
   svg.replaceChildren(...nodes);
+  if (focused) nodes.find((node) => node.dataset.harnessHandle === focused)?.focus({ preventScroll: true });
   svg.toggleAttribute("hidden", !items.length);
   // New elements have no place yet, even where the old ones had the same.
   lastHarnessOverlayKey = "";
@@ -3005,6 +3008,14 @@ function bindHarnessOverlay() {
     } catch {
       // A synthetic pointer cannot be captured.
     }
+  });
+  svg.addEventListener("keydown", (event) => {
+    const key = event.target.closest?.("[data-harness-handle]")?.dataset.harnessHandle;
+    const item = (event.key === "Enter" || event.key === " ") && system?.harnessOverlay.items.find((entry) => entry.key === key);
+    if (!item || item.positionMm == null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    emitHarnessSelect({ harness: item.harness, kind: item.kind, id: item.id });
   });
   svg.addEventListener("pointermove", (event) => {
     if (advanceHarnessPointer(event)) event.preventDefault();

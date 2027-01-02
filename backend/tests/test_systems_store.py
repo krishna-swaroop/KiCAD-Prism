@@ -408,6 +408,30 @@ class SystemStoreTests(StoreCase):
             self.assertEqual(client.put(seen, json={"design": "/b.sc", "harnesses": ["h1"]}).json(), {"harnesses": ["h1"], "keep": {"h1": ["b1"]}})
             self.assertEqual(client.put(url, json=drawn).json()["keep"], ["b1"])
             self.assertEqual(client.put(url, json={**drawn, "redrawn": ["b1"]}).json()["keep"], [])
+            # A choice is for the shape as it was, for this design, and until it is taken back.
+            points = lambda p: self.apply(system, {"op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": {"points": p}})  # noqa: E731
+            keep = lambda **more: client.post(f"{url}/keep", json={"bundles": ["b1"], **more}).json()  # noqa: E731
+            self.assertEqual(client.get(url).json()["clashes"], ["b1"])
+            self.assertEqual((keep()["clashes"], keep(keep=False)["keep"], client.get(url).json()["clashes"]), ([], [], ["b1"]))
+            keep()
+            system = points([[6, 6, 6]])
+            self.assertEqual((client.get(url).json()["keep"], client.put(url, json=drawn).json()["clashes"]), ([], ["b1"]))
+            system = points([[5, 5, 5]])
+            self.assertEqual(client.get(url).json()["keep"], [])
+            # Drawn there from that very shape, and changed since: only the design has something new.
+            as_here = {**drawn, "shapes": {"b1": {"points": [[5, 5, 5.0004]], "a": None, "b": None}}}
+            found = client.put(url, json=as_here).json()
+            self.assertEqual((found["clashes"], found["bundles"][0]["state"]), ([], "changed"))
+            keep()
+            with self.store._connect() as conn:
+                conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute' WHERE harness_id = 'h1'")
+                conn.commit()
+            other = {**drawn, "design": {"id": "/c.sc", "name": "c"}}
+            self.assertEqual(client.put(url, json=other).json()["keep"], [])
+            with self.store._connect() as conn:
+                conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute' WHERE harness_id = 'h1'")
+                conn.commit()
+            client.put(url, json=drawn)
             self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)

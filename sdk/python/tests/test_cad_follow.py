@@ -20,7 +20,7 @@ class Design:
 
     def __init__(self) -> None:
         self.now, self.shapes, self.reads, self.drawn, self.looks, self.stuck, self.in_use = 1, {}, [], [], 0, set(), False
-        self.unreadable, self.gone, self.kept = set(), False, []
+        self.unreadable, self.gone, self.kept, self.held = set(), False, [], set()
 
     def revision(self, _document):
         if self.gone:
@@ -60,7 +60,9 @@ class Drawing:
         if self.cad.shapes.get(self.harness) is None or redraw:
             self.cad.edit(self.harness, bundles)
             return ["drew B1"]
-        if keep:
+        if keep and self.harness in self.cad.held:
+            self.cad.drawn.append((self.harness, "held"))
+        elif keep:
             self.cad.kept.append((self.harness, sorted(keep), list(same)))
             self.redrawn |= keep
         return []
@@ -181,6 +183,16 @@ class FollowerTests(unittest.TestCase):
         # The design may come out as it was, and Prism still hears that it is drawn.
         self.assertEqual((self.cad.kept, self.prism.redrawn, self.prism.keep), ([("h2", ["b1"], ["b1"])], [("h2", ["b1"])], {}))
         self.assertEqual(set(self.prism.puts), {"h2"})
+
+    def test_a_path_that_cannot_be_drawn_yet_is_tried_again_once_something_changes(self) -> None:
+        self.run_for(1)
+        self.cad.held, self.prism.keep = {"h2"}, {"h2": ["b1"]}
+        self.run_for(15)
+        self.assertEqual(self.cad.drawn.count(("h2", "held")), 1)
+        self.cad.held = set()
+        self.cad.edit("h2", "other")
+        self.run_for(5)
+        self.assertEqual((self.prism.redrawn, self.prism.keep), ([("h2", ["b1"])], {}))
 
     def test_drawing_waits_for_the_person_and_goes_on_after_prism_was_away(self) -> None:
         self.cad.in_use = True

@@ -24,7 +24,7 @@ class Design:
         self.parameters: dict = {}
         self.tubes: dict = {}
         self.pipes: dict = {}
-        self.bent: dict = {}
+        self.bent: dict | None = None
         self.sketch = self.editing = None
         self.refused = 0
         self.points: dict = {}
@@ -57,7 +57,7 @@ class Design:
             raise
 
     def paths(self, document, sketch, folder, *, wires=None):
-        return self.bent
+        return copy.deepcopy(self.points) if self.bent is None else self.bent
 
     def _ends(self, curve):
         self.wires[curve] = {"id": curve, "start": self.points[curve][0], "end": self.points[curve][-1],
@@ -442,6 +442,64 @@ class SeatTests(unittest.TestCase):
         moved = {**self.AT, "c1": [0, 0, 5]}
         self.assertEqual(self.drawing.draw(self.shaped(points, at=[90, 90, 50], parts=moved), {}), ["moved the ends of Main at c1 J1"])
         self.assertEqual((self.of("b1")[0], self.of("b1")[2:]), ([0, 0, 15], [*points["b1"], [90, 90, 50]]))
+
+    def hand(self, bundle, index, to):
+        """Someone moves one of the curve's points in the design."""
+        curve = self.drawing._drawn()[1]["bundles"][bundle]["curves"][0]
+        self.cad.command("sketch.move3d", "d1", wire=curve, index=index, to=to)
+
+    def test_a_path_prism_has_from_here_is_never_drawn_over(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 2, [33, 180, 70])
+        self.hand("b3", 4, [0, 280, 10])
+        mine = self.of("b3")
+        self.assertEqual(self.drawing.draw(self.shaped(cad={"b3"}), {}, same=["b3"], keep={"b3"}), [])
+        self.assertEqual((self.of("b3"), self.drawing.redrawn), (mine, set()))
+
+    def test_a_branch_waits_for_every_bundle_on_it(self) -> None:
+        self.drawing.draw(self.see(), {})
+        was = self.of("b1")[-1]
+        self.hand("b3", 4, [0, 280, 10])
+        moved = self.shaped(at=[50, 60, 70])
+        for _ in range(2):
+            self.assertEqual(self.drawing.draw(moved, {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual((self.of("b1")[-1], self.drawing.read()["shapes"]), (was, {}))
+        self.assertEqual(self.drawing.draw(moved, {}, keep={"b3"}), ["shaped B1, B2, B3 as in Prism"])
+        self.assertEqual((self.of("b1")[-1], self.of("b2")[0], self.of("b3")[0], self.of("b3")[-1]), ([50, 60, 70],) * 3 + ([0, 300, 10],))
+        self.assertEqual((self.drawing.redrawn, self.drawing.draw(moved, {})), ({"b3"}, []))
+
+    def test_what_is_not_about_the_branch_goes_ahead_of_it(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        self.assertEqual(self.drawing.draw(self.shaped({"b1": [[20, 20, 80]]}), {}), ["shaped B1 as in Prism"])
+
+    def test_a_shape_given_here_while_the_link_was_cut_off_is_not_drawn_over(self) -> None:
+        mine = self.shaped({"b3": [[20, 20, 80], [60, 180, 80]]})
+        for index, to in ((1, [1, 2, 200]), (None, None)):
+            with self.subTest(index=index):
+                self.setUp()
+                self.drawing.draw(self.see(), {})
+                self.cut_off("sketch.finish", lambda: self.drawing.draw(mine, {}))
+                if index is None:
+                    # As Prism drew it: done, and no one's own.
+                    self.assertEqual((self.drawing.draw(mine, {}), self.drawing.routes()), ([] if self.cad.tubes else ["sized B3"], []))
+                    continue
+                self.hand("b3", index, to)
+                self.hand("b3", len(self.of("b3")) - 1, [0, 250, 10])
+                by_hand = self.of("b3")
+                again = self.shaped({"b3": [[20, 20, 80], [60, 180, 90]]})
+                self.assertIn("B3 changed here and in Prism; choose which to keep there", self.drawing.draw(again, {}))
+                self.assertEqual((self.of("b3"), [route["name"] for route in self.drawing.routes()]), (by_hand, ["h1/b3"]))
+
+    def test_a_path_prism_took_goes_with_its_connector_and_is_still_agreed(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 2, [33, 180, 70])
+        self.hand("b3", 0, [90, 90, 10])
+        taken = {"cad": {"b1", "b2", "b3"}}
+        self.drawing.draw(self.shaped(**taken), {}, same=["b3"])
+        moved = {**self.AT, "c3": [0, 350, 0]}
+        self.assertEqual(self.drawing.draw(self.shaped(**taken, parts=moved), {}), ["moved the ends of Main at c3 J1"])
+        self.assertIn("b3", self.drawing.read()["agreed"])
 
     def test_a_shaping_that_is_refused_is_taken_back(self) -> None:
         self.drawing.draw(self.see(), {})

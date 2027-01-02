@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { HarnessCad, Point3, ViewBundle, ViewHarness } from "../api";
-import { apart, asShaped, beginDrag, branchPlaces, clashing, fitted, handlesOf, lengthOf, nearest, removePoint, runThrough, saveDraft, shapedRun, shapingOf, tightest, withPoint, type Side } from "./shaping";
+import { apart, asShaped, beginDrag, branchPlaces, clashing, fitted, handlesOf, lengthOf, nearest, runThrough, saveDraft, shapedRun, shapingOf, tightest, withoutPoint, withPoint, type Side } from "./shaping";
 
 interface Case { a: Side; b: Side; straight: [number, number]; points: Point3[]; run: Point3[] }
 const FILE = resolve(process.cwd(), "../native/src/rs/prism-systems/tests/shaped-runs.json");
@@ -100,7 +100,14 @@ describe("shaping a harness", () => {
     expect([pulled.chosen, pulled.at([70, 30, 40]).points.get("b1")]).toEqual(["b1:2", [[0, 0, 20], [40, 0, 40], [70, 30, 40]]]);
     expect(beginDrag(h, { ...first, points: Array.from({ length: 100 }, (_, i): Point3 => [i, 0, 20]) }, { kind: "segment", id: "b1" }, [70, 0, 40])).toBeNull();
     expect(beginDrag(h, undefined, { kind: "segment", id: "b1" }, [70, 0, 40])).toBeNull();
-    expect(removePoint(h, first, 0)).toEqual([set("bundles", "b1", { points: [[40, 0, 40]] })]);
+  });
+
+  it("takes a point away and goes on to the next, never past the last", () => {
+    expect(withoutPoint(h, first, "b1:0")).toEqual({ ops: [set("bundles", "b1", { points: [[40, 0, 40]] })], chosen: "b1:0" });
+    expect(withoutPoint(h, first, "b1:1")!.chosen).toBe("b1:0");
+    const last = withoutPoint(h, { ...first, points: [[1, 2, 3]] }, "b1:0")!;
+    expect([last.ops, last.chosen]).toEqual([[set("bundles", "b1", { points: [] })], "b1:-1"]);
+    for (const chosen of [last.chosen, "b1:7", "bp1", "b2:0"]) expect(withoutPoint(h, first, chosen)).toBeNull();
   });
 
   it("takes every bundle along with its branch, one CAD shaped as points of its own", () => {
@@ -121,9 +128,8 @@ describe("shaping a harness", () => {
   });
 });
 
-it("asks which path to keep only while the design is open and no choice was made", () => {
-  const mine = { id: "b1", points: [[1, 2, 3]] } as unknown as ViewBundle;
-  const cad = (more: object = {}, state = "changed") => ({ link: { live: true }, bundles: [{ bundle: "b1", state, path: [] }], ...more }) as unknown as HarnessCad;
-  expect(clashing(cad(), mine)).toMatchObject({ bundle: "b1" });
-  for (const [c, b] of [[null, mine], [cad({ link: { live: false } }), mine], [cad({ keep: ["b1"] }), mine], [cad({}, "missing"), mine], [cad(), { id: "b1" } as ViewBundle]] as const) expect(clashing(c, b)).toBeNull();
+it("asks which path to keep only where there is a clash and the design is open", () => {
+  const cad = (live: boolean, clashes: string[]) => ({ link: { live }, clashes, bundles: [{ bundle: "b1", state: "changed", path: [] }] }) as unknown as HarnessCad;
+  expect(clashing(cad(true, ["b1"]), "b1")).toMatchObject({ bundle: "b1" });
+  for (const c of [null, cad(false, ["b1"]), cad(true, []), cad(true, ["b2"])]) expect(clashing(c, "b1")).toBeNull();
 });

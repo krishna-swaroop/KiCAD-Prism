@@ -23,6 +23,32 @@ def _link_hash(link: Mapping[str, Any]) -> str:
     return hashlib.md5(payload).hexdigest()
 
 
+#: What someone has given a bundle in Prism: the points it runs through, and where the branches at its ends are.
+Shape = Mapping[str, Any]
+_SAME_MM = 0.001
+
+
+def shaped_in_prism(harness: Mapping[str, Any]) -> dict[str, Shape]:
+    """The shape of each bundle that does not run as a CAD design had it. Like the link, a branch on one that does is where that ends."""
+    bundles = harness.get("bundles") or []
+    on_cad = {p for b in bundles if b.get("path") for p in (b["a"], b["b"])}
+    at = {n["id"]: n.get("at") for n in harness.get("nodes") or [] if n["id"] not in on_cad}
+    return {b["id"]: {"points": b.get("points"), "a": at.get(b["a"]), "b": at.get(b["b"])} for b in bundles if not b.get("path")}
+
+
+def same_shape(one: Shape | None, other: Shape | None) -> bool:
+    def near(p: Any, q: Any) -> bool:
+        return p is q or p is not None and q is not None and all(abs(u - v) <= _SAME_MM for u, v in zip(p, q))
+
+    (p, a, b), (q, c, d) = (((s or {}).get("points"), (s or {}).get("a"), (s or {}).get("b")) for s in (one, other))
+    return near(a, c) and near(b, d) and ((p is None) == (q is None)) and len(p or ()) == len(q or ()) and all(map(near, p or (), q or ()))
+
+
+def standing(keep: Mapping[str, Shape], shaped: Mapping[str, Shape]) -> dict[str, Shape]:
+    """The choices that still hold: the bundle is as it was when someone chose it."""
+    return {b: s for b, s in keep.items() if b in shaped and same_shape(s, shaped[b])}
+
+
 class LinkedElsewhere(errors.Conflict):
     code = "cad_linked_elsewhere"
 
@@ -37,7 +63,7 @@ class CadLinks:
                 "SELECT link, keep, linked_by, seen_at, seen_at > now() - make_interval(secs => %s) AS live"
                 " FROM ws_system_cad_links WHERE system_id = %s AND harness_id = %s",
                 (LIVE_SECONDS, system_id, harness_id)).fetchone()
-        return None if row is None else {"link": dict(row["link"]), "keep": list(row["keep"]), "live": bool(row["live"]), "linkedBy": row["linked_by"],
+        return None if row is None else {"link": dict(row["link"]), "keep": dict(row["keep"]), "live": bool(row["live"]), "linkedBy": row["linked_by"],
                                          "seenAt": row["seen_at"].isoformat()}
 
     def live(self, system_id: str) -> dict[str, str]:
@@ -48,27 +74,32 @@ class CadLinks:
                                 (system_id, PLACEMENT, LIVE_SECONDS)).fetchall()
         return {row["harness_id"]: row["key"] for row in rows}
 
-    def write(self, system_id: str, harness_id: str, link: Mapping[str, Any], *, actor: str, redrawn: Sequence[str] = ()) -> None:
+    def write(self, system_id: str, harness_id: str, link: Mapping[str, Any], *, actor: str, redrawn: Sequence[str] = (),
+              shaped: Mapping[str, Shape] | None = None) -> None:
         """Keep ``link`` as the harness's design. Refused while another design is live on it. The ``redrawn`` bundles are there
-        as Prism has them."""
-        digest = _link_hash(link)
+        as Prism has them. A choice to keep Prism's path goes with the design it was made for, and with the shape as it was."""
+        digest, design = _link_hash(link), link["design"]["id"]
         with self._connect() as conn:
+            was = conn.execute("SELECT design_id, keep FROM ws_system_cad_links WHERE system_id = %s AND harness_id = %s FOR UPDATE",
+                               (system_id, harness_id)).fetchone()
+            keep = standing(was["keep"], shaped or {}) if was and was["design_id"] == design else {}
             stored = conn.execute(
                 "INSERT INTO ws_system_cad_links AS l (system_id, harness_id, design_id, link, link_hash, linked_by)"
                 " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (system_id, harness_id) DO UPDATE"
                 " SET design_id = excluded.design_id, link = excluded.link, link_hash = excluded.link_hash,"
-                " linked_by = excluded.linked_by, seen_at = now(), keep = l.keep - %s::text[]"
+                " linked_by = excluded.linked_by, seen_at = now(), keep = %s"
                 " WHERE l.design_id = excluded.design_id OR l.seen_at <= now() - make_interval(secs => %s) RETURNING 1",
-                (system_id, harness_id, link["design"]["id"], Jsonb(dict(link)), digest, actor, list(redrawn), LIVE_SECONDS)).fetchone()
+                (system_id, harness_id, design, Jsonb(dict(link)), digest, actor, Jsonb({b: s for b, s in keep.items() if b not in redrawn}),
+                 LIVE_SECONDS)).fetchone()
             conn.commit()
         if stored is None:
             raise LinkedElsewhere("Another CAD design is linked to this " + ("harness" if harness_id else "system"))
 
-    def keep(self, system_id: str, harness_id: str, bundles: Sequence[str]) -> None:
-        """Have the design draw these bundles anew as Prism has them, over what someone shaped there."""
+    def keep(self, system_id: str, harness_id: str, shapes: Mapping[str, Shape | None]) -> None:
+        """Have the design draw these bundles anew as Prism has them, over what someone shaped there; those without a shape, no more."""
         with self._connect() as conn:
             conn.execute("UPDATE ws_system_cad_links SET keep = (keep - %s::text[]) || %s WHERE system_id = %s AND harness_id = %s",
-                         (list(bundles), Jsonb(list(bundles)), system_id, harness_id))
+                         (list(shapes), Jsonb({b: s for b, s in shapes.items() if s is not None}), system_id, harness_id))
             conn.commit()
 
     def seen(self, system_id: str, harness_ids: list[str], design_id: str) -> dict[str, list[str]]:

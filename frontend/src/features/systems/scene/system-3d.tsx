@@ -20,7 +20,7 @@ import { ConnectorMarks, type Pointing } from "./connector-marks";
 import { GHOST, ownHarnesses, packagedHarnesses } from "./harness";
 import { changeCount, hiddenCount, MATE, NOTHING_HIDDEN, sceneDescriptor, takeChanges, waitingChanges } from "./scene";
 import { SceneMenu } from "./scene-menu";
-import { asShaped, beginDrag, handlesOf, lengthOf, removePoint, saveDraft, shapingOf, type Draft } from "./shaping";
+import { asShaped, beginDrag, handlesOf, lengthOf, saveDraft, shapingOf, withoutPoint, type Draft } from "./shaping";
 import { setShaping, shapingNow, useChosen } from "./shaping-store";
 import type { SceneState } from "./use-scene";
 import { notPlaced, notRouted, type Waiting } from "./waiting";
@@ -169,12 +169,15 @@ export function System3d({ systemId, document, view, state, below, selected, tra
       if (kind === "waypoint" || kind === "branch-point") { setShaping({ chosen: id }); return; }
       // What moves is the bundle, not one of its wires.
       const moved = latest.current.moving && bundle ? bundle : id;
+      setShaping({ chosen: null });
       chose(`${harness}/${moved.replace(GHOST, "")}`, kind === "wire" && moved === id);
     };
     let drag: ReturnType<typeof beginDrag> = null;
+    let frame = 0;
+    const draw = (draft: Draft | null) => { const now = latest.current.describe(draft); if (now) whenReady(element, (v) => v.setHarnesses(now.made.harnesses)); };
     const onDrag = (event: Event) => {
       const { phase, target, fromMm, pointMm } = (event as CustomEvent<PrismSystemHarnessDragDetail>).detail;
-      const { shaped: h, toShape: of, describe: show } = latest.current;
+      const { shaped: h, toShape: of } = latest.current;
       if (phase === "start") {
         drag = h && of ? beginDrag(h, of.bundle, target, fromMm) : null;
         setDragging(drag !== null);
@@ -182,19 +185,23 @@ export function System3d({ systemId, document, view, state, below, selected, tra
       if (!drag || !h) return;
       const draft = phase === "cancel" ? null : drag.at(pointMm);
       const chosen = drag.chosen;
+      cancelAnimationFrame(frame);
       if (phase === "end" || phase === "cancel") {
         drag = null;
         setDragging(false);
         if (tip.current) tip.current.hidden = true;
         if (draft) latest.current.onApply(saveDraft(h, draft));
+        else draw(null);
         setShaping({ draft: null, chosen });
         return;
       }
-      setShaping({ draft, chosen });
-      const now = show(draft);
-      if (now) whenReady(element, (v) => v.setHarnesses(now.made.harnesses));
-      const run = of?.bundle && asShaped(h, draft).bundles.find((b) => b.id === of.bundle!.id)?.run;
-      if (run && tip.current) { tip.current.hidden = false; tip.current.textContent = `${Math.round(lengthOf(run.points))} mm`; }
+      // A pointer may move more often than there are frames to show it.
+      frame = requestAnimationFrame(() => {
+        setShaping({ draft, chosen });
+        draw(draft);
+        const run = of?.bundle && asShaped(h, draft).bundles.find((b) => b.id === of.bundle!.id)?.run;
+        if (run && tip.current) { tip.current.hidden = false; tip.current.textContent = `${Math.round(lengthOf(run.points))} mm`; }
+      });
     };
     const onPointer = (event: PointerEvent) => {
       const box = drag && area.current?.getBoundingClientRect();
@@ -228,6 +235,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
     element.addEventListener("prism-semantic-viewer:error", onError);
     window.addEventListener("pointermove", onPointer);
     return () => {
+      cancelAnimationFrame(frame);
       element.removeEventListener("prism-semantic-viewer:harness-drag", onDrag);
       window.removeEventListener("pointermove", onPointer);
       element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection);
@@ -237,19 +245,20 @@ export function System3d({ systemId, document, view, state, below, selected, tra
     };
   }, [element, latest]);
 
-  // A point that is selected goes before the bundle it is on.
+  // A point that is selected goes before the bundle it is on, and then the one after it. The bundle itself goes only when it is selected anew.
   useEffect(() => {
     if (!routed || !canEdit || !onScreen) return undefined;
     const onKey = (event: KeyboardEvent) => {
       const { shaped: h, toShape: of } = latest.current;
       const { chosen: id, draft } = shapingNow();
-      if ((event.key !== "Delete" && event.key !== "Backspace") || draft || !h || !of?.bundle || !id?.startsWith(`${of.bundle.id}:`)) return;
+      if ((event.key !== "Delete" && event.key !== "Backspace") || !h || !of?.bundle || !(id || draft)) return;
       if ((event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const index = Number(id.split(":")[1]);
-      latest.current.onApply(removePoint(h, of.bundle, index));
-      setShaping({ chosen: null });
+      const left = draft || !id ? null : withoutPoint(h, of.bundle, id);
+      if (!left) return;
+      latest.current.onApply(left.ops);
+      setShaping({ chosen: left.chosen });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

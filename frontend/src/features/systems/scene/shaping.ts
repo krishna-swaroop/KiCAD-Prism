@@ -173,10 +173,8 @@ export function asShaped(h: ViewHarness, draft?: Draft | null): ViewHarness {
 }
 
 /** Someone has shaped it in the open design too, since Prism last had it from there. */
-export function clashing(cad: HarnessCad | null | undefined, b: ViewBundle) {
-  if (!cad?.link?.live || !b.points || cad.keep?.includes(b.id)) return null;
-  return cad.bundles.find((c) => c.bundle === b.id && c.state === "changed") ?? null;
-}
+export const clashing = (cad: HarnessCad | null | undefined, id: string) =>
+  (cad?.link?.live && cad.clashes?.includes(id) ? cad.bundles.find((c) => c.bundle === id) ?? null : null);
 
 /** What the handles are of: a bundle with its points, or a branch. */
 export type Shaping = { bundle: ViewBundle; node?: undefined } | { node: string; bundle?: undefined };
@@ -231,6 +229,11 @@ export const saveDraft = (h: ViewHarness, { points, nodes }: Draft): Op[] => [
   ...[...points].map(([id, through]) => setItems(h, "bundles", [id], { points: through })),
 ];
 
-/** The op that takes one of a bundle's points away. */
-export const removePoint = (h: ViewHarness, bundle: ViewBundle, index: number): Op[] =>
-  [setItems(h, "bundles", [bundle.id], { points: fitted(h, bundle, branchPlaces(h)).filter((_, i) => i !== index) })];
+/** What takes the `chosen` point of a bundle away, and the one to have selected then. Null where that is no point of it. */
+export function withoutPoint(h: ViewHarness, bundle: ViewBundle, chosen: string): { ops: Op[]; chosen: string } | null {
+  const [of, at] = chosen.split(":");
+  const points = of === bundle.id ? fitted(h, bundle, branchPlaces(h)) : [];
+  const index = Number(at);
+  if (!points[index]) return null;
+  return { ops: [setItems(h, "bundles", [bundle.id], { points: points.filter((_, i) => i !== index) })], chosen: `${bundle.id}:${Math.min(index, points.length - 2)}` };
+}

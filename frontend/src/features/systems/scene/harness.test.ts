@@ -83,12 +83,19 @@ it("follows a harness as it is being shaped in CAD", () => {
   const end = (id: string, occ: string, pins: Record<string, Point3>) => ({ id, occ, at: { pins } });
   const own = { id: "h1", ...drawn(), ends: [end("c1", "obc", { 4: [1, 2, 3] }), end("c2", "eps", {})], wires: [{ id: "w1", a: { at: "c1", cavity: "4" }, b: { at: "c2", cavity: "1" } }] } as unknown as ViewHarness;
   const path: Point3[] = [[0, 0, 0], [50, 30, 0], [100, 0, 0]];
-  const cad = { shape: { bundles: [{ id: "b1", kept: true, path }] } } as unknown as HarnessCad;
+  const cad = { bundles: [], shape: { bundles: [{ id: "b1", kept: true, path }] } } as unknown as HarnessCad;
   const [h] = ownHarnesses([own], new Map([["h1", cad]]));
   expect(h.bundles[0].run!.points).toEqual(path);
   expect([...h.contacts]).toEqual([["c1 w1", [1, 2, 3]]]);
   expect(h.holders.get("c2")).toBe("eps");
   expect(ownHarnesses([own])[0].bundles[0].run!.points).toEqual(LINE);
+
+  // Shaped here too: both are shown until someone chooses, and then the one from here.
+  const clash = { ...cad, link: { live: true }, clashes: ["b1"], bundles: [{ bundle: "b1", state: "changed", path }] } as unknown as HarnessCad;
+  const [both] = ownHarnesses([own], new Map([["h1", clash]]));
+  expect([both.bundles[0].run!.points, both.theirs!.map((t) => t.points)]).toEqual([LINE, [path]]);
+  const [kept] = ownHarnesses([own], new Map([["h1", { ...clash, clashes: [], keep: ["b1"] }]]));
+  expect([kept.bundles[0].run!.points, kept.theirs]).toEqual([LINE, []]);
 });
 
 it("puts a package's harness where the package is, whatever it is moved to now", () => {

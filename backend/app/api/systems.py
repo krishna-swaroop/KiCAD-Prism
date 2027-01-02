@@ -705,6 +705,14 @@ class CadDesign(BaseModel):
     name: str = Field(min_length=1, max_length=400)
 
 
+class CadGiven(BaseModel):
+    """The points a bundle runs through, and where someone put the branches at its ends."""
+
+    points: list[tuple[Coordinate, Coordinate, Coordinate]] | None = Field(default=None, max_length=100)
+    a: tuple[Coordinate, Coordinate, Coordinate] | None = None
+    b: tuple[Coordinate, Coordinate, Coordinate] | None = None
+
+
 class CadLink(BaseModel):
     tool: Literal["solidcraft"]
     design: CadDesign
@@ -712,6 +720,10 @@ class CadLink(BaseModel):
     sketch: CadSketch | None = None
     #: Bundles whose path there is the one Prism last took from it: nobody has shaped them there since.
     agreed: list[str] = Field(default=[], max_length=1000)
+    #: What each bundle shaped in Prism was last drawn from there.
+    shapes: dict[str, CadGiven] = Field(default={}, max_length=1000)
+    #: The link may draw in the design.
+    draws: bool = False
     #: Bundles just drawn there as Prism has them, which answers a ``keep``.
     redrawn: list[str] = Field(default=[], max_length=1000)
 
@@ -724,6 +736,8 @@ class CadLinkInfo(BaseModel):
     live: bool
     seenAt: str
     linkedBy: str
+    #: It may draw in the design, and not only read it.
+    draws: bool = False
 
 
 class CadItem(BaseModel):
@@ -843,6 +857,8 @@ class HarnessCad(BaseModel):
     shape: CadShape | None = None
     #: Bundles the design is still to draw anew as Prism has them.
     keep: list[str] = []
+    #: Bundles shaped in Prism and in the design, where someone has to choose.
+    clashes: list[str] = []
 
 
 def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> dict[str, Any]:
@@ -850,12 +866,20 @@ def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> d
     if found is None:
         return {"link": None, "bundles": [], "unmatched": [], "shape": None}
     link, keep = found.pop("link"), found.pop("keep")
-    compared = _engine_service().cad(document, harness_id, {k: v for k, v in link.items() if k != "agreed"})
-    harness = next(h for h in document["harnesses"] if h["id"] == harness_id)
+    compared = _engine_service().cad(document, harness_id, {k: v for k, v in link.items() if k not in ("agreed", "shapes", "draws")})
+    shaped = cad_links.shaped_in_prism(_harness_of(document, harness_id))
+    drawn = link.get("shapes") or {}
+    changed = {b for b, shape in shaped.items() if not cad_links.same_shape(shape, drawn.get(b))}
     # Shaped in Prism since that path was taken: the design only has still to be drawn anew.
-    behind = {b["id"] for b in harness.get("bundles") or [] if b.get("points") is not None} & set(link.get("agreed") or ())
+    behind = changed & set(link.get("agreed") or ())
     bundles = [{**b, "state": "missing", "lengthMm": None, "path": [], "reason": None} if b["bundle"] in behind else b for b in compared["bundles"]]
-    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, **compared, "bundles": bundles, "keep": keep}
+    kept = sorted(cad_links.standing(keep, shaped))
+    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"], "draws": bool(link.get("draws"))}, **compared, "bundles": bundles,
+            "keep": kept, "clashes": [b["bundle"] for b in bundles if b["state"] == "changed" and b["bundle"] in changed and b["bundle"] not in kept]}
+
+
+def _harness_of(document: dict[str, Any], harness_id: str) -> dict[str, Any]:
+    return next(h for h in document["harnesses"] if h["id"] == harness_id)
 
 
 def _harness_document(role: Any, system_id: str, harness_id: str) -> dict[str, Any]:
@@ -878,21 +902,23 @@ def put_harness_cad(system_id: str, harness_id: str, body: CadLink, user: Authen
     """What `prism systems link` sends, on every change and every few seconds. The system itself does not change."""
     document = _harness_document(user.role, system_id, harness_id)
     link = body.model_dump(mode="json", exclude_none=True, by_alias=True, exclude={"redrawn"})
-    _cad_links.write(system_id, harness_id, link, actor=user.email, redrawn=body.redrawn)
+    _cad_links.write(system_id, harness_id, link, actor=user.email, redrawn=body.redrawn,
+                     shaped=cad_links.shaped_in_prism(_harness_of(document, harness_id)))
     return _harness_cad(document, system_id, harness_id)
 
 
 class CadKeep(BaseModel):
     bundles: list[str] = Field(min_length=1, max_length=1000)
+    #: False takes the choice back.
+    keep: bool = True
 
 
 @router.post("/{system_id}/harnesses/{harness_id}/cad/keep", response_model=HarnessCad, summary="Keep Prism's path for bundles shaped in CAD")
 def keep_harness_path(system_id: str, harness_id: str, body: CadKeep, user: AuthenticatedUser = Depends(require_designer)):
     """The linked design draws these bundles anew, over what someone shaped there. It does so when it is next open."""
     document = _harness_document(user.role, system_id, harness_id)
-    harness = next(h for h in document["harnesses"] if h["id"] == harness_id)
-    known = {b["id"] for b in harness.get("bundles") or []}
-    _cad_links.keep(system_id, harness_id, [b for b in dict.fromkeys(body.bundles) if b in known])
+    shaped = cad_links.shaped_in_prism(_harness_of(document, harness_id))
+    _cad_links.keep(system_id, harness_id, {b: shaped[b] if body.keep else None for b in body.bundles if b in shaped})
     return _harness_cad(document, system_id, harness_id)
 
 

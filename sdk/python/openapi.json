@@ -4554,6 +4554,107 @@
         "title": "CadDrawn",
         "type": "object"
       },
+      "CadGiven": {
+        "description": "The points a bundle runs through, and where someone put the branches at its ends.",
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "prefixItems": [
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    },
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    },
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          }
+        },
+        "title": "CadGiven",
+        "type": "object"
+      },
       "CadItem": {
         "description": "Something in the design. One whose ``id`` the system does not have is a part to take in.",
         "properties": {
@@ -4651,6 +4752,11 @@
             "minItems": 1,
             "title": "Bundles",
             "type": "array"
+          },
+          "keep": {
+            "default": true,
+            "title": "Keep",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4673,6 +4779,11 @@
           "design": {
             "$ref": "#/components/schemas/CadDesign"
           },
+          "draws": {
+            "default": false,
+            "title": "Draws",
+            "type": "boolean"
+          },
           "redrawn": {
             "default": [],
             "items": {
@@ -4689,6 +4800,15 @@
             "maxItems": 1000,
             "title": "Routes",
             "type": "array"
+          },
+          "shapes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadGiven"
+            },
+            "default": {},
+            "maxProperties": 1000,
+            "title": "Shapes",
+            "type": "object"
           },
           "sketch": {
             "anyOf": [
@@ -4719,6 +4839,11 @@
           "design": {
             "title": "Design",
             "type": "string"
+          },
+          "draws": {
+            "default": false,
+            "title": "Draws",
+            "type": "boolean"
           },
           "linkedBy": {
             "title": "Linkedby",
@@ -18824,6 +18949,14 @@
               "$ref": "#/components/schemas/CadBundle"
             },
             "title": "Bundles",
+            "type": "array"
+          },
+          "clashes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clashes",
             "type": "array"
           },
           "keep": {

@@ -695,7 +695,7 @@ export interface CadBundle {
   reason: string | null;
 }
 
-interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string }
+interface CadLinkInfo { tool: string; design: string; live: boolean; seenAt: string; linkedBy: string; /** It may draw in the design, and not only read it. */ draws?: boolean }
 
 /** A bundle as it is drawn in CAD; `from` says how much of which bundles it is made of. */
 export interface CadShaped {
@@ -726,13 +726,15 @@ export interface HarnessCad {
   shape: CadShape | null;
   /** Bundles the design is still to draw anew as Prism has them. */
   keep?: string[];
+  /** Bundles shaped here and in the design, where someone has to choose. */
+  clashes?: string[];
 }
 
 export const readHarnessCad = (systemId: string, harness: string, signal?: AbortSignal) =>
   fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad`, { signal });
-/** The linked design draws these bundles anew as Prism has them, over what someone shaped there. */
-export const keepHarnessPath = (systemId: string, harness: string, bundles: string[]) =>
-  fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad/keep`, send("POST", { bundles }), "Could not reach the CAD link");
+/** The linked design draws these bundles anew as Prism has them, over what someone shaped there; or, not to `keep` them, no longer does. */
+export const keepHarnessPath = (systemId: string, harness: string, bundles: string[], keep = true) =>
+  fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad/keep`, send("POST", { bundles, keep }), "Could not reach the CAD link");
 
 export interface SystemModel { key: string; name: string; kind: "step" | "glb"; up: "y" | "z"; boundsMm: Bounds; url: string }
 

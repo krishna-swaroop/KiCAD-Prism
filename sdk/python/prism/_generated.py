@@ -791,6 +791,13 @@ class CadDrawn(TypedDict, total=False):
     curves: list[str]
 
 
+class CadGiven(TypedDict, total=False):
+    """The points a bundle runs through, and where someone put the branches at its ends."""
+    a: list[Any] | None
+    b: list[Any] | None
+    points: list[list[Any]] | None
+
+
 class CadItem(TypedDict, total=False):
     """Something in the design. One whose ``id`` the system does not have is a part to take in."""
     id: str
@@ -800,21 +807,25 @@ class CadItem(TypedDict, total=False):
     translationMm: list[Any]
 
 
-class CadKeep(TypedDict, total=True):
+class CadKeep(TypedDict, total=False):
     bundles: list[str]
+    keep: bool
 
 
 class CadLink(TypedDict, total=False):
     agreed: list[str]
     design: CadDesign
+    draws: bool
     redrawn: list[str]
     routes: list[CadRoute]
+    shapes: dict[str, CadGiven]
     sketch: CadSketch | None
     tool: str
 
 
-class CadLinkInfo(TypedDict, total=True):
+class CadLinkInfo(TypedDict, total=False):
     design: str
+    draws: bool
     linkedBy: str
     live: bool
     seenAt: str
@@ -3354,6 +3365,7 @@ class HTTPValidationError(TypedDict, total=False):
 
 class HarnessCad(TypedDict, total=False):
     bundles: list[CadBundle]
+    clashes: list[str]
     keep: list[str]
     link: CadLinkInfo | None
     shape: CadShape | None

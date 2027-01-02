@@ -54,6 +54,8 @@ function shellHtml() {
       #harness-overlay { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
       #harness-overlay[hidden] { display: none; }
       #harness-overlay .harness-handle { pointer-events: all; cursor: grab; }
+      #harness-overlay .harness-handle:focus { outline: none; }
+      #harness-overlay .harness-handle:focus-visible .handle-body { stroke: #38bdf8; stroke-width: 3; }
       #harness-overlay .harness-handle.end { pointer-events: none; }
       #harness-overlay .harness-handle.end .handle-body { fill: #64748b; stroke: #fff; }
       #harness-overlay .handle-body { fill: #fff; stroke: #0f172a; stroke-width: 1.5; }
