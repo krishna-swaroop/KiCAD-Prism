@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 import sys
@@ -455,6 +456,65 @@ class SeatTests(unittest.TestCase):
         mine = self.of("b3")
         self.assertEqual(self.drawing.draw(self.shaped(cad={"b3"}), {}, same=["b3"], keep={"b3"}), [])
         self.assertEqual((self.of("b3"), self.drawing.redrawn), (mine, set()))
+
+    def test_undoing_a_path_taken_from_here_leaves_it_here_to_take_again(self) -> None:
+        points = {"b3": [[20, 20, 80], [60, 180, 80]]}
+        for before in (self.shaped(points), self.shaped(points, at=[50, 60, 70]), self.see()):
+            with self.subTest(before=before["harnesses"][0]["bundles"][2]):
+                self.setUp()
+                self.drawing.draw(before, {})
+                self.hand("b3", 2, [33, 180, 300])
+                self.hand("b3", 4, [0, 280, 10])
+                mine, taken = self.of("b3"), copy.deepcopy(before)
+                taken["harnesses"][0]["bundles"][2].pop("points", None)
+                taken["harnesses"][0]["bundles"][2]["run"] = {"source": "cad"}
+                self.assertEqual(self.drawing.draw(taken, {}, same=["b3"]), [])
+                # Typing a length takes the path away too, and gives no other shape.
+                typed = copy.deepcopy(taken)
+                del typed["harnesses"][0]["bundles"][2]["run"]
+                for now in (before, taken, typed, taken, before):
+                    self.assertEqual((self.drawing.draw(now, {}, same=["b3"]), self.of("b3")), ([], mine))
+                self.assertEqual((self.drawing.read()["agreed"], [r["name"] for r in self.drawing.routes()]), ([], ["h1/b3"]))
+
+    def test_a_branch_taken_elsewhere_here_asks_for_a_choice_on_all_it_holds(self) -> None:
+        at = [50, 60, 70]
+        self.drawing.draw(self.shaped(at=at), {})
+        self.hand("b3", 0, [80, 80, 80])
+        self.assertEqual(self.drawing.draw(self.shaped(at=at, cad={"b3"}), {}, same=["b3"]), [])
+        shaped = self.shaped({"b3": [[10, 200, 50]]}, at=at)
+        self.assertEqual(self.drawing.draw(shaped, {}), ["B1, B2 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.drawing.read()["shapes"], {})
+        self.assertIn("shaped B1, B2, B3 as in Prism", self.drawing.draw(shaped, {}, keep={"b1", "b2"}))
+        self.assertEqual((self.of("b1")[-1], self.of("b3")[0], self.of("b3")[1]), (at, at, [10, 200, 50]))
+
+    def test_the_same_length_by_chance_is_no_agreement(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        mine = self.of("b3")
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}), {}, same=["b3"]), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.of("b3"), mine)
+
+    def test_curves_of_unknown_making_in_an_older_design_are_someones_own(self) -> None:
+        self.drawing.draw(self.see(), {})
+        note, = self.cad.notes.values()
+        note["kept"] = note["bundles"]["b3"]["curves"]
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}), {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual([r["name"] for r in self.drawing.routes()], ["h1/b3"])
+
+    def test_a_note_never_holds_more_than_solidcraft_takes(self) -> None:
+        names = [f"c{n}" for n in range(220)]
+        at = {c: [1000.123 * math.cos(n), 1000.123 * math.sin(n), n * 1.01] for n, c in enumerate(names)}
+        sizes, command = [], self.cad.command
+
+        def sized(name, document, /, **p):
+            if name == "document.metadata.set":
+                sizes.append(len(json.dumps(p["value"], separators=(",", ":"))))
+            return command(name, document, **p)
+
+        self.cad.command = sized
+        for shift in (0, 5):
+            self.drawing.draw(placed(view(*((f"b{n}", c, "n1") for n, c in enumerate(names))), {c: [x + shift, y, z] for c, (x, y, z) in at.items()}), {})
+        self.assertLess(max(sizes), 65536)
 
     def test_a_branch_waits_for_every_bundle_on_it(self) -> None:
         self.drawing.draw(self.see(), {})

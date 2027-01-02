@@ -23,7 +23,7 @@ from app.services import event_log
 from app.services.design_bundle.errors import DesignDataPending
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.systems import addables, harness_files, pictures
-from app.systems.cad_links import CadLinks
+from app.systems.cad_links import CadLinks, same_shape, shaped_in_prism
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
 from support.postgres import requires_scratch_postgres, scratch_schema
@@ -422,6 +422,11 @@ class SystemStoreTests(StoreCase):
             as_here = {**drawn, "shapes": {"b1": {"points": [[5, 5, 5.0004]], "a": None, "b": None}}}
             found = client.put(url, json=as_here).json()
             self.assertEqual((found["clashes"], found["bundles"][0]["state"]), ([], "changed"))
+            # A branch on a path from CAD is where that ends: what was said of it here asks nothing of its neighbours.
+            shapes = shaped_in_prism({"nodes": [{"id": "bp1", "at": [1, 2, 3]}], "bundles": [
+                {"id": "b1", "a": "c1", "b": "bp1"}, {"id": "b2", "a": "bp1", "b": "c2", "path": [[0, 0, 0], [1, 1, 1]]}]})
+            self.assertEqual(shapes, {"b1": {"points": None, "a": None}})
+            self.assertTrue(same_shape(shapes["b1"], {"b": [1, 2, 3]}))
             keep()
             with self.store._connect() as conn:
                 conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute' WHERE harness_id = 'h1'")

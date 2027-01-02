@@ -875,7 +875,7 @@ def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> d
     bundles = [{**b, "state": "missing", "lengthMm": None, "path": [], "reason": None} if b["bundle"] in behind else b for b in compared["bundles"]]
     kept = sorted(cad_links.standing(keep, shaped))
     return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"], "draws": bool(link.get("draws"))}, **compared, "bundles": bundles,
-            "keep": kept, "clashes": [b["bundle"] for b in bundles if b["state"] == "changed" and b["bundle"] in changed and b["bundle"] not in kept]}
+            "keep": kept, "clashes": [b["bundle"] for b in bundles if b["state"] in ("changed", "same") and b["bundle"] in changed and b["bundle"] not in kept]}
 
 
 def _harness_of(document: dict[str, Any], harness_id: str) -> dict[str, Any]:

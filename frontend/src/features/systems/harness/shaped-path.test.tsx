@@ -46,6 +46,18 @@ it("says what it waits for once a choice is made, which can be taken back", () =
   expect(onKeepPath).toHaveBeenCalledWith("b1", false);
 });
 
+it("says what has to be settled before a path can be drawn", () => {
+  const two = harness([bundle, { ...bundle, id: "b2", designator: "B2", a: "c2" }]);
+  const waiting = cad(["b1"]);
+  show({ harness: two, cad: { ...waiting, clashes: ["b2"], bundles: [...waiting.bundles, { ...waiting.bundles[0], bundle: "b2" }] } });
+  expect(screen.getByRole("status").textContent).toBe("Choose a path for B2 first");
+});
+
+it("says that new branches come first", () => {
+  show({ cad: { ...cad(["b1"]), shape: { state: "proposed", reason: null, point: null, bundles: [] } } });
+  expect(screen.getByRole("status").textContent).toBe("Accept the new branches in Layout first");
+});
+
 it("has nothing drawn by a link that only reads", () => {
   show({ cad: cad([], false) });
   expect(screen.queryByText("Keep mine")).toBeNull();

@@ -29,24 +29,27 @@ _SAME_MM = 0.001
 
 
 def shaped_in_prism(harness: Mapping[str, Any]) -> dict[str, Shape]:
-    """The shape of each bundle that does not run as a CAD design had it. Like the link, a branch on one that does is where that ends."""
+    """The shape of each bundle that does not run as a CAD design had it. A branch on one that does is where
+    that ends, whatever was said of it here, so nothing is said of it."""
     bundles = harness.get("bundles") or []
     on_cad = {p for b in bundles if b.get("path") for p in (b["a"], b["b"])}
     at = {n["id"]: n.get("at") for n in harness.get("nodes") or [] if n["id"] not in on_cad}
-    return {b["id"]: {"points": b.get("points"), "a": at.get(b["a"]), "b": at.get(b["b"])} for b in bundles if not b.get("path")}
+    return {b["id"]: {"points": b.get("points"), **{side: at.get(b[side]) for side in "ab" if b[side] not in on_cad}} for b in bundles if not b.get("path")}
 
 
-def same_shape(one: Shape | None, other: Shape | None) -> bool:
+def same_shape(now: Shape, was: Shape | None) -> bool:
+    """Whether a bundle is shaped ``now`` as it ``was``, in what is said of it."""
     def near(p: Any, q: Any) -> bool:
         return p is q or p is not None and q is not None and all(abs(u - v) <= _SAME_MM for u, v in zip(p, q))
 
-    (p, a, b), (q, c, d) = (((s or {}).get("points"), (s or {}).get("a"), (s or {}).get("b")) for s in (one, other))
-    return near(a, c) and near(b, d) and ((p is None) == (q is None)) and len(p or ()) == len(q or ()) and all(map(near, p or (), q or ()))
+    was = was or {}
+    p, q = now.get("points"), was.get("points")
+    return all(near(now[side], was.get(side)) for side in "ab" if side in now) and ((p is None) == (q is None)) and len(p or ()) == len(q or ()) and all(map(near, p or (), q or ()))
 
 
 def standing(keep: Mapping[str, Shape], shaped: Mapping[str, Shape]) -> dict[str, Shape]:
     """The choices that still hold: the bundle is as it was when someone chose it."""
-    return {b: s for b, s in keep.items() if b in shaped and same_shape(s, shaped[b])}
+    return {b: s for b, s in keep.items() if b in shaped and same_shape(shaped[b], s)}
 
 
 class LinkedElsewhere(errors.Conflict):

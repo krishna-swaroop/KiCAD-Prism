@@ -459,6 +459,11 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
   const routed = cad?.bundles.find((b) => b.bundle === bundle.id);
   const clash = clashing(cad, bundle.id);
   const waits = Boolean(cad?.keep?.includes(bundle.id));
+  // A branch moves in the design once every bundle on it may.
+  const first = cad?.link && (waits || (bundle.points && routed?.state === "missing"))
+    ? harness.bundles.filter((b) => b.id !== bundle.id && [b.a, b.b].some((id) => (id === bundle.a || id === bundle.b) && !endOf(harness, id)) && clashing(cad, b.id)) : [];
+  const waiting = first.length ? `Choose a path for ${first.map((b) => designator(b.id)).join(", ")} first`
+    : waits ? (cad!.shape?.state === "proposed" ? "Accept the new branches in Layout first" : `Waiting for ${toolName(cad!.link!.tool)} to draw this path`) : null;
   const wires = harness.wires.filter((w) => bundle.wires.includes(w.id));
   const at = (id: string) => <button type="button" className="font-mono hover:underline" onClick={() => onSelect([id])}>{designator(id)}</button>;
   return (
@@ -482,11 +487,11 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
           ) : null}
         </Section>
       ) : null}
-      {waits && cad?.link ? (
+      {waiting ? (
         <Section>
           <div className="flex items-center gap-2 text-xs leading-4">
-            <span className="min-w-0 flex-1" role="status">{`Waiting for ${toolName(cad.link.tool)} to draw this path`}</span>
-            {canEdit ? <Button size="xs" variant="outline" onClick={() => onKeepPath(bundle.id, false)}>Cancel</Button> : null}
+            <span className="min-w-0 flex-1" role="status">{waiting}</span>
+            {canEdit && waits ? <Button size="xs" variant="outline" onClick={() => onKeepPath(bundle.id, false)}>Cancel</Button> : null}
           </div>
         </Section>
       ) : null}
