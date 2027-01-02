@@ -356,6 +356,28 @@ describe("indexed rules, layout boxes, hit tests, and incremental routing", () =
     expect(markerA?.about).toHaveLength(21);
   });
 
+  it("routes wires round blocks and apart from each other while a block is dragged", () => {
+    const js = ["J1", "J2", "J3", "J4"].map((name) => connector(name));
+    const boards = ["a", "b", "c"].map((id) => board(id, ...js));
+    const at = { a: { x: 0, y: 0 }, b: { x: 203.2, y: 0 }, c: { x: 101.6, y: 101.6 } };
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })), layout: at,
+      connections: [...js.slice(0, 3).map(({ name }) => ["a", "b", name]), ["a", "c", "J4"]].map(([a, b, conn], i) => ({ id: `l${i}`, kind: "link", a: { occ: a, conn }, b: { occ: b, conn } })),
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const base = sheetGeometry(document, view);
+    const through = ({ items, wires }: typeof base) => wires.flatMap((w) => items.filter((b) => w.points.slice(1).some((q, i) => {
+      const p = w.points[i];
+      return Math.max(p.x, q.x) > b.x && Math.min(p.x, q.x) < b.x + b.w && Math.max(p.y, q.y) > b.y && Math.min(p.y, q.y) < b.y + b.h;
+    })).map((b) => `${w.id} ${b.id}`));
+    for (const [id, x, y] of [["a", 20.32, 50.8], ["a", 203.2, 101.6], ["c", 101.6, 0], ["b", 101.6, -50.8]] as const) {
+      const moved = { ...document, layout: { ...at, [id]: { x, y } } } as unknown as SystemDocument;
+      const live = dragSheetGeometry(base, moved, view, new Set([id]));
+      expect([id, x, y, through(live), meetings(live.wires.map((w) => w.points))]).toEqual([id, x, y, [], []]);
+      for (const w of live.wires) expect(w.blocked).toBeFalsy();
+    }
+  });
+
   it("keeps unattached wires in place during live drag and matches a cold sheetGeometry on drop", () => {
     const boards = [
       board("a", connector("J1"), connector("J2")),

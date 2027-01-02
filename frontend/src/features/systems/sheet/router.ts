@@ -138,16 +138,17 @@ function sameWireWithTurns(cw: CachedWire, a: Port, b: Port, ta: Point, tb: Poin
 /**
  * Routes `pairs` in order, each keeping to the rules against the ones before it. Null: no path at all.
  * Those with `vias` go first, so the rest keep clear of what was placed by hand; one that cannot run
- * through its vias takes its turn as if it had none.
+ * through its vias takes its turn as if it had none. Those in `kept` are there already and stay as they
+ * are; the rest keep clear of them too.
  */
-export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Via[] | undefined)[] = []): (Routed | null)[] {
+export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Via[] | undefined)[] = [], kept?: (Routed | undefined)[]): (Routed | null)[] {
   if (!pairs.length) {
     lastRoute = null;
     return [];
   }
 
   // Exact unchanged call: same walls and exact same wires in the same order -> return fresh copies immediately.
-  if (lastRoute && pairs.length === lastRoute.wires.length && sameWalls(lastRoute.walls, walls)) {
+  if (!kept && lastRoute && pairs.length === lastRoute.wires.length && sameWalls(lastRoute.walls, walls)) {
     let allSame = true;
     for (let i = 0; i < pairs.length; i += 1) {
       if (!sameEnds(lastRoute.wires[i], pairs[i][0], pairs[i][1], vias[i])) { allSame = false; break; }
@@ -165,6 +166,7 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
   };
   for (const p of ports) grow(p.end.x, p.end.y);
   for (const list of vias) if (list) for (const p of list) grow(p.x, p.y);
+  for (const r of kept ?? []) if (r) for (const p of r.points) grow(p.x, p.y);
   for (const b of walls) { grow(b.x, b.y); grow(b.x + b.w, b.y + b.h); }
 
   const i0 = cell(left) - ROOM;
@@ -209,7 +211,7 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
 
   // Append-only reuse: ALL wires of the last call must appear first, identically, with same walls & bounds,
   // and no added wire may carry vias (which run in Pass 1 ahead of Pass-2 wires).
-  const prevCache = lastRoute && pairs.length > lastRoute.wires.length
+  const prevCache = !kept && lastRoute && pairs.length > lastRoute.wires.length
     && lastRoute.i0 === i0 && lastRoute.j0 === j0 && lastRoute.W === W && lastRoute.H === H
     && sameWalls(lastRoute.walls, walls)
     ? lastRoute : null;
@@ -696,6 +698,17 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
   const nextWires: CachedWire[] = new Array(pairs.length);
 
   try {
+    kept?.forEach((r, pair) => {
+      if (!r) return;
+      const coords: number[] = [];
+      for (let m = 0; m < r.points.length; m += 1) {
+        const [p, q] = m ? [r.points[m - 1], r.points[m]] : [r.points[0], r.points[1]];
+        const d = Math.abs(q.x - p.x) >= Math.abs(q.y - p.y) ? (q.x >= p.x ? 0 : 2) : q.y > p.y ? 1 : 3;
+        coords.push(cell(r.points[m].x), cell(r.points[m].y), d);
+      }
+      stampCached(Int32Array.from(coords));
+      out[pair] = r;
+    });
     const startPair = canAppend && prevCache ? prevCache.wires.length : 0;
     if (canAppend && prevCache) {
       for (let pair = 0; pair < startPair; pair += 1) {
@@ -707,7 +720,7 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     } else {
       for (let pair = 0; pair < pairs.length; pair += 1) {
         const given = vias[pair];
-        if (!given?.length) continue;
+        if (!given?.length || out[pair]) continue;
         const path = throughVias(pair * 2, given);
         if (path) {
           const laid = lay(pair * 2, path);
@@ -735,7 +748,7 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
       }
     }
 
-    lastRoute = { i0, j0, W, H, walls: wallExact, initCols, initRows, wires: nextWires, out: out.slice() };
+    if (!kept) lastRoute = { i0, j0, W, H, walls: wallExact, initCols, initRows, wires: nextWires, out: out.slice() };
   } finally {
     for (let r = 0; r < reachedLen; r += 1) pooledCDist[pooledReached[r]] = FAR;
     reachedLen = 0;
