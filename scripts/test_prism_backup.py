@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -24,6 +25,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import prism_backup
+
+CADDY_VOLUME = gzip.compress(b"caddy-volume", mtime=0)
 
 
 def member_names(archive_path: Path) -> set[str]:
@@ -1034,7 +1037,7 @@ class CreateTests(unittest.TestCase):
                 during_dump()
                 kwargs["stdout"].write(b"dump")
             elif "--entrypoint" in command:
-                kwargs["stdout"].write(b"caddy-volume")
+                kwargs["stdout"].write(CADDY_VOLUME)
             return subprocess.CompletedProcess(command, 0, stderr=b"")
 
         args = argparse.Namespace(root=root, env_file=None, compose_file=None, output=output, hot=hot, quick=quick)
@@ -1850,6 +1853,22 @@ class VerifyTests(unittest.TestCase):
             problems, _ = prism_backup.archive_checksum_problems(manifest, damaged)
             self.assertEqual(problems, [("postgres.dump", "checksum does not match the manifest")])
 
+    def test_a_payload_packed_wrongly_is_found_though_its_recorded_checksum_matches(self) -> None:
+        import hashlib
+
+        content = os.urandom(300_000) + bytes(40_000_000)
+        good = gzip.compress(content, 1)
+        flipped = bytearray(good)
+        flipped[1000] ^= 2
+        cases = {"good": (good, ""), "flipped": (bytes(flipped), "damaged when it was packed"), "short": (good[:-20], "ends too early")}
+        for label, (payload, reason) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                manifest = {"schema": prism_backup.MANIFEST_SCHEMA, "checksums": {"stores.tar.gz": hashlib.sha256(payload).hexdigest()}}
+                archive = self._archive(tmp, manifest, {"stores.tar.gz": payload})
+                with contextlib.redirect_stdout(io.StringIO()) as shown:
+                    self.assertEqual(prism_backup.verify(argparse.Namespace(archive=archive)), 1 if reason else 0)
+                self.assertIn(reason, shown.getvalue())
+
     def test_runs_standalone_without_prism_deploy(self) -> None:
         """`git show <tag>:scripts/prism_backup.py` must be enough to verify."""
         import hashlib
@@ -1922,7 +1941,7 @@ class RestoreExtrasTests(unittest.TestCase):
             self.assertEqual((target / "data/secrets/release-signing.key").read_text(encoding="utf-8"), "signing")
             self.assertEqual((target / "data/projects/Board/Board.kicad_pcb").read_text(encoding="utf-8"), "board")
             self.assertEqual((target / "sites/wiki.caddy").read_text(encoding="utf-8"), "wiki.example.com {}\n")
-            self.assertEqual(caddy_stdin, [b"caddy-volume"])
+            self.assertEqual(caddy_stdin, [CADDY_VOLUME])
             stop = next(call for call in calls if compose_verb(call) == "stop")
             self.assertIn("caddy", stop)
             self.assertEqual([p.name for p in target.iterdir() if p.name.startswith(".prism-")], [])
