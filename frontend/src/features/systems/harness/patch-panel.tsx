@@ -45,7 +45,7 @@ export function PatchPanel(props: Wired & { patch: DocumentPatch; onDelete: () =
       const span = (i: number) => { const [p, q] = [first.stops[i].pin, last.stops[i].pin]; return p === q ? p : `${p}–${q}`; };
       const side = (half: Half, i: number) => <span className="flex items-center gap-1">{row[half].length ? null : <CircleDashed aria-label="Not wired" className="size-3" />}{span(i) ?? "—"}</span>;
       const button = (
-        <Button size="xs" variant="ghost" className="min-w-12 justify-between bg-input/30 font-mono font-normal disabled:opacity-100" aria-label={`Pin ${span(0)}`} aria-haspopup="listbox" disabled={!canEdit} onClick={() => setMoving(first.id)}>
+        <Button size="xs" variant="ghost" className="min-w-12 justify-between bg-input/30 font-mono font-normal disabled:bg-transparent disabled:opacity-100" aria-label={`Pin ${span(0)}`} aria-haspopup="listbox" disabled={!canEdit} onClick={() => setMoving(first.id)}>
           {span(0)}{canEdit ? <ChevronDown className="text-muted-foreground" /> : null}
         </Button>
       );

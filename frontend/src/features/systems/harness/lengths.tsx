@@ -43,7 +43,7 @@ function source(term: LengthTerm | undefined, at: string): string {
 
 function Line({ label, children, field, strong }: { label: ReactNode; children?: ReactNode; field: ReactNode; strong?: boolean }) {
   return (
-    <div className={cn("grid min-h-8 py-0.5 grid-cols-[minmax(0,1fr)_5.75rem] items-center gap-x-2 text-xs", strong && "mt-1 border-t pt-1 font-medium")}>
+    <div className={cn("grid min-h-8 py-0.5 grid-cols-[minmax(0,1fr)_6.25rem] items-center gap-x-2 text-xs", strong && "mt-1 border-t pt-1 font-medium")}>
       {/* What it is from goes under the name where there is no room beside it. */}
       <span className="flex min-w-0 flex-wrap gap-x-2">
         <span className={cn("w-24 shrink-0 truncate", !strong && "text-muted-foreground")}>{label}</span>

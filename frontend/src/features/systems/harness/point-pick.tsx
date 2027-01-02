@@ -33,7 +33,7 @@ export function PointPick({ label, bare, harness, from, value, wires, disabled, 
   const button = (what: "place" | "pin", text: string, className: string) => {
     const own = (
       <Button type="button" size="xs" variant="ghost" disabled={disabled} aria-label={what === "place" ? label : `${label} pin`} aria-haspopup="listbox"
-        className={`h-7 justify-between bg-input/30 font-mono font-normal disabled:opacity-100 ${className}`} onClick={() => { setPlace(value.at); setOpen(what); }}>
+        className={`h-7 justify-between bg-input/30 font-mono font-normal disabled:bg-transparent disabled:opacity-100 ${className}`} onClick={() => { setPlace(value.at); setOpen(what); }}>
         <span className="truncate">{text}</span>{disabled ? null : <ChevronDown className="text-muted-foreground" />}
       </Button>
     );

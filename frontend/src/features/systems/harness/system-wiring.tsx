@@ -462,7 +462,7 @@ export function SystemWiring(props: SystemWiringProps) {
   const base = useMemo(() => systemGeometry(model, places), [model, places]);
   const g = useMemo(() => (shown === places ? base : systemGeometry(model, shown)), [model, shown, places, base]);
   const settled = base.bounds;
-  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25,
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25, below: 56,
     place: `${props.place} all`, reveal: { request: props.reveal, at: selected.flatMap((id) => [`[data-run="${id}"]`, `[data-run^="${id}/"]`, `[data-area="${id}"]`, `[data-card="p:${id}"]`]).join() || "none" } });
 
   const byHarness = useMemo(() => runsByHarness(model), [model]);

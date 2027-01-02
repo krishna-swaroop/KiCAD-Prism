@@ -355,7 +355,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const trunks = useMemo(() => trunksOf(harness, g.ports, kept), [harness, g, kept]);
   const settled = base.bounds;
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, {
-    fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
+    fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, below: 56, ignoreWheelSelector: "[data-overlay]",
     place: `${props.place} wiring`, reveal: { request: props.reveal, at: selected.map((id) => `[data-item="${id}"]`).join() || "none" },
   });
   const from = live?.kind === "wire" ? live.from : null;

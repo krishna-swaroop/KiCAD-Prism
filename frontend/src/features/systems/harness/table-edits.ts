@@ -1,12 +1,13 @@
 /** The wiring table's cells as text: what one shows, what typing one means, and what a pasted block makes. */
 import type { Op, ViewHarness, ViewWire, WireEnd } from "../api";
-import { WIRE_COLOURS, items, mm, readNumber, readSize, sizeText, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
+import { items, mm, readNumber, readSize, sizeText, parsePoint, pinOf, pointKey, pointName, refusal, samePoint, setItems } from "./model";
+import { readColour } from "./wire-import";
 
 export type Column = "from" | "to" | "size" | "color" | "stripe" | "part" | "lengthMm" | "label";
 export const COLUMNS: { key: Column; title: string; width: string }[] = [
   { key: "from", title: "From", width: "w-28" }, { key: "to", title: "To", width: "w-28" }, { key: "size", title: "Size", width: "w-20" },
-  { key: "color", title: "Colour", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-36" },
-  { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-32" },
+  { key: "color", title: "Color", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-32" },
+  { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-24" },
 ];
 
 export function cellText(wire: ViewWire, column: Column): string {
@@ -49,11 +50,9 @@ export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column,
     return length !== null && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };
   }
   if (column === "color" || column === "stripe") {
-    const [base, stripe] = value.toLowerCase().split("/").map((v) => v.trim());
-    const wrong = [base, stripe].find((c) => c && !WIRE_COLOURS[c === "gray" ? "grey" : c]);
-    if (wrong) return { error: `${wrong} is not a colour` };
-    const name = (c: string) => (c === "gray" ? "grey" : c);
-    return { set: { [column]: name(base), ...(stripe && column === "color" ? { stripe: name(stripe) } : {}) } };
+    const read = value.startsWith("/") ? null : readColour(value);
+    if (!read || (read.stripe && column === "stripe")) return { error: `${value} is not a color` };
+    return { set: { [column]: read.color, ...(read.stripe ? { stripe: read.stripe } : {}) } };
   }
   return { set: { [column]: value } };
 }
@@ -71,7 +70,7 @@ export function pasteRows(h: ViewHarness, wires: ViewWire[], text: string, row: 
   lines.forEach((line, i) => {
     if (!line.trim()) return;
     const cells = line.split("\t");
-    if (i === heading && COLUMNS.slice(first).some((c, j) => cells[j]?.trim().toLowerCase() === c.title.toLowerCase())) { row -= i + 1; return; }
+    if (i === heading && COLUMNS.slice(first).some((c, j) => cells[j]?.trim().toLowerCase().replace("colour", "color") === c.title.toLowerCase())) { row -= i + 1; return; }
     const wire = wires[row + i] ?? null;
     const set: Record<string, unknown> = {};
     const refuse = (why: string) => { out.refused.push(`Row ${i + 1}: ${why}`); };

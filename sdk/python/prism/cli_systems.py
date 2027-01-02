@@ -244,7 +244,7 @@ def _assembly(client: Any, args: argparse.Namespace) -> int:
         path = Path(args.file)
         return _show_assembly(args, _send_assembly(client, args.system, path.name, path.read_bytes()))
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
+    from .solidcraft import SolidCraftError, cache_folder
 
     cache = cache_folder()
     cad = found = None
@@ -262,8 +262,7 @@ def _assembly(client: Any, args: argparse.Namespace) -> int:
         while True:
             try:
                 if cad is None:
-                    cad = SolidCraft([find(), "mcp", "--allow-path", str(cache)])
-                    found = _design(cad, wanted)
+                    cad, found = _open(wanted, cache)
                     wanted = tuple(filter(None, (found.get("path"), found["document_id"])))
                     sent = seen = None
                 now = cad.revision(found["document_id"])
@@ -357,6 +356,19 @@ def _save(body: Any, output: str | None, name: str) -> int:
     return 0
 
 
+def _open(wanted: tuple[str, ...], cache: Path) -> tuple[Any, dict[str, Any]]:
+    """The design and a connection that may use no folder but the cache and the design's own, which it reads the design by."""
+    from .solidcraft import SolidCraft, find
+
+    asking = SolidCraft([find(), "mcp", "--compact"])
+    try:
+        found = _design(asking, wanted)
+    finally:
+        asking.close()
+    folders = [str(cache), *([str(Path(found["path"]).parent)] if found.get("path") else [])]
+    return SolidCraft([find(), "mcp", "--compact", *(part for folder in folders for part in ("--allow-path", folder))]), found
+
+
 def _design(cad: Any, wanted: tuple[str, ...]) -> dict[str, Any]:
     from .solidcraft import SolidCraftError
 
@@ -379,7 +391,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
         return _link_places(client, args)
     from .cad_follow import Follower
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
+    from .solidcraft import SolidCraftError, cache_folder
 
     if args.unlink:
         for harness in [args.harness] if args.harness else [h["id"] for h in client.get_system(args.system)["document"].get("harnesses") or []]:
@@ -404,8 +416,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
         while True:
             try:
                 if cad is None:
-                    cad = SolidCraft([find(), "mcp", "--compact", "--allow-path", str(cache)])
-                    design = _design(cad, wanted)
+                    cad, design = _open(wanted, cache)
                     wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
                     follower = Follower(client, cad, design, args.system, args.harness, cache=cache, read_only=args.read_only,
                                         redraw=redraw, say=say)
@@ -453,7 +464,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
     """Keep where a system's boards and parts sit in step with a design, until interrupted."""
     from .cad_place import NotYet, Placement, with_poses
     from .client import PrismError
-    from .solidcraft import SolidCraft, SolidCraftError, cache_folder, find
+    from .solidcraft import SolidCraftError, cache_folder
 
     if args.redraw:
         raise SystemExit("--redraw is for a harness")
@@ -508,8 +519,7 @@ def _link_places(client: Any, args: argparse.Namespace) -> int:
         while True:
             try:
                 if cad is None:
-                    cad = SolidCraft([find(), "mcp", "--compact", "--allow-path", str(cache)])
-                    found = _design(cad, wanted)
+                    cad, found = _open(wanted, cache)
                     wanted = tuple(filter(None, (found.get("path"), found["document_id"])))
                     design = Placement(cad, found, args.system, cache=cache, download=download, upload=upload,
                                        read_only=args.read_only)

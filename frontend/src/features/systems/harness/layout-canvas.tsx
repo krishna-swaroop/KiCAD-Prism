@@ -215,7 +215,7 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
       origin: { x: minX, y: minY },
     };
   }, [settled]);
-  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5,
+  const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5, below: 56,
     place: `${place} layout${toScale ? " to scale" : ""}`, reveal: { request: reveal, at: selected.flatMap((id) => [id, ...(harness.wires.find((w) => w.id === id)?.route ?? [])]).map((id) => `[data-item="${id}"]`).join() || "none" } });
   // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
   const grid = flat && camera && origin ? { scale: flat.scale, origin, camera, size } : null;

@@ -100,7 +100,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
     const own = wire ? cellText(wire, column) : column === "from" || column === "to" ? blank[column] : "";
     const text = wire && draft?.row === id && draft.column === column ? draft.text : refused?.text ?? own;
     return (
-      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "size" || column === "lengthMm") && "font-mono", column === "lengthMm" && wire && lacksLength(wire) && "placeholder:text-warning-text", wrong && "border-destructive")}
+      <Input data-cell={`${row}:${column}`} className={cn(CELL, (column === "from" || column === "to" || column === "size" || column === "lengthMm") && "font-mono", (column === "color" || column === "stripe") && "capitalize", column === "lengthMm" && wire && lacksLength(wire) && "placeholder:text-warning-text", wrong && "border-destructive")}
         aria-label={`${wire ? wire.designator : "New wire"} ${COLUMNS.find((c) => c.key === column)!.title}`} aria-invalid={wrong ? true : undefined} title={wrong}
         list={column === "color" || column === "stripe" ? "wire-colours" : undefined}
         placeholder={wire ? inherited(wire, column, harness.defaults) : column === "from" ? "C1-1" : "C2-1"} disabled={!canEdit} value={text}
@@ -143,7 +143,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
             <th className="w-20">Wire</th>
             {COLUMNS.map((c) => <th key={c.key} className={c.width}>{c.title}</th>)}
             <th className="w-20">Group</th>
-            <th>Net</th>
+            <th><div className="min-w-20">Net</div></th>
           </tr>
         </thead>
         <tbody>
@@ -157,7 +157,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
               <td><button type="button" className="flex items-center gap-1.5 px-1.5 font-mono hover:underline" onClick={() => onSelect([wire.id])}><WireSwatch wire={wire} />{wire.designator}</button></td>
               {COLUMNS.map((c) => <td key={c.key}>{cell(row, wire.id, c.key, wire)}</td>)}
               <td className="!px-1.5 font-mono text-muted-foreground">{[wire.cable && `${designator(wire.cable)}-${wire.core}`, wire.twist && designator(wire.twist)].filter(Boolean).join(" ")}</td>
-              <td className="max-w-64 truncate !px-1.5" title={wire.signal ?? undefined}>{wire.signal}</td>
+              <td className="max-w-0 truncate !px-1.5" title={wire.signal ?? undefined}>{wire.signal}</td>
             </tr>
             );
           })}

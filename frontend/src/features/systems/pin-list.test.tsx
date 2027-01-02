@@ -25,6 +25,14 @@ it("reads a table without headings by its shape", () => {
   expect(parsePinList("1\tVBUS\t28 V\n2\tRTN\t0 V")).toEqual([pin(null, "1", "VBUS"), pin(null, "2", "RTN")]);
 });
 
+it("leaves out a title over the headings, and only there", () => {
+  expect(parsePinList("Motor controller pinout\t\t\nRev B\nConnector\tPin\tSignal\nP1\t1\tVBUS")).toEqual([pin("P1", "1", "VBUS")]);
+  expect(parsePinList("VBUS\n2\tRTN")).toEqual([pin(null, "VBUS", ""), pin(null, "2", "RTN")]);
+  expect(parsePinList("Motor controller, rev B\nPin,Signal\n1,VBUS")).toEqual([pin(null, "1", "VBUS")]);
+  expect(parsePinList("1,VBUS\nNo,Signal")).toHaveLength(2);
+  expect(parsePinList("SIGNAL\nPIN")).toHaveLength(1);
+});
+
 const J1: TypedConnector = { name: "J1", pinCount: 3, part: "ABC-1" };
 
 it("names the pins that are there, and takes any other list as the connector's own", () => {

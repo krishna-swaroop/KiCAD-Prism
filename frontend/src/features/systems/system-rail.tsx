@@ -337,7 +337,7 @@ function MateSettings({ connection: { id, a, b, faces, gapMm }, names, view, can
   return (
     <>
       {stacks.map((side) => (
-        <ChoiceField key={side} label={names[side]} value={faces?.[side] ?? ("" as Face)} choices={SIDES} disabled={!canEdit || !canTurn(side)}
+        <ChoiceField key={side} label={names[side]} value={faces?.[side] ?? ("" as Face)} choices={SIDES} disabled={!canEdit} waiting={canEdit && !canTurn(side)}
           onSave={(face) => onApply([{ op: "set-mate", id, faces: turned(side, face) }])} />
       ))}
       {board(a)?.kind === "board" && board(b)?.kind === "board" ? (

@@ -82,6 +82,11 @@ it("adds and changes wires from a pasted block, and says which rows it did not u
   expect(next.wires[0]).toMatchObject({ awg: 24, color: "red", stripe: "white" });
   // A blank line skips its row without shifting later lines onto earlier wires.
   const three = shown(preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])]));
+  expect(parseCell(h, h.wires[0], "color", "RD/wht")).toEqual({ set: { color: "red", stripe: "white" } });
+  expect(parseCell(h, h.wires[0], "stripe", "BK")).toEqual({ set: { stripe: "black" } });
+  expect(parseCell(h, h.wires[0], "color", "/white")).toEqual({ error: "/white is not a color" });
+  expect(parseCell(h, h.wires[0], "color", "mauve")).toEqual({ error: "mauve is not a color" });
+  expect(pasteRows(h, h.wires, "Size\tColour\n24\tYE", 0, "size")).toMatchObject({ refused: [], changed: 1 });
   const gapped = pasteRows(three, three.wires, "24\n\t\n26", 0, "size");
   expect(gapped).toMatchObject({ added: 0, changed: 2, refused: [] });
   expect(after(gapped.ops, preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])])).wires.map((w) => w.awg)).toEqual([24, undefined, 26]);

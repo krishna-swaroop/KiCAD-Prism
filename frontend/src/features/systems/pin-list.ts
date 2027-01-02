@@ -33,11 +33,23 @@ function cells(text: string): string[][] {
   return rows.map((row) => row.map((c) => c.replace(/^\u200b/, "").replace(/\s+/g, " ").trim())).filter((row) => row.some(Boolean));
 }
 
+const plainWords = (row: string[]) => row.map((c) => c.toLowerCase().replace(/[.:_-]+/g, " ").trim());
+
+/** How many rows are a title over the headings: none starts with a pin, and the row under them is headings for sure. */
+function titleRows(rows: string[][]): number {
+  const at = rows.slice(0, 6).findIndex((row) => {
+    const words = plainWords(row);
+    return [CONN_WORDS, PIN_WORDS].some((what) => words.some((w) => what.test(w))) && NAME_WORDS.some((what) => words.some((w) => what.test(w)));
+  });
+  return at > 0 && !rows.slice(0, at).some((row) => /^[a-z]{0,2}\d+$/i.test(row[0])) ? at : 0;
+}
+
 /** The pins a pasted table lists. `known` are the unit's connectors, by which a first column of names is told apart. */
 export function parsePinList(text: string, known: readonly string[] = []): ListedPin[] {
   let rows = cells(text.replace(/^\uFEFF/, ""));
   if (!rows.length) return [];
-  const words = rows[0].map((c) => c.toLowerCase().replace(/[.:_-]+/g, " ").trim());
+  rows = rows.slice(titleRows(rows));
+  const words = plainWords(rows[0]);
   const find = (what: RegExp) => words.findIndex((w) => what.test(w));
   const name = NAME_WORDS.map(find).find((i) => i >= 0) ?? -1;
   const pin = find(PIN_WORDS);

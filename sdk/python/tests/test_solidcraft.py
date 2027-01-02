@@ -85,6 +85,11 @@ class SolidCraftTests(unittest.TestCase):
         script.write_text(f"EXTRA = {extra}\n{STAND_IN}")
         return [sys.executable, str(script)]
 
+    def opening(self):
+        """What each connection was asked for with, and what makes one."""
+        real, asked, command = solidcraft.SolidCraft, [], self.command()
+        return asked, lambda wanted: (asked.append(wanted), real(command))[1]
+
     def test_a_3d_sketch_is_read_as_its_curves(self) -> None:
         cad = solidcraft.SolidCraft(self.command())
         self.addCleanup(cad.close)
@@ -104,6 +109,16 @@ class SolidCraftTests(unittest.TestCase):
         with self.assertRaisesRegex(solidcraft.SolidCraftError, "Let AI agents connect"):
             cad.designs()
 
+    def test_a_connection_that_is_refused_leaves_no_process(self) -> None:
+        script = self.folder / "refuses.py"
+        script.write_text("import json, sys, time\nask = json.loads(sys.stdin.readline())\n"
+                          "print(json.dumps({'jsonrpc': '2.0', 'id': ask['id'], 'error': {'message': 'no'}}), flush=True)\ntime.sleep(60)\n")
+        real, started = solidcraft.subprocess.Popen, []
+        with (patch.object(solidcraft.subprocess, "Popen", lambda *args, **options: started.append(real(*args, **options)) or started[-1]),
+              self.assertRaises(solidcraft.SolidCraftError)):
+            solidcraft.SolidCraft([sys.executable, str(script)])
+        self.assertIsNotNone(started[0].poll())
+
     def test_link_once_sends_the_active_design(self) -> None:
         calls = []
 
@@ -112,14 +127,17 @@ class SolidCraftTests(unittest.TestCase):
             answer = {"link": {}, "bundles": [{"bundle": f"b{n}", "state": s} for n, s in enumerate(("changed", "missing", "broken"))], "unmatched": []}
             return 200, {"content-type": "application/json"}, json.dumps(answer).encode()
 
-        opened = solidcraft.SolidCraft(self.command())
+        asked, opened = self.opening()
         error = io.StringIO()
         client = Client("https://prism.example", token="t", transport=transport)
-        with (patch.object(solidcraft, "SolidCraft", lambda command: opened), patch.object(solidcraft, "find", lambda: "x"),
+        with (patch.object(solidcraft, "SolidCraft", opened), patch.object(solidcraft, "find", lambda: "x"),
               patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", lambda: client),
               redirect_stderr(error), redirect_stdout(io.StringIO())):
             code = cli.main(["systems", "link", "sys_1", "h1", "--once", "--read-only"])
         self.assertEqual(code, 0)
+        # It may read the design by its folder, and nothing beside that and the cache.
+        self.assertEqual(asked, [["x", "mcp", "--compact"], ["x", "mcp", "--compact", "--allow-path", str(self.folder / ".cache" / "prism" / "cad"),
+                                                             "--allow-path", "/cad"]])
         (method, url, body), = calls
         self.assertEqual((method, url.split("/systems/")[1]), ("PUT", "sys_1/harnesses/h1/cad"))
         self.assertEqual((body["design"], len(body["routes"])), ({"id": "/cad/sat.sc", "name": "Sat"}, 2))
@@ -141,9 +159,9 @@ class SolidCraftTests(unittest.TestCase):
             sent.append((method, url.split("/systems/")[1], body))
             return 201, {"content-type": "application/json"}, b'{"key": "k", "name": "Sat.step"}'
 
-        opened = solidcraft.SolidCraft(self.command())
+        asked, opened = self.opening()
         client = Client("https://prism.example", token="t", transport=transport)
-        with (patch.object(solidcraft, "SolidCraft", lambda command: opened), patch.object(solidcraft, "find", lambda: "x"),
+        with (patch.object(solidcraft, "SolidCraft", opened), patch.object(solidcraft, "find", lambda: "x"),
               patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", lambda: client), redirect_stdout(io.StringIO())):
             self.assertEqual(cli.main(["systems", "assembly", "sys_1"]), 0)
         self.assertEqual(sent, [("POST", "sys_1/assemblies?name=Sat.step", b"HEADER;FILE_NAME('','',(''),(''),'','','');ENDSEC;")])

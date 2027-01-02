@@ -19,7 +19,7 @@ import { FIELDS, findHeader, guessMapping, importOps, readRows, squared, usable,
 
 const MOST_BYTES = 2 * 2 ** 20;
 const MOST_ROWS = 5000;
-const COLUMNS: [Shown, string][] = [["from", "From"], ["to", "To"], ["size", "Size"], ["color", "Colour"], ["part", "Part"], ["length", "Cut length"], ["label", "Label"], ["markers", "Markers"], ["note", "Note"]];
+const COLUMNS: [Shown, string][] = [["from", "From"], ["to", "To"], ["size", "Size"], ["color", "Color"], ["part", "Part"], ["length", "Cut length"], ["label", "Label"], ["markers", "Markers"], ["note", "Note"]];
 const STATUSES = [
   { status: "refused", name: "Not possible", badge: "destructive" }, { status: "changed", name: "Changed", badge: "info" },
   { status: "new", name: "New", badge: "success" }, { status: "same", name: "Unchanged", badge: "outline" },

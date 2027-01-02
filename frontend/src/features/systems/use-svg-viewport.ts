@@ -13,6 +13,8 @@ interface SvgViewportOptions {
   maxZoom: number;
   /** Fraction of the viewport to fill on fit (e.g. 0.95 or 0.92). */
   fitPadding: number;
+  /** Pixels at the bottom that what floats there covers; a fit stays clear of them. */
+  below?: number;
   /** Optional upper cap on the auto-fitted zoom. */
   maxFitZoom?: number;
   /** Ignore wheel events inside elements matching this CSS selector. */
@@ -43,7 +45,7 @@ const SLOP = 4;
  * right or middle button pans. The left button is the drawing's own.
  */
 export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOptions) {
-  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, ignoreWheelSelector, place, reveal } = options;
+  const { fitRequest, minZoom, maxZoom, fitPadding, maxFitZoom, below = 0, ignoreWheelSelector, place, reveal } = options;
   const host = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [moved, setMoved] = useState<{ camera: SvgCamera; fit: number } | null>(() => {
@@ -51,13 +53,14 @@ export function useSvgViewport(bounds: SvgBounds | null, options: SvgViewportOpt
     return camera ? { camera, fit: fitRequest } : null;
   });
 
-  const fitted: SvgCamera | null = bounds && size.w > 0 && size.h > 0
-    ? {
-      cx: bounds.x + bounds.w / 2,
-      cy: bounds.y + bounds.h / 2,
-      zoom: Math.min(size.w / bounds.w, size.h / bounds.h, maxFitZoom ?? Infinity) * fitPadding,
-    }
-    : null;
+  const fit = (b: SvgBounds): SvgCamera => {
+    const free = Math.max(size.h - below, size.h / 2);
+    const zoom = Math.min(size.w / b.w, free / b.h, maxFitZoom ?? Infinity) * fitPadding;
+    // In the middle of the whole view while it clears what floats at the bottom, above that otherwise.
+    const over = Math.max(0, (b.h * zoom) / 2 - (size.h / 2 - below));
+    return { cx: b.x + b.w / 2, cy: b.y + b.h / 2 + Math.min(over, (size.h - free) / 2) / zoom, zoom };
+  };
+  const fitted = bounds && size.w > 0 && size.h > 0 ? fit(bounds) : null;
   const camera = moved && moved.fit === fitRequest ? moved.camera : fitted;
   const current = useCommittedRef({ camera, fitRequest });
   useEffect(() => { if (place && size.w) remember(place, moved?.fit === fitRequest ? moved.camera : null); }, [place, moved, fitRequest, size.w]);

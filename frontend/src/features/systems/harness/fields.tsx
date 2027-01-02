@@ -37,7 +37,10 @@ const within = (event: FocusEvent<HTMLElement>) => event.relatedTarget instanceo
   && (event.currentTarget.contains(event.relatedTarget) || event.relatedTarget.closest("[data-radix-popper-content-wrapper]") !== null);
 
 /** No border until it is pointed at or typed in. */
-const INPUT = "h-7 w-full border-transparent bg-input/30 px-2.5 text-xs shadow-none hover:border-input focus-visible:border-ring aria-invalid:border-destructive disabled:opacity-100 disabled:hover:border-transparent dark:bg-input/30";
+const INPUT = "h-7 w-full border-transparent bg-input/30 px-2.5 text-xs shadow-none hover:border-input focus-visible:border-ring aria-invalid:border-destructive disabled:cursor-default disabled:bg-transparent disabled:opacity-100 disabled:hover:border-transparent dark:bg-input/30 dark:disabled:bg-transparent";
+
+/** A choice nobody can make looks like text; one that cannot be made yet stays a field. */
+const choice = (waiting?: boolean) => cn(INPUT, "data-[size=sm]:h-7", waiting ? "disabled:bg-input/30 disabled:opacity-50 dark:disabled:bg-input/30" : "[&:disabled>svg]:hidden");
 
 /** Marks an empty field something waits for. */
 const Wanted = () => <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2.5 my-auto size-1.5 rounded-full bg-warning" />;
@@ -91,7 +94,7 @@ export function TextField({ label, name, bare, missing, value, mixed, inherited,
       <div className="w-full" onBlur={(event) => { if (!saved.current && !within(event)) save(); }}>
         <div className="relative">
         <Input className={cn(INPUT, "tabular-nums", mono && "font-mono", tool ? "pr-8" : unit && "pr-10", wanted && "pl-6 placeholder:font-sans", (wrong || invalid) && "border-destructive hover:border-destructive focus-visible:border-destructive")} aria-label={label} aria-invalid={wrong || invalid || undefined} title={wrong ? refusal : undefined} disabled={disabled} maxLength={120}
-          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
+          value={draft ?? value ?? ""} placeholder={mixed ? "Mixed" : inherited ?? missing ?? (disabled ? "—" : undefined)} onChange={(event) => { setDraft(event.target.value); setWrong(false); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && save()) { saved.current = true; leave(event.currentTarget); saved.current = false; }
             if (event.key === "Escape") { event.stopPropagation(); setDraft(null); setWrong(false); }
@@ -126,11 +129,12 @@ export function SizeField({ awg, mm2, inherited, onSave, ...rest }: Omit<FieldPr
 }
 
 const NONE = "none";
+interface Waiting { /** Something else has to change before it can be set. */ waiting?: boolean }
 
-export function ColourField({ label, bare, value, mixed, disabled, onSave }: FieldProps<string>) {
+export function ColourField({ label, bare, value, mixed, disabled, waiting, onSave }: FieldProps<string> & Waiting) {
   const field = (
-      <Select value={mixed ? "" : value ?? NONE} disabled={disabled} onValueChange={(v) => onSave(v === NONE ? null : v)}>
-        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7")} aria-label={label}><SelectValue placeholder="Mixed" /></SelectTrigger>
+      <Select value={mixed ? "" : value ?? NONE} disabled={disabled || waiting} onValueChange={(v) => onSave(v === NONE ? null : v)}>
+        <SelectTrigger size="sm" className={choice(waiting)} aria-label={label}><SelectValue placeholder="Mixed" /></SelectTrigger>
         <SelectContent>
           <SelectItem value={NONE}>None</SelectItem>
           {[...new Set([...Object.keys(WIRE_COLOURS), ...(value ? [value] : [])])].map((c) => <SelectItem key={c} value={c}><WireSwatch wire={{ color: c }} /> <span className="capitalize">{c}</span></SelectItem>)}
@@ -140,11 +144,11 @@ export function ColourField({ label, bare, value, mixed, disabled, onSave }: Fie
   return bare ? field : <Row label={label}>{field}</Row>;
 }
 
-export function ChoiceField<T extends string>({ label, value, choices, disabled, onSave }: { label: string; value: T; choices: Record<T, string>; disabled: boolean; onSave: (value: T) => void }) {
+export function ChoiceField<T extends string>({ label, value, choices, disabled, waiting, onSave }: Waiting & { label: string; value: T; choices: Record<T, string>; disabled: boolean; onSave: (value: T) => void }) {
   return (
     <Row label={label}>
-      <Select value={value} disabled={disabled} onValueChange={(v) => onSave(v as T)}>
-        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7")} aria-label={label}><SelectValue /></SelectTrigger>
+      <Select value={value} disabled={disabled || waiting} onValueChange={(v) => onSave(v as T)}>
+        <SelectTrigger size="sm" className={choice(waiting)} aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>{(Object.entries(choices) as [T, string][]).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent>
       </Select>
     </Row>

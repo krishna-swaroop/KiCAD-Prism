@@ -39,7 +39,7 @@ export function AddPalette({ open, onOpenChange, systemId, onPick }: AddPaletteP
       groups={GROUPS.map(({ kind, title, icon }) => ({
         key: kind, title: items.filter((item) => item.kind === kind).length >= MOST ? `${title} · first ${MOST}` : title, icon,
         rows: items.filter((item) => item.kind === kind).map((item) => ({
-          key: `${JSON.stringify(item.source)}:${item.name}`, name: item.name, detail: item.detail ?? "—", value: item, disabled: !item.source,
+          key: `${JSON.stringify(item.source)}:${item.name}`, name: item.name, detail: item.detail ?? (item.source ? "—" : "No commits"), value: item, disabled: !item.source,
         })),
       }))} />
   );

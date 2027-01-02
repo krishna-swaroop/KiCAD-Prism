@@ -4,7 +4,7 @@ import { MOST_SETS } from "./edits";
 import { WIRE_COLOURS, designator, endOf, items, mm, parsePoint, pinOf, pointKey, pointName, readNumber, readSize, samePoint, setItems, sizeText } from "./model";
 
 export const FIELDS = {
-  wire: "Wire", from: "From", fromPin: "From pin", to: "To", toPin: "To pin", awg: "Size, AWG", mm2: "Size, mm²", color: "Colour", stripe: "Stripe",
+  wire: "Wire", from: "From", fromPin: "From pin", to: "To", toPin: "To pin", awg: "Size, AWG", mm2: "Size, mm²", color: "Color", stripe: "Stripe",
   part: "Part", lengthMm: "Cut length, mm", lengthIn: "Cut length, in", label: "Label", markers: "Markers", note: "Note",
 } as const;
 export type Field = keyof typeof FIELDS;
@@ -87,7 +87,7 @@ const colourOf = (word: string): string | null => (WIRE_COLOURS[word] ? word : C
 
 /** `red`, `RD`, `WHT/BLK` or `Red w/ white stripe`. */
 export function readColour(text: string): { color: string; stripe: string | null } | null {
-  const words = text.toLowerCase().replace(/\bw\/|\bwith\b|\bstripe\b/g, " ").split(/[^a-z]+/).filter(Boolean);
+  const words = text.toLowerCase().replace(/(?<=[a-z]\s+)w\/|\bwith\b|\bstripe\b/g, " ").split(/[^a-z]+/).filter(Boolean);
   const [color, stripe] = words.map(colourOf);
   return words.length > 2 || !color || (words.length === 2 && !stripe) ? null : { color, stripe: stripe ?? null };
 }
@@ -245,9 +245,9 @@ export function readRows(h: ViewHarness, rows: readonly string[][], mapping: Map
       // A colour Prism has no name for is fine where it is there already.
       const base = !r.color || r.color === now.color?.toLowerCase() ? { color: now.color, stripe: null } : readColour(r.color);
       const line = !r.stripe || r.stripe === now.stripe?.toLowerCase() ? { color: r.stripe ? now.stripe : null } : readColour(r.stripe);
-      if (!base || !line) return refuse(`${base ? r.stripe : r.color} is not a colour`);
+      if (!base || !line) return refuse(`${base ? r.stripe : r.color} is not a color`);
       const to = { color: base.color, stripe: line.color ?? base.stripe ?? now.stripe };
-      if (!to.color && !wire) return refuse("A stripe needs a colour");
+      if (!to.color && !wire) return refuse("A stripe needs a color");
       const text = (c: { color: string | null; stripe: string | null }) => [c.color ?? "", c.stripe].filter((x) => x !== null).join("/");
       const set = { ...(to.color !== now.color ? { color: to.color } : {}), ...(to.stripe !== now.stripe ? { stripe: to.stripe } : {}) };
       say("color", text(to), wire && (now.color || now.stripe) ? text(now) : null, set, !!wire && !Object.keys(set).length);
