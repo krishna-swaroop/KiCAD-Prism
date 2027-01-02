@@ -160,7 +160,7 @@ def waiting(conn, limit: int = MAX_WAITING) -> list[dict[str, Any]]:
         for row in rows
     ]
     items.sort(key=lambda item: (-item["saves_calls_a_day"], item["mpn"].lower()))
-    return items[:limit]
+    return items
 
 
 def _check_listing(conn, part_id: str, connector_id: str, listing_id: str) -> dict[str, Any]:
@@ -240,7 +240,7 @@ def apply_similar(conn, connector_id: str, packaging: str, part_ids: Sequence[st
     return done
 
 
-def several(conn, limit: int = MAX_WAITING) -> list[dict[str, Any]]:
+def several(conn) -> list[dict[str, Any]]:
     """Tracked parts with more than one counted listing at a distributor, picked or not, for Review.
 
     ``picked_by`` is the person, ``auto`` for Prism's own pick, or empty without a pick; ``saves_calls_a_day`` is what following
@@ -276,4 +276,4 @@ def several(conn, limit: int = MAX_WAITING) -> list[dict[str, Any]]:
         for row in rows
     ]
     items.sort(key=lambda item: (bool(item["picked_by"]), -item["saves_calls_a_day"], item["mpn"].lower()))
-    return items[:limit]
+    return items

@@ -4317,6 +4317,17 @@ class LibraryComponentOf(TypedDict, total=True):
     component_id: str | None
 
 
+class LibraryCoverage(TypedDict, total=True):
+    """How much of the Component Database has stock figures and a price, and the same for parts nothing follows."""
+    components: int
+    connectors: dict[str, int]
+    in_stock: int
+    priced: int
+    untracked_parts: int
+    untracked_priced: int
+    with_stock_data: int
+
+
 class LibraryCreate(TypedDict, total=False):
     checkIntervalSeconds: int
     git: str | None
@@ -8491,13 +8502,6 @@ class UnpinnedModel(TypedDict, total=True):
     source_path: str
 
 
-class UntrackedPrices(TypedDict, total=True):
-    """Library parts nothing follows, and how many of them have a price."""
-    connectors: dict[str, int]
-    parts: int
-    priced: int
-
-
 class UpdateCommentRequest(TypedDict, total=False):
     commentClass: str | None
     content: str | None
@@ -11412,6 +11416,13 @@ class GeneratedClient:
             path_params={"part_id": part_id},
         )
 
+    def library_coverage(self) -> LibraryCoverage:
+        """Library Coverage"""
+        return self._request(
+            "GET",
+            "/api/v1/supply/library-coverage",
+        )
+
     def library_versions(self, name: str) -> list[VersionView]:
         """The versions a library has served"""
         return self._request(
@@ -13396,13 +13407,6 @@ class GeneratedClient:
             "DELETE",
             "/api/v1/supply/tracking/projects/{project_id}",
             path_params={"project_id": project_id},
-        )
-
-    def untracked_prices(self) -> UntrackedPrices:
-        """Untracked Prices"""
-        return self._request(
-            "GET",
-            "/api/v1/supply/untracked-prices",
         )
 
     def update_catalog_component(self, component_id: str, *, body: dict[str, Any] | None = None) -> CatalogComponent:

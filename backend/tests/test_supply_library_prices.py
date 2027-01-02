@@ -45,6 +45,7 @@ class LibraryPriceTests(unittest.TestCase):
             ), replace=True)
         with cls.store.connection() as conn:
             conn.execute("CREATE TABLE component_parts (component_id TEXT, part_id TEXT, approval TEXT, role TEXT DEFAULT 'main')")
+            conn.execute("CREATE TABLE components (id TEXT, is_active INTEGER DEFAULT 1)")
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -56,7 +57,7 @@ class LibraryPriceTests(unittest.TestCase):
 
     def setUp(self) -> None:
         with self.store.connection() as conn:
-            for table in ("component_parts", "supply_listings", "supply_watches", "supply_parts", "supply_manufacturers", "supply_connectors"):
+            for table in ("component_parts", "components", "supply_listings", "supply_watches", "supply_parts", "supply_manufacturers", "supply_connectors"):
                 conn.execute(f"DELETE FROM {table}")
 
     def connector(self, provider: str) -> str:
@@ -67,6 +68,7 @@ class LibraryPriceTests(unittest.TestCase):
             self.parts.ensure_manufacturer(conn, maker, ACTOR)
             part_id = self.parts.ensure_part(conn, maker, mpn, ACTOR).id
             conn.execute("INSERT INTO component_parts (component_id, part_id, approval) VALUES (%s, %s, %s)", (part_id, part_id, approval))
+            conn.execute("INSERT INTO components (id) VALUES (%s)", (part_id,))
         return part_id
 
     def listing(self, part_id: str, connector_id: str, sku: str, state: str = "exact") -> None:
@@ -137,8 +139,23 @@ class LibraryPriceTests(unittest.TestCase):
             self.listing(part_id, cid, f"S-{cid[:4]}")
         with self.store.connection() as conn:
             conn.execute("INSERT INTO supply_offers (listing_id, fetched_at, stock, currency, price_breaks) SELECT id, %s, 5, 'EUR', '[[1, \"2\"]]'::jsonb FROM supply_listings", (NOW,))
-            found = self.library_match.priced(conn)
-        self.assertEqual(found, {"parts": 2, "priced": 1, "connectors": {one: 1, two: 1}})
+            found = self.library_match.coverage(conn)
+        self.assertEqual(found, {
+            "components": 2, "with_stock_data": 1, "in_stock": 1, "priced": 1, "untracked_parts": 2, "untracked_priced": 1, "connectors": {one: 1, two: 1},
+        })
+
+    def test_components_are_counted_by_what_is_known_followed_or_not(self) -> None:
+        cid = self.connector("batching")
+        for mpn, state in (("PRICED", "exact"), ("OUT", "exact"), ("GUESS", "near"), ("RETIRED", "exact")):
+            self.listing(self.part(mpn), cid, f"S-{mpn}", state)
+        with self.store.connection() as conn:
+            conn.execute("INSERT INTO supply_part_tiers (part_id, tier, rate, reasons) SELECT id, 1, 'daily', '[]'::jsonb FROM supply_parts WHERE mpn = 'PRICED'")
+            conn.execute("UPDATE components SET is_active = 0 WHERE id = (SELECT id FROM supply_parts WHERE mpn = 'RETIRED')")
+            conn.execute(
+                "INSERT INTO supply_offers (listing_id, fetched_at, stock, currency, price_breaks) SELECT id, %s, CASE sku WHEN 'S-OUT' THEN 0 ELSE 5 END, 'EUR', "
+                "CASE sku WHEN 'S-OUT' THEN '[]' ELSE '[[1, \"2\"]]' END::jsonb FROM supply_listings", (NOW,))
+            found = self.library_match.coverage(conn)
+        self.assertEqual([found[key] for key in ("components", "with_stock_data", "in_stock", "priced")], [3, 2, 1, 1])
 
     def test_the_switch_turns_the_reads_off(self) -> None:
         cid = self.connector("batching")

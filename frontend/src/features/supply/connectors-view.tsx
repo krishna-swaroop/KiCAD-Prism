@@ -10,7 +10,7 @@ import { PermissionHint } from "@/components/ui/permission-hint";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { User } from "@/types/auth";
 import { useBudget } from "./budget-view";
-import { UntrackedPricesBar, useUntrackedPrices } from "./untracked-prices";
+import { LibraryCoverageBars, useLibraryCoverage } from "./library-coverage";
 import { TrackingRoomSection } from "./tracking-room";
 import { ConnectorCard, type ConnectorAction } from "./connector-card";
 import { ConnectorCredentialsDialog } from "./connector-credentials-dialog";
@@ -34,7 +34,7 @@ export function SupplyConnectorsView({ user, headerSlot, after }: { user: User |
   const isAdmin = user?.role === "admin";
   const { status, providers, connectors, error, apply, remove, reload, refresh } = useSupplyConnectors();
   const budgets = useBudget();
-  const untracked = useUntrackedPrices();
+  const coverage = useLibraryCoverage();
   const testing = useRef(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -119,7 +119,7 @@ export function SupplyConnectorsView({ user, headerSlot, after }: { user: User |
         {headerSlot === undefined ? <div className="flex justify-end gap-2">{actions}</div> : headerSlot ? createPortal(actions, headerSlot) : null}
 
         <TrackingRoomSection />
-        {untracked && untracked.parts > 0 && connectors.length > 0 ? <UntrackedPricesBar prices={untracked} /> : null}
+        {coverage && coverage.components > 0 && connectors.length > 0 ? <LibraryCoverageBars coverage={coverage} /> : null}
         {status === "loading" ? <ConnectorsSkeleton /> : null}
         {status === "error" ? (
           <Alert variant="destructive">
@@ -137,7 +137,7 @@ export function SupplyConnectorsView({ user, headerSlot, after }: { user: User |
                 key={connector.id}
                 connector={connector}
                 budget={budgets.find((item) => item.connector_id === connector.id)}
-                untrackedPriced={untracked ? untracked.connectors[connector.id] ?? 0 : undefined}
+                untrackedPriced={coverage ? coverage.connectors[connector.id] ?? 0 : undefined}
                 isAdmin={isAdmin}
                 onAction={handleAction}
               />

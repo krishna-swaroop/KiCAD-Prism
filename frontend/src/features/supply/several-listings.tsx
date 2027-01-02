@@ -32,14 +32,18 @@ export function SeveralListings({ canDecide, user = null }: { canDecide: boolean
   const shown = onlyOpen ? items.filter((item) => !item.picked_by) : items;
   const open = items.filter((item) => !item.picked_by).length;
   return (
-    <CollapsibleSection stickyHeader id="review-several" title="Several listings at a distributor" count={items.length} startOpen={false}>
+    <CollapsibleSection stickyHeader id="review-several" title="Several listings at a distributor" count={open} startOpen={false}>
       <div className="space-y-2 p-2">
-        <button
-          type="button" aria-pressed={onlyOpen} onClick={() => setOnlyOpen(!onlyOpen)}
-          className={`border px-2 py-0.5 text-xs ${onlyOpen ? "border-primary bg-primary/5 font-medium" : "hover:bg-muted/30"}`}
-        >
-          No pick yet ({open})
-        </button>
+        <div className="flex gap-2">
+          {[{ label: "All", count: items.length, on: !onlyOpen }, { label: "No pick yet", count: open, on: onlyOpen }].map(({ label, count, on }) => (
+            <button
+              key={label} type="button" aria-pressed={on} onClick={() => setOnlyOpen(label !== "All")}
+              className={`border px-2 py-0.5 text-xs ${on ? "border-primary bg-primary/5 font-medium" : "hover:bg-muted/30"}`}
+            >
+              {label} ({count.toLocaleString()})
+            </button>
+          ))}
+        </div>
         <ul className="divide-y">
           {shown.map((item) => (
             <li key={`${item.part_id}:${item.connector_id}`} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">

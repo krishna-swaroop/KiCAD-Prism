@@ -3644,10 +3644,15 @@ export interface ReviewDecisionFailed {
   reason: string;
 }
 
-/** Library parts nothing follows, and how many of them have a price. */
-export interface UntrackedPrices {
-  /** Of the priced ones, how many each connector prices, by connector id. */
+/** How much of the Component Database has stock figures and a price, and the same for parts nothing follows. */
+export interface LibraryCoverage {
+  components: number;
+  /** Of the priced untracked parts, how many each connector prices, by connector id. */
   connectors: Record<string, number>;
-  parts: number;
+  in_stock: number;
   priced: number;
+  untracked_parts: number;
+  untracked_priced: number;
+  /** Components a distributor gives a stock figure for, zero included. */
+  with_stock_data: number;
 }

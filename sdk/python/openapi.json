@@ -25096,6 +25096,56 @@
         "title": "LibraryComponentOf",
         "type": "object"
       },
+      "LibraryCoverage": {
+        "additionalProperties": true,
+        "description": "How much of the Component Database has stock figures and a price, and the same for parts nothing follows.",
+        "properties": {
+          "components": {
+            "title": "Components",
+            "type": "integer"
+          },
+          "connectors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Of the priced untracked parts, how many each connector prices, by connector id.",
+            "title": "Connectors",
+            "type": "object"
+          },
+          "in_stock": {
+            "title": "In Stock",
+            "type": "integer"
+          },
+          "priced": {
+            "title": "Priced",
+            "type": "integer"
+          },
+          "untracked_parts": {
+            "title": "Untracked Parts",
+            "type": "integer"
+          },
+          "untracked_priced": {
+            "title": "Untracked Priced",
+            "type": "integer"
+          },
+          "with_stock_data": {
+            "description": "Components a distributor gives a stock figure for, zero included.",
+            "title": "With Stock Data",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "components",
+          "with_stock_data",
+          "in_stock",
+          "priced",
+          "untracked_parts",
+          "untracked_priced",
+          "connectors"
+        ],
+        "title": "LibraryCoverage",
+        "type": "object"
+      },
       "LibraryCreate": {
         "properties": {
           "checkIntervalSeconds": {
@@ -48779,35 +48829,6 @@
           "location"
         ],
         "title": "UnpinnedModel",
-        "type": "object"
-      },
-      "UntrackedPrices": {
-        "additionalProperties": true,
-        "description": "Library parts nothing follows, and how many of them have a price.",
-        "properties": {
-          "connectors": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "description": "Of the priced ones, how many each connector prices, by connector id.",
-            "title": "Connectors",
-            "type": "object"
-          },
-          "parts": {
-            "title": "Parts",
-            "type": "integer"
-          },
-          "priced": {
-            "title": "Priced",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "parts",
-          "priced",
-          "connectors"
-        ],
-        "title": "UntrackedPrices",
         "type": "object"
       },
       "UpdateCommentRequest": {
@@ -75189,6 +75210,28 @@
         ]
       }
     },
+    "/api/v1/supply/library-coverage": {
+      "get": {
+        "description": "How much of the Component Database has stock figures and prices, and how many untracked parts each connector prices.",
+        "operationId": "library_coverage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryCoverage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Coverage",
+        "tags": [
+          "supply"
+        ]
+      }
+    },
     "/api/v1/supply/manufacturers": {
       "get": {
         "operationId": "list_manufacturers",
@@ -79382,28 +79425,6 @@
           }
         },
         "summary": "Read Project Bom",
-        "tags": [
-          "supply"
-        ]
-      }
-    },
-    "/api/v1/supply/untracked-prices": {
-      "get": {
-        "description": "How many library parts nothing follows have a price, in all and per connector.",
-        "operationId": "untracked_prices",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UntrackedPrices"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Untracked Prices",
         "tags": [
           "supply"
         ]
