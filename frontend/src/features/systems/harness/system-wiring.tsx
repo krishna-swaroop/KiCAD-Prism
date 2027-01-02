@@ -15,7 +15,7 @@ import { WIRE_COLOURS } from "./model";
 import { addPatch, dropOnto, type LinkPins, type Target } from "./route";
 import {
   clearNames, type Box,
-  holdPlaces, netRows, offsetOf, placesOf, runBand, runPath, shortened, shortenedApart, sizeOf, systemGeometry, wiringModel, PITCH, type CardKey, type Run, type RunLine, type SystemCard, type SystemWiringGeometry, type WiringModel,
+  holdPlaces, netRows, offsetOf, placesOf, runBand, runPath, runsByHarness, shortened, shortenedApart, sizeOf, systemGeometry, wiringModel, PITCH, type CardKey, type Run, type RunLine, type SystemCard, type SystemWiringGeometry, type WiringModel,
 } from "./system-wiring-geometry";
 
 interface SystemWiringProps {
@@ -178,6 +178,8 @@ const Ribbon = memo(function Ribbon({ run, line, selected, lit, missing, moving,
 
 type DropState = "can" | "cannot" | "drop" | null;
 
+const sameCardBox = (p: SystemCard, q: SystemCard) => p.x === q.x && p.y === q.y && p.w === q.w && p.h === q.h;
+
 /** The area of a harness: a band round its links and connectors. */
 const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; runs: Run[]; g: SystemWiringGeometry; selected: boolean; state: DropState }) {
   const lines = runs.map((r) => ({ r, line: g.lines.get(r.key)! }));
@@ -207,6 +209,15 @@ const Area = memo(function Area({ id, runs, g, selected, state }: { id: string; 
       {state === "drop" ? layer(0, "stroke-[color-mix(in_srgb,hsl(var(--primary))_22%,hsl(var(--jacket)))]", "fill-[color-mix(in_srgb,hsl(var(--primary))_22%,hsl(var(--jacket)))]") : layer(0, "stroke-jacket", "fill-jacket")}
     </g>
   );
+}, (p, q) => {
+  if (p.id !== q.id || p.runs !== q.runs || p.selected !== q.selected || p.state !== q.state) return false;
+  if (p.g === q.g) return true;
+  for (const r of p.runs) {
+    if (!sameLine(p.g.lines.get(r.key)!, q.g.lines.get(r.key)!)) return false;
+    if (r.a.startsWith("c:") && !sameCardBox(p.g.cards.get(r.a)!, q.g.cards.get(r.a)!)) return false;
+    if (r.b.startsWith("c:") && !sameCardBox(p.g.cards.get(r.b)!, q.g.cards.get(r.b)!)) return false;
+  }
+  return true;
 });
 
 /** What a harness's name says, and where: above its highest link. */
@@ -353,19 +364,84 @@ const Face = memo(function Face({ kind, name, board = "", w, h, seats, patch, sa
 }, (p, q) => p.seats.length === q.seats.length && p.seats.every((s, i) => s.run === q.seats[i].run && s.side === q.seats[i].side && s.y === q.seats[i].y)
   && (["kind", "name", "board", "w", "h", "patch", "saver", "selected", "state", "grow", "missing", "lit"] as const).every((key) => p[key] === q[key]));
 
-function Card({ card, document, faded, ...face }: Pick<FaceProps, "seats" | "selected" | "state" | "grow" | "missing" | "lit"> & { card: SystemCard; document: SystemDocument; faded: boolean }) {
-  const { key, x, y, w, h } = card;
-  const id = key.slice(2);
-  const patch = key.startsWith("p:") ? document.patches!.find((p) => p.id === id) : undefined;
-  const slash = id.indexOf("/");
-  const [name, board] = key.startsWith("h:") ? [document.harnesses?.find((o) => o.id === id)?.name ?? "", ""] : patch ? [patch.name, ""]
-    : [id.slice(slash + 1), document.occurrences?.find((o) => o.id === id.slice(0, slash))?.name ?? id.slice(0, slash)];
+const EMPTY_SEATS: Seat[] = [];
+const sameSeats = (p: Seat[], q: Seat[]) => p === q || (p.length === q.length && p.every((s, i) => s.run === q[i].run && s.side === q[i].side && s.y === q[i].y));
+
+interface CardProps extends FaceProps { cardKey: CardKey; x: number; y: number; faded: boolean }
+const Card = memo(function Card({ cardKey, x, y, faded, ...face }: CardProps) {
   return (
-    <g data-card={key} data-area={key.startsWith("h:") ? id : undefined} transform={`translate(${x} ${y})`} opacity={faded || face.state === "cannot" ? 0.35 : 1} className="cursor-grab">
-      <Face kind={key.startsWith("h:") ? "harness" : patch ? "patch" : "connector"} name={name} board={board} w={w} h={h} patch={patch} saver={!!document.savers?.[id]} {...face} />
+    <g data-card={cardKey} data-area={cardKey.startsWith("h:") ? cardKey.slice(2) : undefined} transform={`translate(${x} ${y})`} opacity={faded || face.state === "cannot" ? 0.35 : 1} className="cursor-grab">
+      <Face {...face} />
     </g>
   );
-}
+}, (p, q) => p.cardKey === q.cardKey && p.x === q.x && p.y === q.y && p.w === q.w && p.h === q.h && p.faded === q.faded
+  && p.kind === q.kind && p.name === q.name && p.board === q.board && p.patch === q.patch && p.saver === q.saver
+  && p.selected === q.selected && p.state === q.state && p.grow === q.grow && p.missing === q.missing && p.lit === q.lit
+  && sameSeats(p.seats, q.seats));
+
+interface LabelWindow { minX: number; maxX: number; minY: number; maxY: number }
+interface DocNames { harnesses: Map<string, string>; occurrences: Map<string, string>; patches: Map<string, DocumentPatch> }
+
+const SystemDrawing = memo(function SystemDrawing({
+  document, docNames, model, g, byHarness, seatsByCard, names, picked, taken, lit, reached, missing, labelWindow, grow,
+  movingLinks, dropOver, dropOk, dropHarnesses, dropOutcomes, dropTurn, dropKnown: _,
+}: {
+  document: SystemDocument; docNames: DocNames; model: WiringModel; g: SystemWiringGeometry; byHarness: Map<string, Run[]>;
+  seatsByCard: Map<string, Seat[]>; names: Named[]; picked: ReadonlySet<string>; taken: ReadonlySet<string>;
+  lit: ReadonlyMap<string, ReadonlySet<string>> | null; reached: ReadonlySet<string>; missing: boolean;
+  labelWindow: LabelWindow | null; grow: number; movingLinks: ReadonlySet<string> | null;
+  dropOver: string | null; dropOk: boolean; dropHarnesses: ReadonlySet<string> | null;
+  dropOutcomes: Map<string, Outcome> | null; dropTurn: number; dropKnown: boolean;
+}) {
+  const dark = lit !== null;
+  const stateOf = (key: string): DropState => {
+    if (!dropOutcomes) return null;
+    if (dropOver === key && dropOk) return "drop";
+    if (dropHarnesses && key.startsWith("h:") && dropHarnesses.has(key.slice(2))) return "drop";
+    const known = dropOutcomes.get(`${key} ${dropTurn}`);
+    return known ? ("error" in known ? "cannot" : "can") : null;
+  };
+  const inWindow = (line: RunLine) => labelWindow !== null
+    && Math.max(line.x1, line.x2) > labelWindow.minX && Math.min(line.x1, line.x2) < labelWindow.maxX
+    && Math.max(line.y1, line.y2) > labelWindow.minY && Math.min(line.y1, line.y2) < labelWindow.maxY;
+  return (
+    <>
+      {(document.harnesses ?? []).map((h) => {
+        const runs = byHarness.get(h.id);
+        return runs ? <Area key={h.id} id={h.id} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} /> : null;
+      })}
+      {model.runs.map((run) => {
+        const line = g.lines.get(run.key)!;
+        return (
+          <Ribbon key={run.key} run={run} line={line} selected={picked.has(run.link) || taken.has(run.link)} lit={dark ? lit.get(run.harness ?? "") ?? EMPTY : null}
+            missing={missing} moving={movingLinks?.has(run.link) ?? false} labels={inWindow(line)} grow={grow} />
+        );
+      })}
+      {[...g.cards.values()].map((card) => {
+        const { key, x, y, w, h } = card;
+        const id = key.slice(2);
+        const isHarness = key.startsWith("h:");
+        const patch = key.startsWith("p:") ? docNames.patches.get(id) : undefined;
+        let name: string;
+        let board = "";
+        if (isHarness) name = docNames.harnesses.get(id) ?? "";
+        else if (patch) name = patch.name;
+        else {
+          const slash = id.indexOf("/");
+          const occ = id.slice(0, slash);
+          name = id.slice(slash + 1);
+          board = docNames.occurrences.get(occ) ?? occ;
+        }
+        return (
+          <Card key={key} cardKey={key} x={x} y={y} w={w} h={h} kind={isHarness ? "harness" : patch ? "patch" : "connector"}
+            name={name} board={board} patch={patch} saver={!!document.savers?.[id]} seats={seatsByCard.get(key) ?? EMPTY_SEATS}
+            missing={missing} lit={lit} selected={picked.has(id)} faded={dark && !reached.has(key)} state={key.startsWith("c:") ? null : stateOf(key)} grow={grow} />
+        );
+      })}
+      {names.map(({ h: _, ...name }) => <AreaName key={name.id} {...name} selected={picked.has(name.id)} state={stateOf(`h:${name.id}`)} grow={grow} />)}
+    </>
+  );
+});
 
 const unmappedIn = (runs: Run[]) => new Set(runs.filter((r) => !r.strands.length && !r.unread).map((r) => r.link)).size;
 
@@ -383,16 +459,13 @@ export function SystemWiring(props: SystemWiringProps) {
   const places = useMemo(() => placesOf(document, model), [document, model]);
   const cards = live?.kind === "cards" ? live : null;
   const shown = useMemo(() => (cards ? new Map([...places, ...[...cards.from].map(([key, at]): [CardKey, Point] => [key, { x: at.x + cards.dx, y: at.y + cards.dy }])]) : places), [places, cards]);
-  const g = useMemo(() => systemGeometry(model, shown), [model, shown]);
-  const settled = useMemo(() => systemGeometry(model, places).bounds, [model, places]);
+  const base = useMemo(() => systemGeometry(model, places), [model, places]);
+  const g = useMemo(() => (shown === places ? base : systemGeometry(model, shown)), [model, shown, places, base]);
+  const settled = base.bounds;
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, { fitRequest: props.fitRequest, minZoom: 0.08, maxZoom: 5, fitPadding: 0.94, maxFitZoom: 1.25,
     place: `${props.place} all`, reveal: { request: props.reveal, at: selected.flatMap((id) => [`[data-run="${id}"]`, `[data-run^="${id}/"]`, `[data-area="${id}"]`, `[data-card="p:${id}"]`]).join() || "none" } });
 
-  const byHarness = useMemo(() => {
-    const out = new Map<string, Run[]>();
-    for (const r of model.runs) if (r.harness) out.set(r.harness, [...(out.get(r.harness) ?? []), r]);
-    return out;
-  }, [model]);
+  const byHarness = useMemo(() => runsByHarness(model), [model]);
   const seatsByCard = useMemo(() => {
     const map = new Map<string, Seat[]>();
     for (const run of model.runs) {
@@ -414,7 +487,11 @@ export function SystemWiring(props: SystemWiringProps) {
     return map;
   }, [model.runs, g]);
   const runByLink = useMemo(() => new Map(model.runs.map((r) => [r.link, r])), [model.runs]);
-  const seatsOf = (card: SystemCard): Seat[] => seatsByCard.get(card.key) ?? [];
+  const docNames = useMemo<DocNames>(() => ({
+    harnesses: new Map((document.harnesses ?? []).map((h) => [h.id, h.name])),
+    occurrences: new Map((document.occurrences ?? []).map((o) => [o.id, o.name])),
+    patches: new Map((document.patches ?? []).map((p) => [p.id, p])),
+  }), [document.harnesses, document.occurrences, document.patches]);
 
   const links = live?.kind === "link" ? live : null;
   const rightward = (link: string) => g.lines.get(runByLink.get(link)!.key)!.d > 0;
@@ -467,13 +544,7 @@ export function SystemWiring(props: SystemWiringProps) {
     const grown = [...geometry.cards.values()].filter((c) => c.key.startsWith("p:") && mine.some((r) => r.a === c.key || r.b === c.key) && c.h !== g.cards.get(c.key)?.h);
     return { grown, runs: mine.map((run) => ({ run, line: geometry.lines.get(run.key)! })), harnesses: new Set(mine.map((r) => r.harness)), document: result.after };
   }, [result, links, model, pins, g]);
-  const stateOf = (key: string): DropState => {
-    if (!links) return null;
-    if (links.over === key && result && !("error" in result)) return "drop";
-    if (ghost && key.startsWith("h:") && ghost.harnesses.has(key.slice(2))) return "drop";
-    const known = links.outcomes.get(`${key} ${links.turn}`);
-    return known ? ("error" in known ? "cannot" : "can") : null;
-  };
+  const movingLinks = useMemo(() => (links ? new Set(links.links.map((l) => l.link)) : null), [links]);
 
   const place = () => {
     if (!tip.current || !host.current) return;
@@ -533,7 +604,9 @@ export function SystemWiring(props: SystemWiringProps) {
       set({ ...now, x: event.clientX - box.left, y: event.clientY - box.top, add: adds(event) });
     } else if (now.kind === "cards") {
       const to = world(event)!;
-      set({ ...now, dx: Math.round((to.x - p.at.x) / 10) * 10, dy: Math.round((to.y - p.at.y) / 10) * 10 });
+      const nextDx = Math.round((to.x - p.at.x) / 10) * 10;
+      const nextDy = Math.round((to.y - p.at.y) / 10) * 10;
+      if (now !== live || nextDx !== now.dx || nextDy !== now.dy) set({ ...now, dx: nextDx, dy: nextDy });
     } else {
       const box = host.current!.getBoundingClientRect();
       const push = (at: number, low: number, high: number) => (at < low + 30 ? -14 : at > high - 30 ? 14 : 0);
@@ -591,6 +664,22 @@ export function SystemWiring(props: SystemWiringProps) {
 
   const zoomed = (camera?.zoom ?? 0) >= LABELS_AT;
   const grow = growth(camera?.zoom ?? 1);
+  // Buffered window for zoomed-in wire labels so panning inside the margin skips re-rendering the drawing.
+  const cachedWindow = useRef<LabelWindow | null>(null);
+  let labelWindow: LabelWindow | null = null;
+  if (zoomed && camera) {
+    const hw = size.w / camera.zoom / 2;
+    const hh = size.h / camera.zoom / 2;
+    const prev = cachedWindow.current;
+    if (prev && camera.cx - hw >= prev.minX + 40 && camera.cx + hw <= prev.maxX - 40 && camera.cy - hh >= prev.minY + 40 && camera.cy + hh <= prev.maxY - 40) {
+      labelWindow = prev;
+    } else {
+      labelWindow = { minX: camera.cx - hw - 260, maxX: camera.cx + hw + 260, minY: camera.cy - hh - 260, maxY: camera.cy + hh + 260 };
+      cachedWindow.current = labelWindow;
+    }
+  } else {
+    cachedWindow.current = null;
+  }
   const names = useMemo(() => {
     const all = (document.harnesses ?? []).flatMap((h) => {
       const runs = byHarness.get(h.id);
@@ -599,18 +688,20 @@ export function SystemWiring(props: SystemWiringProps) {
     const tops = clearNames(all, [...g.cards.values()]);
     return all.map((name, i) => ({ ...name, y: tops[i] }));
   }, [document.harnesses, byHarness, g, grow]);
-  const inView = (line: RunLine) => {
-    if (!camera) return false;
-    const [w, h] = [size.w / camera.zoom / 2 + 200, size.h / camera.zoom / 2 + 200];
-    return Math.max(line.x1, line.x2) > camera.cx - w && Math.min(line.x1, line.x2) < camera.cx + w && Math.max(line.y1, line.y2) > camera.cy - h && Math.min(line.y1, line.y2) < camera.cy + h;
-  };
   const box = live?.kind === "box" && camera
     ? boxOf(live.from, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
-  const taken = new Set(box ? linksIn(model, g.lines, box) : []);
-  const picked = new Set(live?.kind === "box" && !live.add ? [] : selected);
-  const dark = lit !== null;
-  const crossed = (r: Run) => !!r.harness && !!lit?.get(r.harness) && r.strands.some((s) => s.wire && lit.get(r.harness!)!.has(s.wire.id));
-  const reached = new Set(dark ? model.runs.filter(crossed).flatMap((r) => [r.a, r.b]) : []);
+  const taken = useMemo<ReadonlySet<string>>(() => (box ? new Set(linksIn(model, g.lines, box)) : EMPTY), [box, model, g.lines]);
+  const clearPicked = live?.kind === "box" && !live.add;
+  const picked = useMemo<ReadonlySet<string>>(() => (clearPicked ? EMPTY : new Set(selected)), [clearPicked, selected]);
+  const reached = useMemo<ReadonlySet<string>>(() => {
+    if (!lit) return EMPTY;
+    const out = new Set<string>();
+    for (const r of model.runs) {
+      const on = r.harness ? lit.get(r.harness) : undefined;
+      if (on && r.strands.some((s) => s.wire && on.has(s.wire.id))) { out.add(r.a); out.add(r.b); }
+    }
+    return out;
+  }, [model.runs, lit]);
 
   const said = !links?.over || !result ? null : "error" in result ? null : (() => {
     const via = links.links.length === 1 ? ghost?.runs.map(({ run }) => run) ?? [] : [];
@@ -634,21 +725,10 @@ export function SystemWiring(props: SystemWiringProps) {
       className={cn("relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-background", patching && "cursor-crosshair", panning && "cursor-grabbing", links && "cursor-grabbing [&_*]:!cursor-grabbing")}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
-          {(document.harnesses ?? []).map((h) => {
-            const runs = byHarness.get(h.id);
-            return runs ? <Area key={h.id} id={h.id} runs={runs} g={g} selected={picked.has(h.id)} state={stateOf(`h:${h.id}`)} /> : null;
-          })}
-          {model.runs.map((run) => {
-            const line = g.lines.get(run.key)!;
-            return (
-              <Ribbon key={run.key} run={run} line={line} selected={picked.has(run.link) || taken.has(run.link)} lit={dark ? lit.get(run.harness ?? "") ?? EMPTY : null}
-                missing={missing} moving={links?.links.some((l) => l.link === run.link) ?? false} labels={zoomed && inView(line)} grow={grow} />
-            );
-          })}
-          {[...g.cards.values()].map((card) => (
-            <Card key={card.key} card={card} document={document} seats={seatsOf(card)} missing={missing} lit={lit} selected={picked.has(card.key.slice(2))} faded={dark && !reached.has(card.key)} state={card.key.startsWith("c:") ? null : stateOf(card.key)} grow={grow} />
-          ))}
-          {names.map(({ h: _, ...name }) => <AreaName key={name.id} {...name} selected={picked.has(name.id)} state={stateOf(`h:${name.id}`)} grow={grow} />)}
+          <SystemDrawing document={document} docNames={docNames} model={model} g={g} byHarness={byHarness} seatsByCard={seatsByCard} names={names}
+            picked={picked} taken={taken} lit={lit} reached={reached} missing={missing} labelWindow={labelWindow} grow={grow}
+            movingLinks={movingLinks} dropOver={links?.over ?? null} dropOk={!!result && !("error" in result)}
+            dropHarnesses={ghost?.harnesses ?? null} dropOutcomes={links ? links.outcomes : null} dropTurn={links?.turn ?? 0} dropKnown={links?.known ?? false} />
           {box && camera ? <BoxMark box={box} zoom={camera.zoom} count={taken.size} one="link" /> : null}
           {ghost ? (
             <g pointerEvents="none">
