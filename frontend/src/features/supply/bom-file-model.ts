@@ -20,7 +20,8 @@ const GUESSES: Record<Role, readonly string[]> = {
 /** Rows of a delimited file, quotes and doubled quotes honoured where a cell starts with one: `12"` is a length. The delimiter is the one the first line uses most. */
 export function parseTable(text: string): string[][] {
   const source = text.replace(/^\uFEFF/, "");
-  const firstLine = source.split(/\r?\n/, 1)[0] ?? "";
+  // A list may start with empty lines or a title, which have no delimiter.
+  const firstLine = source.split(/\r?\n/, 20).find((line) => /[,;\t]/.test(line.trim())) ?? "";
   const delimiter = [",", ";", "\t"].reduce((best, candidate) => (firstLine.split(candidate).length > firstLine.split(best).length ? candidate : best), ",");
   const rows: string[][] = [];
   let row: string[] = [];

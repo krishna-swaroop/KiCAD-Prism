@@ -30,6 +30,7 @@ describe("reading a BOM file", () => {
     expect(parseTable(CSV)).toEqual([["Reference", "Qty", "Manufacturer", "MPN"], ["R1", "1", "Acme", "R-10K"], ["R2", "1", "acme", "R-10K"], ["U1", "2", "Globex", "LM,358"], ["TP1", "1", "", ""]]);
     expect(parseTable("MPN;Qty\r\nA-1;2\r\n\r\nB-2;3\r\n")).toEqual([["MPN", "Qty"], ["A-1", "2"], ["B-2", "3"]]);
     expect(parseTable('a\t"b ""quoted"""\n')).toEqual([["a", 'b "quoted"']]);
+    expect(parseTable("\n\nSupplier list\nFrom\tTo\nJ1-1\tJ2-1\n")).toEqual([["Supplier list"], ["From", "To"], ["J1-1", "J2-1"]]);
   });
 
   it("guesses the columns from the header and leaves the rest empty", () => {
