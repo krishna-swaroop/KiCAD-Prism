@@ -8,7 +8,7 @@
  */
 import { patchedLinks } from "../harness/patch";
 import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
-import { busBox, connectorBus, rowsBelow, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
+import { busBox, connectorBus, rowsOf, type Row, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { routeAll, type Box } from "./router";
 
 export type { SheetBus, SheetEntry, SheetGroup };
@@ -253,60 +253,139 @@ function stubOf(pin: Port): Point {
   return { x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y };
 }
 
-const hits = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
 /** What a wire's mark and id cover, and with the warning beside it. */
 const MARK: Box = { x: -2, y: -2.3, w: 4, h: 3.2 };
 const MARK_WARNED: Box = { x: -2, y: -4.2, w: 8.8, h: 5.1 };
-const placedAt = (box: Box, at: Point): Box => ({ ...box, x: at.x + box.x, y: at.y + box.y });
+
+interface MarkSeg {
+  wire: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 /**
  * Each wire's mark and id sit on its longest horizontal run, at the middle or as near it as
  * keeps clear of the other wires and of the marks before it.
  */
 function marksOf(routes: Point[][]): Point[] {
-  const lines = routes.map((points) => points.slice(1).map((q, i): Box => {
-    const p = points[i];
-    return { x: Math.min(p.x, q.x) - 0.1, y: Math.min(p.y, q.y) - 0.1, w: Math.abs(q.x - p.x) + 0.2, h: Math.abs(q.y - p.y) + 0.2 };
-  }));
-  const bboxes = lines.map((segs): Box | null => {
-    if (!segs.length) return null;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const s of segs) {
-      if (s.x < x0) x0 = s.x;
-      if (s.y < y0) y0 = s.y;
-      if (s.x + s.w > x1) x1 = s.x + s.w;
-      if (s.y + s.h > y1) y1 = s.y + s.h;
+  const hBuckets = new Map<number, MarkSeg[]>();
+  const vBuckets = new Map<number, MarkSeg[]>();
+  const otherSegs: MarkSeg[] = [];
+  const pushBucket = (map: Map<number, MarkSeg[]>, key: number, seg: MarkSeg) => {
+    let list = map.get(key);
+    if (!list) { list = []; map.set(key, list); }
+    list.push(seg);
+  };
+
+  for (let m = 0; m < routes.length; m += 1) {
+    const points = routes[m];
+    for (let i = 1; i < points.length; i += 1) {
+      const p = points[i - 1];
+      const q = points[i];
+      const x0 = Math.min(p.x, q.x) - 0.1;
+      const y0 = Math.min(p.y, q.y) - 0.1;
+      const x1 = x0 + (Math.abs(q.x - p.x) + 0.2);
+      const y1 = y0 + (Math.abs(q.y - p.y) + 0.2);
+      const seg: MarkSeg = { wire: m, x0, y0, x1, y1 };
+      if (p.y === q.y) pushBucket(hBuckets, Math.floor(p.y / 5), seg);
+      else if (p.x === q.x) pushBucket(vBuckets, Math.floor(p.x / 5), seg);
+      else otherSegs.push(seg);
     }
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  });
-  const taken: Box[] = [];
-  return routes.map((points, n) => {
-    const runs = points.slice(1).flatMap((q, i) => (q.y === points[i].y ? [{ from: Math.min(q.x, points[i].x), to: Math.max(q.x, points[i].x), y: q.y }] : []))
-      .sort((p, q) => (q.to - q.from) - (p.to - p.from));
-    if (!runs.length) return points[0];
+  }
+
+  const takenBuckets = new Map<number, [number, number, number, number][]>();
+  const out: Point[] = new Array(routes.length);
+
+  for (let n = 0; n < routes.length; n += 1) {
+    const points = routes[n];
+    const runs: { from: number; to: number; y: number }[] = [];
+    for (let i = 1; i < points.length; i += 1) {
+      const p = points[i - 1];
+      const q = points[i];
+      if (q.y === p.y) runs.push({ from: Math.min(q.x, p.x), to: Math.max(q.x, p.x), y: q.y });
+    }
+    if (!runs.length) {
+      out[n] = points[0];
+      continue;
+    }
+    runs.sort((p, q) => (q.to - q.from) - (p.to - p.from));
     const middle = { x: (runs[0].from + runs[0].to) / 2, y: runs[0].y };
-    const free = (at: Point) => {
-      const [mark, warned] = [placedAt(MARK, at), placedAt(MARK_WARNED, at)];
-      for (let i = 0; i < taken.length; i += 1) if (hits(taken[i], warned)) return false;
-      for (let m = 0; m < lines.length; m += 1) {
-        if (m === n) continue;
-        const bb = bboxes[m];
-        if (!bb || !hits(bb, mark)) continue;
-        const segs = lines[m];
-        for (let s = 0; s < segs.length; s += 1) if (hits(segs[s], mark)) return false;
+
+    const free = (cx: number, cy: number): boolean => {
+      const wx0 = cx + MARK_WARNED.x;
+      const wy0 = cy + MARK_WARNED.y;
+      const wx1 = wx0 + MARK_WARNED.w;
+      const wy1 = wy0 + MARK_WARNED.h;
+      const tb0 = Math.floor(wy0 / 8);
+      const tb1 = Math.floor(wy1 / 8);
+      for (let b = tb0; b <= tb1; b += 1) {
+        const list = takenBuckets.get(b);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const t = list[i];
+          if (t[0] < wx1 && wx0 < t[2] && t[1] < wy1 && wy0 < t[3]) return false;
+        }
+      }
+      const mx0 = cx + MARK.x;
+      const my0 = cy + MARK.y;
+      const mx1 = mx0 + MARK.w;
+      const my1 = my0 + MARK.h;
+      const hb0 = Math.floor((my0 - 0.2) / 5);
+      const hb1 = Math.floor((my1 + 0.2) / 5);
+      for (let b = hb0; b <= hb1; b += 1) {
+        const list = hBuckets.get(b);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const s = list[i];
+          if (s.wire !== n && s.x0 < mx1 && mx0 < s.x1 && s.y0 < my1 && my0 < s.y1) return false;
+        }
+      }
+      const vb0 = Math.floor((mx0 - 0.2) / 5);
+      const vb1 = Math.floor((mx1 + 0.2) / 5);
+      for (let b = vb0; b <= vb1; b += 1) {
+        const list = vBuckets.get(b);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i += 1) {
+          const s = list[i];
+          if (s.wire !== n && s.x0 < mx1 && mx0 < s.x1 && s.y0 < my1 && my0 < s.y1) return false;
+        }
+      }
+      for (let i = 0; i < otherSegs.length; i += 1) {
+        const s = otherSegs[i];
+        if (s.wire !== n && s.x0 < mx1 && mx0 < s.x1 && s.y0 < my1 && my0 < s.y1) return false;
       }
       return true;
     };
-    const spots = runs.flatMap(({ from, to, y }) => {
+
+    let at: Point | null = null;
+    for (let r = 0; r < runs.length && !at; r += 1) {
+      const { from, to, y } = runs[r];
       const x = (from + to) / 2;
       const reach = Math.max(0, Math.floor(((to - from) / 2 - 2) / GRID));
-      return Array.from({ length: 2 * reach + 1 }, (_, i) => ({ x: x + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * GRID, y }));
-    });
-    const at = spots.find(free) ?? middle;
-    taken.push(placedAt(MARK_WARNED, at));
-    return at;
-  });
+      const count = 2 * reach + 1;
+      for (let i = 0; i < count; i += 1) {
+        const cx = x + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * GRID;
+        if (free(cx, y)) { at = { x: cx, y }; break; }
+      }
+    }
+    const chosen = at ?? middle;
+    const tx0 = chosen.x + MARK_WARNED.x;
+    const ty0 = chosen.y + MARK_WARNED.y;
+    const tx1 = tx0 + MARK_WARNED.w;
+    const ty1 = ty0 + MARK_WARNED.h;
+    const box: [number, number, number, number] = [tx0, ty0, tx1, ty1];
+    const tb0 = Math.floor(ty0 / 8);
+    const tb1 = Math.floor(ty1 / 8);
+    for (let b = tb0; b <= tb1; b += 1) {
+      let list = takenBuckets.get(b);
+      if (!list) { list = []; takenBuckets.set(b, list); }
+      list.push(box);
+    }
+    out[n] = chosen;
+  }
+  return out;
 }
 
 /** Each export's hierarchical label: on its sub-port's tag tip when drawn, else on its connector's pin end. */
@@ -326,8 +405,7 @@ function labels(document: SystemDocument, pins: Map<string, SheetPin>, branches:
   return out;
 }
 
-export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
-  const patched = patchedLinks(document);
+function buildItems(document: SystemDocument, view: SystemView | undefined) {
   const occurrences = view?.occurrences ?? (document.occurrences ?? []).map((o) => ({ ...o, status: "pending", connectors: [] }));
   const connections = view?.connections ?? [];
   const firstLinkByEnd = new Map<string, ViewConnection>();
@@ -340,17 +418,48 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   const stacked = stackedMates(connections, (document.exports ?? []).map((e) => e.end));
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
   const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
-  const isOpen = (occ: string, conn: string) => (document.layout?.[occ]?.unfolded ?? []).includes(conn);
+  const openSet = new Map<string, Set<string>>();
+  for (const o of occurrences) {
+    const unfolded = document.layout?.[o.id]?.unfolded;
+    if (unfolded?.length) openSet.set(o.id, new Set(unfolded));
+  }
+  const isOpen = (occ: string, conn: string) => openSet.get(occ)?.has(conn) ?? false;
   const subportsOf = new Map<string, DocumentSubport[]>();
   for (const sp of document.subports ?? []) {
     const key = connectorKey(sp.occ, sp.conn);
-    subportsOf.set(key, [...(subportsOf.get(key) ?? []), sp]);
+    const list = subportsOf.get(key);
+    if (list) list.push(sp);
+    else subportsOf.set(key, [sp]);
   }
+  const rowsByConn = new Map<string, Row[]>();
   const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd, stacked), stacked,
-    (conn, pins) => rowsBelow(pins, subportsOf.get(connectorKey(o.id, conn)) ?? [], isOpen(o.id, conn))));
+    (conn, pins) => {
+      const key = connectorKey(o.id, conn);
+      const subs = subportsOf.get(key);
+      const open = isOpen(o.id, conn);
+      if (!open && !subs?.length) return 0;
+      const rows = rowsOf(pins, subs ?? [], open);
+      rowsByConn.set(key, rows);
+      return rows.length;
+    }));
+  return { occurrences, connections, stacked, items, subportsOf, isOpen, rowsByConn };
+}
+
+/** Layout boxes and pins alone, without routing wires or aggregating findings. */
+export function sheetItems(document: SystemDocument, view: SystemView | undefined): SheetItem[] {
+  return buildItems(document, view).items;
+}
+
+export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
+  const patched = patchedLinks(document);
+  const { occurrences, connections, stacked, items, subportsOf, isOpen, rowsByConn } = buildItems(document, view);
   const allPins = items.flatMap((i) => i.pins);
   // A connector drawn twice goes by its first row.
-  const pins = new Map([...allPins].reverse().map((p) => [connectorKey(p.occ, p.conn), p] as const));
+  const pins = new Map<string, SheetPin>();
+  for (let i = allPins.length - 1; i >= 0; i -= 1) {
+    const p = allPins[i];
+    pins.set(connectorKey(p.occ, p.conn), p);
+  }
   const buses: SheetBus[] = [];
   const branches: SheetGroup[] = [];
   // Bodies with their name above and value below: wires keep off the text too.
@@ -358,14 +467,19 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     x: b.x, y: b.y - PITCH, w: Math.max(b.w, Math.max(b.name.length, b.value.length) * CHAR), h: b.h + 2 * PITCH,
   });
   const walls: Box[] = items.map(body);
-  for (const o of occurrences) {
-    for (const c of o.connectors) {
-      const pin = pins.get(connectorKey(o.id, c.name));
-      const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(connectorKey(o.id, c.name)) ?? [], isOpen(o.id, c.name));
-      if (!drawn) continue;
-      buses.push(drawn.bus);
-      branches.push(...drawn.groups);
-      walls.push(...busBox(drawn.bus, drawn.groups));
+  if (rowsByConn.size > 0) {
+    for (const o of occurrences) {
+      for (const c of o.connectors) {
+        const key = connectorKey(o.id, c.name);
+        const rows = rowsByConn.get(key);
+        if (!rows?.length) continue;
+        const pin = pins.get(key);
+        const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(key) ?? [], isOpen(o.id, c.name), rows);
+        if (!drawn) continue;
+        buses.push(drawn.bus);
+        branches.push(...drawn.groups);
+        walls.push(...busBox(drawn.bus, drawn.groups));
+      }
     }
   }
   /** The row of a stacked connector that no mate takes. */
@@ -384,6 +498,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
   /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
   const missing: SheetGeometry["missing"] = [];
+  const itemById = new Map(items.map((i) => [i.id, i]));
   const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
     const first = pins.get(connectorKey(end.occ, end.conn));
     if (face) {
@@ -396,7 +511,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     }
     const at = attachment(end, pins, branches, hierLabels);
     if (at) return at;
-    const box = items.find((i) => i.id === end.occ);
+    const box = itemById.get(end.occ);
     if (!box) return undefined;
     const known = missing.find((m) => m.occ === end.occ && m.conn === end.conn);
     if (known) return { end: known.at, side: "right" };
@@ -432,13 +547,22 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     } else ghosts.push({ key: p.c.key, points, mark: marks[i], ambiguous: p.c.ambiguous });
   });
 
+  const markerTargets = new Set<string>();
+  for (const i of items) markerTargets.add(i.id);
+  for (const w of wires) markerTargets.add(w.id);
+
   const worst = new Map<string, "error" | "warning">();
   const said = new Map<string, string[]>();
   for (const finding of view?.findings ?? []) {
     if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
+    let text: string | undefined;
     for (const id of finding.items) {
+      if (!markerTargets.has(id)) continue;
       if (worst.get(id) !== "error") worst.set(id, finding.severity);
-      said.set(id, [...(said.get(id) ?? []), readable(finding)]);
+      if (text === undefined) text = readable(finding);
+      const list = said.get(id);
+      if (list) list.push(text);
+      else said.set(id, [text]);
     }
   }
   const markers: SheetMarker[] = [];
@@ -451,22 +575,241 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     if (severity) markers.push({ item: wire.id, severity, about: said.get(wire.id)!, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
   }
 
-  const boxes = items;
-  const xs = [...boxes.map((i) => i.x + i.w + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.x + 12.7)),
-    ...branches.map((g) => Math.max(g.tip.x, g.at.x) + 12.7), ...buses.flatMap((b) => b.entries.map((e) => e.outer + 12.7)), ...hierLabels.map((l) => l.at.x + l.w + 12.7)];
-  const ys = [...boxes.map((i) => i.y + i.h + 25.4), ...wires.flatMap((w) => w.points.map((p) => p.y + 12.7))];
+  let maxX = 0;
+  let maxY = 0;
+  for (const i of items) {
+    const x = i.x + i.w + 25.4;
+    const y = i.y + i.h + 25.4;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  for (const w of wires) {
+    for (const p of w.points) {
+      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
+      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
+    }
+  }
+  for (const g of branches) {
+    const x = Math.max(g.tip.x, g.at.x) + 12.7;
+    if (x > maxX) maxX = x;
+  }
+  for (const b of buses) {
+    for (const e of b.entries) if (e.outer + 12.7 > maxX) maxX = e.outer + 12.7;
+  }
+  for (const l of hierLabels) {
+    if (l.at.x + l.w + 12.7 > maxX) maxX = l.at.x + l.w + 12.7;
+  }
   return {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
-    page: { w: Math.max(420, up(Math.max(0, ...xs), 10)), h: Math.max(297, up(Math.max(0, ...ys), 10)) },
+    page: { w: Math.max(420, up(maxX, 10)), h: Math.max(297, up(maxY, 10)) },
   };
+}
+
+// --- Lazy spatial & id index per SheetGeometry (WeakMap keeps SheetGeometry pure and JSON-identical) ---
+
+const HIT_CELL = 25.4;
+const HIT_TOL = 1.1;
+
+function hitKey(cx: number, cy: number): number {
+  return (cx + 0x400000) * 0x1000000 + (cy + 0x400000);
+}
+
+interface WireHitSeg {
+  order: number;
+  id: string;
+  lo: number;
+  hi: number;
+  coord: number;
+}
+
+interface BusBounds {
+  bus: SheetBus;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+interface GeometryIndex {
+  itemById: Map<string, SheetItem>;
+  wireById: Map<string, SheetWire>;
+  ghostByKey: Map<string, SheetGhost>;
+  labelById: Map<string, SheetLabel>;
+  groupById: Map<string, SheetGroup>;
+  pinsByConn: Map<string, SheetPin[]>;
+  /** Items per spatial cell in reverse z-order (topmost first). */
+  itemsByCell: Map<number, SheetItem[]>;
+  markersByCell: Map<number, SheetMarker[]>;
+  pinsByCell: Map<number, { pin: SheetPin; order: number }[]>;
+  wireH: Map<number, WireHitSeg[]>;
+  wireV: Map<number, WireHitSeg[]>;
+  busBounds: BusBounds[];
+}
+
+const indexCache = new WeakMap<SheetGeometry, GeometryIndex>();
+
+function indexOf(geometry: SheetGeometry): GeometryIndex {
+  let idx = indexCache.get(geometry);
+  if (idx) return idx;
+
+  const itemById = new Map<string, SheetItem>();
+  const wireById = new Map<string, SheetWire>();
+  const ghostByKey = new Map<string, SheetGhost>();
+  const labelById = new Map<string, SheetLabel>();
+  const groupById = new Map<string, SheetGroup>();
+  const pinsByConn = new Map<string, SheetPin[]>();
+  const itemsByCell = new Map<number, SheetItem[]>();
+  const markersByCell = new Map<number, SheetMarker[]>();
+  const pinsByCell = new Map<number, { pin: SheetPin; order: number }[]>();
+  const wireH = new Map<number, WireHitSeg[]>();
+  const wireV = new Map<number, WireHitSeg[]>();
+
+  let pinOrder = 0;
+  for (let i = 0; i < geometry.items.length; i += 1) {
+    const it = geometry.items[i];
+    itemById.set(it.id, it);
+    for (let j = 0; j < it.pins.length; j += 1) {
+      const pin = it.pins[j];
+      const key = connectorKey(pin.occ, pin.conn);
+      let plist = pinsByConn.get(key);
+      if (!plist) { plist = []; pinsByConn.set(key, plist); }
+      plist.push(pin);
+      const cellId = hitKey(Math.floor(pin.end.x / HIT_CELL), Math.floor(pin.end.y / HIT_CELL));
+      let bucket = pinsByCell.get(cellId);
+      if (!bucket) { bucket = []; pinsByCell.set(cellId, bucket); }
+      bucket.push({ pin, order: pinOrder++ });
+    }
+  }
+  // Insert items in reverse z-order so the first hit in any cell is the topmost item.
+  for (let i = geometry.items.length - 1; i >= 0; i -= 1) {
+    const it = geometry.items[i];
+    const cx0 = Math.floor(it.x / HIT_CELL);
+    const cx1 = Math.floor((it.x + it.w) / HIT_CELL);
+    const cy0 = Math.floor(it.y / HIT_CELL);
+    const cy1 = Math.floor((it.y + it.h) / HIT_CELL);
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        const k = hitKey(cx, cy);
+        let list = itemsByCell.get(k);
+        if (!list) { list = []; itemsByCell.set(k, list); }
+        list.push(it);
+      }
+    }
+  }
+
+  for (let i = 0; i < geometry.markers.length; i += 1) {
+    const m = geometry.markers[i];
+    const cx0 = Math.floor((m.at.x - 0.3) / HIT_CELL);
+    const cx1 = Math.floor((m.at.x + 3.2) / HIT_CELL);
+    const cy0 = Math.floor((m.at.y - 3.2) / HIT_CELL);
+    const cy1 = Math.floor((m.at.y + 0.3) / HIT_CELL);
+    for (let cy = cy0; cy <= cy1; cy += 1) {
+      for (let cx = cx0; cx <= cx1; cx += 1) {
+        const k = hitKey(cx, cy);
+        let list = markersByCell.get(k);
+        if (!list) { list = []; markersByCell.set(k, list); }
+        list.push(m);
+      }
+    }
+  }
+
+  const indexLine = (order: number, id: string, points: Point[]) => {
+    for (let i = 1; i < points.length; i += 1) {
+      const p = points[i - 1];
+      const q = points[i];
+      if (p.y === q.y) {
+        const b = Math.floor(p.y / 5);
+        let list = wireH.get(b);
+        if (!list) { list = []; wireH.set(b, list); }
+        list.push({ order, id, lo: Math.min(p.x, q.x) - HIT_TOL, hi: Math.max(p.x, q.x) + HIT_TOL, coord: p.y });
+      } else {
+        const b = Math.floor(p.x / 5);
+        let list = wireV.get(b);
+        if (!list) { list = []; wireV.set(b, list); }
+        list.push({ order, id, lo: Math.min(p.y, q.y) - HIT_TOL, hi: Math.max(p.y, q.y) + HIT_TOL, coord: p.x });
+      }
+    }
+  };
+
+  let lineOrder = 0;
+  for (let i = 0; i < geometry.wires.length; i += 1) {
+    const w = geometry.wires[i];
+    wireById.set(w.id, w);
+    indexLine(lineOrder++, w.id, w.points);
+  }
+  for (let i = 0; i < geometry.ghosts.length; i += 1) {
+    const g = geometry.ghosts[i];
+    ghostByKey.set(g.key, g);
+    indexLine(lineOrder++, g.key, g.points);
+  }
+  for (let i = 0; i < geometry.labels.length; i += 1) labelById.set(geometry.labels[i].id, geometry.labels[i]);
+  for (let i = 0; i < geometry.groups.length; i += 1) groupById.set(geometry.groups[i].id, geometry.groups[i]);
+
+  const busBounds: BusBounds[] = [];
+  for (let i = 0; i < geometry.buses.length; i += 1) {
+    const bus = geometry.buses[i];
+    if (!bus.entries.length) continue;
+    const tx = bus.trunk[1].x;
+    let x0 = tx, x1 = tx;
+    for (let j = 0; j < bus.entries.length; j += 1) {
+      const o = bus.entries[j].outer;
+      if (o < x0) x0 = o;
+      if (o > x1) x1 = o;
+    }
+    busBounds.push({
+      bus,
+      x0,
+      x1,
+      y0: bus.entries[0].y - PITCH / 2,
+      y1: bus.entries[bus.entries.length - 1].y + PITCH / 2,
+    });
+  }
+
+  idx = { itemById, wireById, ghostByKey, labelById, groupById, pinsByConn, itemsByCell, markersByCell, pinsByCell, wireH, wireV, busBounds };
+  indexCache.set(geometry, idx);
+  return idx;
+}
+
+export function geometryItem(geometry: SheetGeometry, id: string): SheetItem | undefined {
+  return indexOf(geometry).itemById.get(id);
+}
+
+export function geometryWire(geometry: SheetGeometry, id: string): SheetWire | undefined {
+  return indexOf(geometry).wireById.get(id);
+}
+
+export function geometryGhost(geometry: SheetGeometry, key: string): SheetGhost | undefined {
+  return indexOf(geometry).ghostByKey.get(key);
+}
+
+export function geometryPins(geometry: SheetGeometry, key: string): SheetPin[] {
+  return indexOf(geometry).pinsByConn.get(key) ?? [];
 }
 
 /** The bus entry under `at`: its connector, pin and sub-port. */
 export function entryAt(geometry: SheetGeometry, at: Point): { occ: string; conn: string; pin: string; subport: string | null } | null {
-  for (const b of geometry.buses) {
-    for (const e of b.entries) {
-      const [lo, hi] = [Math.min(b.trunk[1].x, e.outer), Math.max(b.trunk[1].x, e.outer)];
-      if (Math.abs(at.y - e.y) < PITCH / 2 && at.x >= lo && at.x <= hi) return { occ: b.occ, conn: b.conn, pin: e.pin, subport: e.subport };
+  if (!geometry.buses.length) return null;
+  const { busBounds } = indexOf(geometry);
+  for (let i = 0; i < busBounds.length; i += 1) {
+    const bb = busBounds[i];
+    if (at.x < bb.x0 || at.x > bb.x1 || at.y < bb.y0 || at.y > bb.y1) continue;
+    const { bus } = bb;
+    const entries = bus.entries;
+    const tx = bus.trunk[1].x;
+    // Entries are sorted by increasing y.
+    let lo = 0, hi = entries.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const e = entries[mid];
+      if (at.y < e.y - PITCH / 2) hi = mid - 1;
+      else if (at.y > e.y + PITCH / 2) lo = mid + 1;
+      else {
+        const [x0, x1] = tx <= e.outer ? [tx, e.outer] : [e.outer, tx];
+        if (Math.abs(at.y - e.y) < PITCH / 2 && at.x >= x0 && at.x <= x1) {
+          return { occ: bus.occ, conn: bus.conn, pin: e.pin, subport: e.subport };
+        }
+        break;
+      }
     }
   }
   return null;
@@ -490,10 +833,14 @@ export function annotationAt(geometry: SheetGeometry, at: Point): string | null 
 
 /** The connector whose name, inside its block, is under `at`. */
 export function nameAt(geometry: SheetGeometry, at: Point): SheetPin | null {
-  for (const item of geometry.items) {
-    if (at.x < item.x || at.x > item.x + item.w) continue;
-    for (const pin of item.pins) {
-      const edge = pin.side === "right" ? item.x + item.w : item.x;
+  const candidates = indexOf(geometry).itemsByCell.get(hitKey(Math.floor(at.x / HIT_CELL), Math.floor(at.y / HIT_CELL)));
+  if (!candidates) return null;
+  // Preserve original forward order of items for nameAt.
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const it = candidates[i];
+    if (at.x < it.x || at.x > it.x + it.w || at.y < it.y || at.y > it.y + it.h) continue;
+    for (const pin of it.pins) {
+      const edge = pin.side === "right" ? it.x + it.w : it.x;
       if (Math.abs(at.y - pin.end.y) <= PITCH / 2 && Math.abs(at.x - edge) <= pin.name.length * CHAR + PITCH) return pin;
     }
   }
@@ -523,63 +870,113 @@ function attachment(end: ConnectionEnd, pins: Map<string, SheetPin>, branches: S
 /** What a wire can start or end on under `at`: an export label, a sub-port, else a connector pin. */
 export function sourceAt(geometry: SheetGeometry, at: Point, radius?: number): Source | null {
   const id = annotationAt(geometry, at);
-  const label = geometry.labels.find((l) => l.id === id);
-  if (label) return { ...label.end, end: labelTip(label), side: label.side };
-  const group = geometry.groups.find((g) => g.id === id);
-  if (group) return { occ: group.occ, conn: group.conn, subport: group.id, end: group.tip, side: group.side };
+  if (id) {
+    const idx = indexOf(geometry);
+    const label = idx.labelById.get(id);
+    if (label) return { ...label.end, end: labelTip(label), side: label.side };
+    const group = idx.groupById.get(id);
+    if (group) return { occ: group.occ, conn: group.conn, subport: group.id, end: group.tip, side: group.side };
+  }
   const pin = pinAt(geometry, at, radius);
   return pin ? { occ: pin.occ, conn: pin.conn, end: pin.end, side: pin.side } : null;
 }
 
 /** The pin whose end is within `radius` of `at`, if any. */
 function pinAt(geometry: SheetGeometry, at: Point, radius = GRID): SheetPin | null {
+  const { pinsByCell } = indexOf(geometry);
+  const cx0 = Math.floor((at.x - radius) / HIT_CELL);
+  const cx1 = Math.floor((at.x + radius) / HIT_CELL);
+  const cy0 = Math.floor((at.y - radius) / HIT_CELL);
+  const cy1 = Math.floor((at.y + radius) / HIT_CELL);
   let best: SheetPin | null = null;
   let distance = radius;
-  for (const item of geometry.items) {
-    for (const pin of item.pins) {
-      const d = Math.hypot(pin.end.x - at.x, pin.end.y - at.y);
-      if (d <= distance) {
-        best = pin;
-        distance = d;
+  let bestOrder = -1;
+  for (let cy = cy0; cy <= cy1; cy += 1) {
+    for (let cx = cx0; cx <= cx1; cx += 1) {
+      const list = pinsByCell.get(hitKey(cx, cy));
+      if (!list) continue;
+      for (let i = 0; i < list.length; i += 1) {
+        const entry = list[i];
+        const d = Math.hypot(entry.pin.end.x - at.x, entry.pin.end.y - at.y);
+        if (d < distance || (d === distance && entry.order > bestOrder)) {
+          best = entry.pin;
+          distance = d;
+          bestOrder = entry.order;
+        }
       }
     }
   }
   return best;
 }
 
-/** Whether `at` is within 1.1 mm of an orthogonal polyline (less than half a lane pitch). */
-function onPolyline(points: Point[], at: Point): boolean {
-  const tol = 1.1;
-  for (let i = 1; i < points.length; i += 1) {
-    const [p, q] = [points[i - 1], points[i]];
-    const near = p.y === q.y
-      ? Math.abs(at.y - p.y) <= tol && at.x >= Math.min(p.x, q.x) - tol && at.x <= Math.max(p.x, q.x) + tol
-      : Math.abs(at.x - p.x) <= tol && at.y >= Math.min(p.y, q.y) - tol && at.y <= Math.max(p.y, q.y) + tol;
-    if (near) return true;
-  }
-  return false;
-}
-
 /** The topmost item or wire under `at`: the occurrence body, else a wire's mate mark or run. */
 export function itemAt(geometry: SheetGeometry, at: Point): string | null {
-  for (const item of [...geometry.items].reverse()) {
-    if (at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h) return item.id;
+  const idx = indexOf(geometry);
+  const cellId = hitKey(Math.floor(at.x / HIT_CELL), Math.floor(at.y / HIT_CELL));
+
+  const items = idx.itemsByCell.get(cellId);
+  if (items) {
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (at.x >= item.x && at.x <= item.x + item.w && at.y >= item.y && at.y <= item.y + item.h) return item.id;
+    }
   }
+
   // The arrow of a problem stands for what it is about.
-  const marked = geometry.markers.find((m) => at.x >= m.at.x - 0.3 && at.x <= m.at.x + 3.2 && at.y >= m.at.y - 3.2 && at.y <= m.at.y + 0.3);
-  if (marked) return marked.item;
-  for (const wire of [...geometry.wires, ...geometry.ghosts]) {
-    if (onPolyline(wire.points, at)) return "id" in wire ? wire.id : wire.key;
+  const markers = idx.markersByCell.get(cellId);
+  if (markers) {
+    for (let i = 0; i < markers.length; i += 1) {
+      const m = markers[i];
+      if (at.x >= m.at.x - 0.3 && at.x <= m.at.x + 3.2 && at.y >= m.at.y - 3.2 && at.y <= m.at.y + 0.3) return m.item;
+    }
   }
-  return null;
+
+  let bestOrder = Infinity;
+  let bestId: string | null = null;
+  const hb0 = Math.floor((at.y - HIT_TOL) / 5);
+  const hb1 = Math.floor((at.y + HIT_TOL) / 5);
+  for (let b = hb0; b <= hb1; b += 1) {
+    const list = idx.wireH.get(b);
+    if (!list) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const s = list[i];
+      if (s.order < bestOrder && Math.abs(at.y - s.coord) <= HIT_TOL && at.x >= s.lo && at.x <= s.hi) {
+        bestOrder = s.order;
+        bestId = s.id;
+      }
+    }
+  }
+  const vb0 = Math.floor((at.x - HIT_TOL) / 5);
+  const vb1 = Math.floor((at.x + HIT_TOL) / 5);
+  for (let b = vb0; b <= vb1; b += 1) {
+    const list = idx.wireV.get(b);
+    if (!list) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const s = list[i];
+      if (s.order < bestOrder && Math.abs(at.x - s.coord) <= HIT_TOL && at.y >= s.lo && at.y <= s.hi) {
+        bestOrder = s.order;
+        bestId = s.id;
+      }
+    }
+  }
+  return bestId;
 }
 
 /** What the sheet holds, with room round it: the frame Fit shows. */
 export function contentBounds(geometry: SheetGeometry): Box {
-  const xs = [...geometry.labels.flatMap((l) => [l.at.x, l.at.x + (l.side === "right" ? l.w : -l.w)]), ...geometry.items.flatMap((i) => [i.x, i.x + i.w]), ...geometry.items.flatMap((i) => i.pins.map((p) => p.end.x)),
-    ...geometry.buses.flatMap((b) => b.entries.map((e) => e.outer)), ...geometry.groups.map((g) => g.tip.x), ...geometry.wires.flatMap((w) => w.points.map((p) => p.x))];
-  const ys = [...geometry.items.flatMap((i) => [i.y - PITCH, i.y + i.h + PITCH]), ...geometry.wires.flatMap((w) => w.points.map((p) => p.y))];
-  if (!xs.length) return { x: 0, y: 0, w: geometry.page.w, h: geometry.page.h };
-  const [x, y] = [Math.min(...xs) - 2 * PITCH, Math.min(...ys) - PITCH];
-  return { x, y, w: Math.max(...xs) + 2 * PITCH - x, h: Math.max(...ys) + PITCH - y };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const addX = (x: number) => { if (x < minX) minX = x; if (x > maxX) maxX = x; };
+  const addY = (y: number) => { if (y < minY) minY = y; if (y > maxY) maxY = y; };
+  for (const l of geometry.labels) { addX(l.at.x); addX(l.at.x + (l.side === "right" ? l.w : -l.w)); }
+  for (const i of geometry.items) {
+    addX(i.x); addX(i.x + i.w);
+    addY(i.y - PITCH); addY(i.y + i.h + PITCH);
+    for (const p of i.pins) addX(p.end.x);
+  }
+  for (const b of geometry.buses) for (const e of b.entries) addX(e.outer);
+  for (const g of geometry.groups) addX(g.tip.x);
+  for (const w of geometry.wires) for (const p of w.points) { addX(p.x); addY(p.y); }
+  if (minX === Infinity) return { x: 0, y: 0, w: geometry.page.w, h: geometry.page.h };
+  const [x, y] = [minX - 2 * PITCH, minY - PITCH];
+  return { x, y, w: maxX + 2 * PITCH - x, h: maxY + PITCH - y };
 }
