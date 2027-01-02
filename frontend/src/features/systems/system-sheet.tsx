@@ -16,7 +16,7 @@ import { adds, boxOf } from "./select-box";
 import { itemsIn } from "./sheet/box-select";
 import { moveRun, runAt } from "./sheet/shape";
 import {
-  annotationAt, contentBounds, dragSheetGeometry, entryAt, geometryItem, geometryWire, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
+  annotationAt, contentBounds, dragSheetGeometry, entryAt, geometryItem, geometryWire, isRough, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
 import { buildRuleIndex, connectorOf, refusal } from "./sheet/rules";
 import { HoverMark, SheetSvg } from "./sheet/sheet-svg";
@@ -111,7 +111,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const gesture = useRef<Gesture | null>(null);
   /** Pointer offset from host centre in CSS pixels; derives world `cursor` from current camera so zoom/pan never leave it stale. */
   const [pointer, setPointer] = useState<{ dx: number; dy: number } | null>(null);
-  const [dragged, setDragged] = useState<{ to: Moved; /** Worked out already, for a line. */ geometry?: SheetGeometry; /** Base geometry and moved blocks for live block drags. */ base?: SheetGeometry; movedIds?: ReadonlySet<string> } | null>(null);
+  const [dragged, setDragged] = useState<{ to: Moved; /** Worked out already, for a line. */ geometry?: SheetGeometry; /** Base geometry and moved blocks for live block drags. */ base?: SheetGeometry; movedIds?: ReadonlySet<string>; /** The pointer rests. */ settled?: boolean } | null>(null);
   const [box, setBox] = useState<{ from: Point; x: number; y: number; add: boolean } | null>(null);
   const [heldDraft, setDraft] = useState<Draft | null>(null);
   const [partsOf, setPartsOf] = useState<{ occ: string; at: Point } | null>(null);
@@ -130,8 +130,15 @@ export function SystemSheet(props: SystemSheetProps) {
     : stored), [stored, dragged]);
   const geometry = useMemo(() => (
     dragged?.geometry
-    ?? (dragged?.base && dragged.movedIds ? dragSheetGeometry(dragged.base, document, view, dragged.movedIds) : sheetGeometry(document, view))
+    ?? (dragged?.base && dragged.movedIds ? dragSheetGeometry(dragged.base, document, view, dragged.movedIds, dragged.settled) : sheetGeometry(document, view))
   ), [document, view, dragged]);
+  // On a very large sheet, moved wires are sketched until the pointer rests.
+  const sketched = isRough(geometry);
+  useEffect(() => {
+    if (!sketched || !dragged) return undefined;
+    const rest = setTimeout(() => setDragged((d) => (d === dragged ? { ...d, settled: true } : d)), 120);
+    return () => clearTimeout(rest);
+  }, [sketched, dragged]);
 
   // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
   const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);

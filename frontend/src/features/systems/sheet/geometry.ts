@@ -7,9 +7,9 @@
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
 import { patchedLinks } from "../harness/patch";
-import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
+import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type Via, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsOf, type Row, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
-import { routeAll, type Box } from "./router";
+import { CLEAR, routeAll, type Box } from "./router";
 
 export type { SheetBus, SheetEntry, SheetGroup };
 
@@ -563,15 +563,55 @@ function markOnLine(points: Point[]): Point {
   return best;
 }
 
+/** The way a line leaves its end. */
+const sideOf = (end: Point, next: Point): Port => ({ end, side: next.x >= end.x ? "right" : "left" });
+
 function samePoint(a: Point, b: Point): boolean {
   return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
 }
 
+/** A block with its name above and value below: wires keep off the text too. */
+const bodyOf = (b: SheetItem): Box => ({ x: b.x, y: b.y - PITCH, w: Math.max(b.w, Math.max(b.name.length, b.value.length) * CHAR), h: b.h + 2 * PITCH });
+/** Whether a line comes nearer to `box` than the router lets it. */
+const runsInto = (points: readonly Point[], box: Box) => points.some((q, i) => {
+  const p = points[i - 1];
+  return p && Math.max(p.x, q.x) > box.x - CLEAR && Math.min(p.x, q.x) < box.x + box.w + CLEAR && Math.max(p.y, q.y) > box.y - CLEAR && Math.min(p.y, q.y) < box.y + box.h + CLEAR;
+});
+/** Whether two lines share a stretch, or one turns or ends on the other. */
+function meet(one: readonly Point[], other: readonly Point[]): boolean {
+  const turnsOn = (points: readonly Point[], line: readonly Point[]) => points.some((v) => line.some((q, i) => {
+    const p = line[i - 1];
+    return p && v.x >= Math.min(p.x, q.x) - 1e-6 && v.x <= Math.max(p.x, q.x) + 1e-6 && v.y >= Math.min(p.y, q.y) - 1e-6 && v.y <= Math.max(p.y, q.y) + 1e-6;
+  }));
+  return turnsOn(one, other) || turnsOn(other, one);
+}
+
+/** What wires keep off: bodies, buses, labels and pins. */
+function wallsOf(items: readonly SheetItem[], buses: readonly SheetBus[], groups: readonly SheetGroup[], hierLabels: readonly SheetLabel[]): Box[] {
+  const walls: Box[] = items.map(bodyOf);
+  for (const bus of buses) walls.push(...busBox(bus, groups.filter((g) => g.occ === bus.occ && g.conn === bus.conn)));
+  for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
+  // Wires keep off every pin, connected or not.
+  for (const pin of items.flatMap((item) => item.pins)) walls.push({ x: pin.side === "right" ? pin.end.x - PIN_LENGTH : pin.end.x, y: pin.end.y, w: PIN_LENGTH, h: 0 });
+  return walls;
+}
+
+/** On a sheet with this many wires, routing them as a block moves may take longer than a frame. */
+const MANY = 60;
+const FRAME_MS = 40;
+/** How long one wire last took to route on such a sheet. */
+let wireMs = 0;
+const rough = new WeakSet<SheetGeometry>();
+/** Its moved wires are only sketched: to be drawn `settled` once the pointer rests. */
+export const isRough = (geometry: SheetGeometry) => rough.has(geometry);
+
 /**
  * Live block drag geometry: keeps every wire whose ends have not moved (including unattached wires and
  * wires of a block dragged back to its start) exactly as it was in `base`, translates wires whose both
- * ends moved together by the same delta, and draws newly stretched attached wires as simple orthogonal
- * paths. Reflects any mid-drag updates to names, sub-ports, deleted blocks, or findings from `document`/`view`.
+ * ends moved together by the same delta, and routes the rest as on a drop, round the blocks and clear of
+ * the wires that stay. One a block was moved onto steps aside. Where that takes too long for a frame, it is done
+ * only when `settled`. Reflects any mid-drag updates to names, sub-ports, deleted blocks, or findings from
+ * `document`/`view`.
  * On drop, the caller switches back to exact `sheetGeometry`.
  */
 export function dragSheetGeometry(
@@ -579,6 +619,7 @@ export function dragSheetGeometry(
   document: SystemDocument,
   view: SystemView | undefined,
   movedIds: ReadonlySet<string>,
+  settled = false,
 ): SheetGeometry {
   const patched = patchedLinks(document);
   const baseMeta = geometryMeta.get(base);
@@ -665,6 +706,14 @@ export function dragSheetGeometry(
   const wireById = new Map<string, SheetWire>();
   const updatedWireById = new Map<string, SheetWire>();
   const wires: SheetWire[] = [];
+  /** What no longer fits its ends. */
+  const stretched: { line: SheetWire; a: Port; b: Port; by?: readonly Via[] }[] = [];
+  const stretchedGhosts: { line: SheetGhost; a: Port; b: Port }[] = [];
+  const wallsWhere = (has: (occ: string) => boolean) => wallsOf(items.filter((i) => has(i.id)), buses.filter((b) => has(b.occ)), branches.filter((g) => has(g.occ)), hierLabels.filter((l) => has(l.end.occ)));
+  const carried = wallsWhere((occ) => movedIds.has(occ) && itemById.get(occ) !== baseItemById.get(occ));
+  const standing = wallsWhere((occ) => !movedIds.has(occ));
+  const shiftedWires: { line: SheetWire; a: Port; b: Port; by?: readonly Via[] }[] = [];
+  const stays: SheetWire[] = [];
   for (const c of connections) {
     const prev = baseWireById.get(c.id);
     const a = portOf(c.a, c.faces?.a);
@@ -676,11 +725,13 @@ export function dragSheetGeometry(
       && prev.status === c.status
       && prev.pinCount === c.pins.length
       && Boolean(prev.patched) === isPatched;
-    if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+    if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end) 
+      && !(carried.length && (prev.blocked || carried.some((box) => runsInto(prev.points, box))))) {
       const kept: SheetWire = metaSame
         ? prev
         : { ...prev, kind: c.kind, status: c.status, pinCount: c.pins.length, ...(isPatched ? { patched: true } : { patched: undefined }) };
       wires.push(kept);
+      stays.push(kept);
       wireById.set(kept.id, kept);
       if (!metaSame) updatedWireById.set(kept.id, kept);
       continue;
@@ -690,27 +741,30 @@ export function dragSheetGeometry(
       const dy = a.end.y - prev.points[0].y;
       const last = prev.points[prev.points.length - 1];
       if (Math.abs((b.end.x - last.x) - dx) < 1e-6 && Math.abs((b.end.y - last.y) - dy) < 1e-6) {
+        const points = prev.points.map((p) => ({ x: p.x + dx, y: p.y + dy }));
         const shifted: SheetWire = {
           ...prev,
           kind: c.kind,
           status: c.status,
           pinCount: c.pins.length,
           ...(isPatched ? { patched: true } : { patched: undefined }),
-          points: prev.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+          points,
           mark: { x: prev.mark.x + dx, y: prev.mark.y + dy },
         };
-        wires.push(shifted);
-        wireById.set(shifted.id, shifted);
-        updatedWireById.set(shifted.id, shifted);
-        continue;
+        if (!prev.blocked && !standing.some((box) => runsInto(points, box))) {
+          shiftedWires.push({ line: shifted, a, b, by: document.layout?.[c.id]?.route });
+          wires.push(shifted);
+          wireById.set(shifted.id, shifted);
+          updatedWireById.set(shifted.id, shifted);
+          continue;
+        }
       }
     }
-    const points = route(a, b);
     const next: SheetWire = {
       id: c.id,
       kind: c.kind,
-      points,
-      mark: markOnLine(points),
+      points: [],
+      mark: a.end,
       status: c.status,
       pinCount: c.pins.length,
       ...(isPatched ? { patched: true } : {}),
@@ -719,6 +773,14 @@ export function dragSheetGeometry(
     wires.push(next);
     wireById.set(next.id, next);
     updatedWireById.set(next.id, next);
+    stretched.push({ line: next, a, b, by: document.layout?.[c.id]?.route });
+  }
+
+  // One carried along may have landed on one that stays.
+  for (const wire of shiftedWires) {
+    if (!stays.some((w) => meet(w.points, wire.line.points))) continue;
+    wire.line.points = [];
+    stretched.push(wire);
   }
 
   const suggestions = view?.suggestions ?? [];
@@ -730,13 +792,30 @@ export function dragSheetGeometry(
       const a = pins.get(connectorKey(s.a.occ, s.a.conn));
       const b = pins.get(connectorKey(s.b.occ, s.b.conn));
       if (!a || !b) continue;
-      if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+      if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end) && !carried.some((box) => runsInto(prev.points, box))) {
         ghosts.push(prev.ambiguous === s.ambiguous ? prev : { ...prev, ambiguous: s.ambiguous });
         continue;
       }
-      const points = route(a, b);
-      ghosts.push({ key: s.key, points, mark: markOnLine(points), ambiguous: s.ambiguous });
+      const ghost: SheetGhost = { key: s.key, points: [], mark: a.end, ambiguous: s.ambiguous };
+      ghosts.push(ghost);
+      stretchedGhosts.push({ line: ghost, a, b });
     }
+  }
+  const toRoute = [...stretched, ...stretchedGhosts];
+  const sketched = !settled && wires.length >= MANY && wireMs * toRoute.length > FRAME_MS;
+  if (toRoute.length) {
+    const ends = ({ points }: { points: Point[] }): [Port, Port] => [sideOf(points[0], points[1]), sideOf(points[points.length - 1], points[points.length - 2])];
+    // Suggestions go last, as on a drop: a wire does not go round one.
+    const still = wires.filter((w) => w.points.length);
+    const began = performance.now();
+    const routes = sketched ? [] : routeAll(
+      [...still.map(ends), ...toRoute.map(({ a, b }): [Port, Port] => [a, b])], wallsOf(items, buses, branches, hierLabels),
+      [...still.map(() => undefined), ...stretched.map(({ by }) => by)], still.map((w) => ({ points: w.points })),
+    ).slice(still.length);
+    if (!sketched && wires.length >= MANY) wireMs = (performance.now() - began) / toRoute.length;
+    const lines = toRoute.map(({ a, b }, n) => routes[n] ?? { points: route(a, b), blocked: !sketched, held: false });
+    stretched.forEach(({ line }, n) => Object.assign(line, { points: lines[n].points, mark: markOnLine(lines[n].points), blocked: lines[n].blocked, held: lines[n].held }));
+    stretchedGhosts.forEach(({ line }, n) => { const { points } = lines[stretched.length + n]; Object.assign(line, { points, mark: markOnLine(points) }); });
   }
 
   let markers: SheetMarker[];
@@ -780,6 +859,7 @@ export function dragSheetGeometry(
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing: nextMissing,
     page,
   };
+  if (sketched) rough.add(result);
   geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
   return result;
 }
@@ -796,11 +876,6 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   }
   const buses: SheetBus[] = [];
   const branches: SheetGroup[] = [];
-  // Bodies with their name above and value below: wires keep off the text too.
-  const body = (b: { x: number; y: number; w: number; h: number; name: string; value: string }): Box => ({
-    x: b.x, y: b.y - PITCH, w: Math.max(b.w, Math.max(b.name.length, b.value.length) * CHAR), h: b.h + 2 * PITCH,
-  });
-  const walls: Box[] = items.map(body);
   if (rowsByConn.size > 0) {
     for (const o of occurrences) {
       for (const c of o.connectors) {
@@ -812,7 +887,6 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
         if (!drawn) continue;
         buses.push(drawn.bus);
         branches.push(...drawn.groups);
-        walls.push(...busBox(drawn.bus, drawn.groups));
       }
     }
   }
@@ -822,13 +896,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     return face && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
   };
   const hierLabels = labels(document, new Map([...pins].map(([key, pin]) => [key, freeRow(pin) ?? pin])), branches);
-  for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
-
-  // Wires keep off every pin, connected or not.
-  for (const pin of allPins) {
-    if (pin.side === "right") walls.push({ x: pin.end.x - PIN_LENGTH, y: pin.end.y, w: PIN_LENGTH, h: 0 });
-    else walls.push({ x: pin.end.x, y: pin.end.y, w: PIN_LENGTH, h: 0 });
-  }
+  const walls = wallsOf(items, buses, branches, hierLabels);
 
   /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
   const missing: SheetGeometry["missing"] = [];

@@ -356,6 +356,52 @@ describe("indexed rules, layout boxes, hit tests, and incremental routing", () =
     expect(markerA?.about).toHaveLength(21);
   });
 
+  it("routes wires round blocks and apart from each other while a block is dragged", () => {
+    const js = ["J1", "J2", "J3", "J4"].map((name) => connector(name));
+    const boards = ["a", "b", "c"].map((id) => board(id, ...js));
+    const at = { a: { x: 0, y: 0 }, b: { x: 203.2, y: 0 }, c: { x: 101.6, y: 101.6 } };
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })), layout: at,
+      connections: [...js.slice(0, 3).map(({ name }) => ["a", "b", name]), ["a", "c", "J4"]].map(([a, b, conn], i) => ({ id: `l${i}`, kind: "link", a: { occ: a, conn }, b: { occ: b, conn } })),
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const base = sheetGeometry(document, view);
+    const through = ({ items, wires }: typeof base) => wires.flatMap((w) => items.filter((b) => w.points.slice(1).some((q, i) => {
+      const p = w.points[i];
+      return Math.max(p.x, q.x) > b.x && Math.min(p.x, q.x) < b.x + b.w && Math.max(p.y, q.y) > b.y && Math.min(p.y, q.y) < b.y + b.h;
+    })).map((b) => `${w.id} ${b.id}`));
+    for (const [id, x, y] of [["a", 20.32, 50.8], ["a", 203.2, 101.6], ["c", 101.6, 0], ["b", 101.6, -50.8]] as const) {
+      const moved = { ...document, layout: { ...at, [id]: { x, y } } } as unknown as SystemDocument;
+      const live = dragSheetGeometry(base, moved, view, new Set([id]));
+      expect([id, x, y, through(live), meetings(live.wires.map((w) => w.points))]).toEqual([id, x, y, [], []]);
+      for (const w of live.wires) expect(w.blocked).toBeFalsy();
+    }
+  });
+
+  it("keeps wires and suggestions clear of the pins of a block dragged over them", () => {
+    const boards = [board("a", connector("J1"), connector("J2")), board("b", connector("J1"), connector("J2")), board("c", connector("J1"), connector("J2"), connector("J3"))];
+    const layout = { a: { x: 0, y: 0 }, b: { x: 203.2, y: 101.6 }, c: { x: 101.6, y: 203.2 } };
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })), layout,
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } }],
+    } as unknown as SystemDocument;
+    const suggestions = [{ key: "s", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" }, ambiguous: false }];
+    const view = fitView({ occurrences: boards, connections: [], suggestions, subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const base = sheetGeometry(document, view);
+    const on: string[] = [];
+    for (let x = 60.96; x <= 142.24; x += 2.54) {
+      const live = dragSheetGeometry(base, { ...document, layout: { ...layout, c: { x, y: 45.72 } } } as unknown as SystemDocument, view, new Set(["c"]));
+      const pins = live.items.find((i) => i.id === "c")!.pins;
+      for (const [name, { points }] of [["l1", live.wires[0]], ["s", live.ghosts[0]]] as const) {
+        for (const { end, side } of pins) {
+          const [from, to] = side === "right" ? [end.x - 2.54, end.x] : [end.x, end.x + 2.54];
+          if (points.slice(1).some((q, i) => Math.max(points[i].x, q.x) >= from && Math.min(points[i].x, q.x) <= to && Math.max(points[i].y, q.y) >= end.y && Math.min(points[i].y, q.y) <= end.y)) on.push(`${name} at ${x}`);
+        }
+      }
+    }
+    expect(on).toEqual([]);
+  });
+
   it("keeps unattached wires in place during live drag and matches a cold sheetGeometry on drop", () => {
     const boards = [
       board("a", connector("J1"), connector("J2")),
