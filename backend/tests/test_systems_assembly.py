@@ -179,6 +179,25 @@ class SystemAssemblyTests(StoreCase):
         self.assertEqual(viewer.get(f"{hidden}/assemblies/{'0' * 64}").json()["code"], "system_not_found")
         self.assertEqual(viewer.get(f"{hidden}/assemblies").json()["code"], "system_not_found")
 
+    def test_upload_slot_caps_glb_and_discards_rejected_payloads(self) -> None:
+        client, url = self.client("designer"), f"/api/systems/{self.make()['id']}"
+        glb_slot = client.post(f"{url}/uploads", json={"fileName": "part.glb"}).json()
+        self.assertEqual(glb_slot["maxBytes"], system_models.MAX_BYTES["glb"])
+        step_slot = client.post(f"{url}/uploads", json={"fileName": "assy.stp"}).json()
+        self.assertEqual(step_slot["maxBytes"], systems_assembly.system_assembly.MAX_BYTES)
+        # Enforce the per-kind cap during streaming.
+        with patch.dict(system_models.MAX_BYTES, {"glb": 10}):
+            opened = client.post(f"{url}/uploads", json={"fileName": "big.glb"}).json()
+            path = opened["uploadPath"].replace("/api/v1/", "/api/")
+            self.assertEqual(client.put(path, content=b"x" * 11).status_code, 413)
+        # A rejected attach discards the slot immediately so broken payloads do not linger on disk.
+        bad_model = self.upload(client, url, "bad.glb", b"not a glb")
+        self.assertEqual(client.post(f"{bad_model}/model").status_code, 422)
+        self.assertEqual(client.post(f"{bad_model}/model").status_code, 404)
+        bad_assy = self.upload(client, url, "bad.stp", b"not a step file")
+        self.assertEqual(client.post(f"{bad_assy}/assembly").status_code, 422)
+        self.assertEqual(client.post(f"{bad_assy}/assembly").status_code, 404)
+
     def test_taken_parts_are_drawn_and_reviewed(self) -> None:
         if not REAL:
             self.skipTest("the engine reviews")

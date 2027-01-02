@@ -214,6 +214,85 @@ class SystemSceneTests(StoreCase):
         for path in ("scene", "cad", "board-file?at=a&file=parts.glb", f"models/{'0' * 64}.glb"):
             self.assertEqual(client.get(f"/api/systems/{hidden['id']}/{path}").status_code, 404, path)
 
+    def test_scene_is_ready_when_board_bundle_failed(self) -> None:
+        client, system = self.client("designer"), self.make(ops=[board("u1", "open")])
+        with patch.object(system_scene, "board_bundle", lambda p, c, *, requested_by: {
+            "status": "failed", "bundleUrl": None, "detail": "pack failed",
+        }):
+            found = client.get(f"/api/systems/{system['id']}/scene").json()
+        self.assertEqual(found["status"], "ready")
+        self.assertEqual(found["assets"][0]["status"], "failed")
+        self.assertEqual(found["assets"][0]["detail"], "pack failed")
+
+
+class BoardBundleAndCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        system_scene._bundle_cache.clear()
+        system_scene._parts_cache.clear()
+        system_scene._parts_cache_bytes = 0
+        system_scene._thickness_cache.clear()
+
+    def tearDown(self) -> None:
+        system_scene._bundle_cache.clear()
+        system_scene._parts_cache.clear()
+        system_scene._parts_cache_bytes = 0
+        system_scene._thickness_cache.clear()
+
+    def test_invalid_and_missing_bundle_statuses_map_to_failed_with_detail(self) -> None:
+        from app.services import viewer_3d_bundle
+
+        with patch.object(viewer_3d_bundle, "status") as status_mock:
+            status_mock.return_value = {"status": "invalid", "available": False, "error": "materialization failed", "message": "materialization failed"}
+            self.assertEqual(
+                system_scene.board_bundle("p1", "1234567", requested_by="u"),
+                {"status": "failed", "bundleUrl": None, "detail": "materialization failed"},
+            )
+            status_mock.return_value = {"status": "missing", "available": False, "message": "This revision has no board"}
+            self.assertEqual(
+                system_scene.board_bundle("p1", "1234567", requested_by="u"),
+                {"status": "failed", "bundleUrl": None, "detail": "This revision has no board"},
+            )
+            status_mock.return_value = {"status": "building", "available": False, "message": "Waiting"}
+            self.assertEqual(
+                system_scene.board_bundle("p1", "1234567", requested_by="u"),
+                {"status": "building", "bundleUrl": None, "detail": None},
+            )
+
+    def test_ready_bundle_status_is_cached_for_full_commits_and_building_is_not(self) -> None:
+        from app.services import viewer_3d_bundle
+
+        with patch.object(viewer_3d_bundle, "status") as status_mock:
+            status_mock.return_value = {"status": "building", "available": False}
+            self.assertEqual(system_scene.board_bundle("p1", COMMIT_A, requested_by="u")["status"], "building")
+            self.assertEqual(system_scene.board_bundle("p1", COMMIT_A, requested_by="u")["status"], "building")
+            self.assertEqual(status_mock.call_count, 2)
+
+            status_mock.return_value = {"status": "ready", "available": True, "bundle_url": "/bundle/p1"}
+            first = system_scene.board_bundle("p1", COMMIT_A, requested_by="u")
+            second = system_scene.board_bundle("p1", COMMIT_A, requested_by="u")
+            self.assertEqual(first, {"status": "ready", "bundleUrl": "/bundle/p1", "detail": None})
+            self.assertEqual(second, first)
+            self.assertEqual(status_mock.call_count, 3)
+
+    def test_parts_glb_merge_and_thickness_are_cached(self) -> None:
+        raw = make_glb((0.02, 0.03, 0.04))
+        opened = SimpleNamespace(archive=SimpleNamespace(entries=[system_scene.PARTS_MODEL]), read=lambda _name: raw)
+        si_calls = 0
+
+        def fake_paths(_p: str, _c: str):
+            nonlocal si_calls
+            si_calls += 1
+            return (SimpleNamespace(read_text=lambda encoding="utf-8": json.dumps({"boardThicknessMm": 1.6})), None)
+
+        with patch("app.services.design_bundle.reader.open_revision", lambda *_a, **_kw: opened), \
+                patch.object(system_scene, "load_board_paths", fake_paths), \
+                patch.object(glb, "merged", wraps=glb.merged) as merged_spy:
+            first = system_scene.board_file("p1", COMMIT_A, "parts.glb")
+            second = system_scene.board_file("p1", COMMIT_A, "parts.glb")
+            self.assertEqual(first, second)
+            self.assertEqual(merged_spy.call_count, 1)
+            self.assertEqual(si_calls, 1)
+
 
 class GlbTests(unittest.TestCase):
     def test_merging_keeps_the_size_and_draws_once(self) -> None:
@@ -244,4 +323,35 @@ class GlbTests(unittest.TestCase):
         for data in (b"", b"glTF", make_glb((1, 1, 1))[:-8]):
             with self.assertRaises(errors.DomainError):
                 glb.bounds_mm(data, glb.IDENTITY)
+
+    def test_malformed_json_root_and_deep_nesting_raise_unreadable_model(self) -> None:
+        def raw_glb(json_bytes: bytes) -> bytes:
+            padded = json_bytes + b" " * (-len(json_bytes) % 4)
+            body = struct.pack("<II", len(padded), 0x4E4F534A) + padded
+            return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+
+        for payload in (b"null", b"[]", b'"str"', b"123", b"[" * 2000 + b"]" * 2000):
+            with self.assertRaises(glb.UnreadableModel):
+                glb.bounds_mm(raw_glb(payload), glb.IDENTITY)
+
+    def test_overlapping_byte_stride_and_oob_buffer_views_are_refused(self) -> None:
+        points = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        for bad_view, bad_acc in (
+            ({"buffer": 0, "byteOffset": 0, "byteLength": len(points), "byteStride": 1}, {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
+            ({"buffer": 0, "byteOffset": 0, "byteLength": len(points), "byteStride": 14}, {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
+            ({"buffer": 0, "byteOffset": 0, "byteLength": len(points) + 16}, {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}),
+            ({"buffer": 0, "byteOffset": 0, "byteLength": len(points)}, {"bufferView": 0, "componentType": 5126, "count": 100, "type": "VEC3"}),
+            ({"buffer": 0, "byteOffset": 0, "byteLength": len(points)}, {"bufferView": 0, "componentType": 5126, "count": -1, "type": "VEC3"}),
+        ):
+            tree = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+                    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+                    "accessors": [bad_acc], "bufferViews": [bad_view], "buffers": [{"byteLength": len(points)}]}
+            text = json.dumps(tree).encode()
+            text += b" " * (-len(text) % 4)
+            body = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(points), 0x004E4942) + points
+            bad_glb = struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
+            with self.assertRaises(glb.UnreadableModel):
+                glb.bounds_mm(bad_glb, glb.IDENTITY)
+            with self.assertRaises(glb.UnreadableModel):
+                glb.merged(bad_glb, glb.IDENTITY)
 
