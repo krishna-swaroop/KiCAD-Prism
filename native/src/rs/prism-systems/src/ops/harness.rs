@@ -51,7 +51,7 @@ fn sane(field: &str, value: &Value) -> Step {
                 "lengthMm" | "endAllowanceMm" | "stripMm" | "insertionMm" | "entryMm"
                 | "extraMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
-                "path" => n.abs() <= MAX_MM,
+                "path" | "points" | "at" => n.abs() <= MAX_MM,
                 _ => n > 0.0 && n <= MAX_MM,
             };
             if !ok {
@@ -425,14 +425,24 @@ pub(super) fn add_items(b: &mut Batch<'_>, op: &Op) -> Step {
 }
 
 /// Take away what `set` makes untrue of a bundle that is `length` long: how it was
-/// measured, and where it runs.
+/// measured, and where it runs. What someone shaped in Prism is no measure of its length, and stays.
 fn outdate(set: &mut Map<String, Value>, length: Option<f64>) {
     let longer = set.get("lengthMm").is_some_and(|mm| mm.as_f64() != length);
     if longer {
         set.entry("measured").or_insert(Value::Null);
         set.entry("estimated").or_insert(Value::Null);
     }
-    if longer || set.contains_key("a") || set.contains_key("b") {
+    let given = |set: &Map<String, Value>, key| set.get(key).is_some_and(|v: &Value| !v.is_null());
+    let elsewhere = set.contains_key("a") || set.contains_key("b");
+    if given(set, "points") {
+        // What was measured is another way round.
+        set.entry("measured").or_insert(Value::Null);
+    }
+    if elsewhere || given(set, "path") {
+        set.entry("points").or_insert(Value::Null);
+        set.entry("replaces").or_insert(Value::Null);
+    }
+    if longer || elsewhere || given(set, "points") {
         set.entry("path").or_insert(Value::Null);
     }
 }

@@ -1146,6 +1146,10 @@ pub struct SystemBundleMember {
 ///      "description": "The diameter to draw it at, mm; sizes nobody gave are guessed.",
 ///      "type": "number"
 ///    },
+///    "pathId": {
+///      "description": "What tells its CAD path from any other; absent for a run that is from none.",
+///      "type": "string"
+///    },
 ///    "points": {
 ///      "description": "Points along it, mm, in the frame of the system. Order: from its `a` end.",
 ///      "type": "array",
@@ -1179,6 +1183,13 @@ pub struct SystemBundleRun {
     pub points: ::std::vec::Vec<::std::vec::Vec<f64>>,
     ///What says so.
     pub source: SystemRunSource,
+    ///What tells its CAD path from any other; absent for a run that is from none.
+    #[serde(
+        rename = "pathId",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub path_id: ::std::option::Option<::std::string::String>,
     ///The diameter to draw it at, mm; sizes nobody gave are guessed.
     #[serde(rename = "diameterMm")]
     pub diameter_mm: f64,
@@ -3686,6 +3697,20 @@ pub struct SystemHarnessBomLine {
 ///        "$ref": "#/$defs/SystemHarnessExtra"
 ///      }
 ///    },
+///    "points": {
+///      "description": "The points someone had it run through in Prism, without its ends; absent when nobody did. Order: from its `a` end.",
+///      "type": "array",
+///      "items": {
+///        "type": "array",
+///        "items": {
+///          "type": "number"
+///        }
+///      }
+///    },
+///    "replaces": {
+///      "description": "The `pathId` of the CAD path those were given on; absent when none.",
+///      "type": "string"
+///    },
 ///    "run": {
 ///      "description": "Where it runs in 3D; null while a connector it joins has no place.",
 ///      "oneOf": [
@@ -3736,6 +3761,12 @@ pub struct SystemHarnessBundle {
     ///The length came from cutting or gathering bundles on the drawing: nobody has measured or typed it. Absent when not.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub estimated: ::std::option::Option<bool>,
+    ///The points someone had it run through in Prism, without its ends; absent when nobody did. Order: from its `a` end.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub points: ::std::option::Option<::std::vec::Vec<::std::vec::Vec<f64>>>,
+    ///The `pathId` of the CAD path those were given on; absent when none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub replaces: ::std::option::Option<::std::string::String>,
     ///Sleeves, braids and tapes, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
@@ -4621,6 +4652,13 @@ pub struct SystemHarnessLink {
 ///      "maximum": 2147483647.0,
 ///      "minimum": 1.0
 ///    },
+///    "at": {
+///      "description": "Where someone put it in 3D, mm, in the frame of the system; absent when nobody did. Order: x, y, z.",
+///      "type": "array",
+///      "items": {
+///        "type": "number"
+///      }
+///    },
 ///    "coverings": {
 ///      "description": "Boots and the like, in the author's order; absent when none.",
 ///      "type": "array",
@@ -4682,6 +4720,9 @@ pub struct SystemHarnessNode {
     ///Its value; absent when unset.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub value: ::std::option::Option<::std::string::String>,
+    ///Where someone put it in 3D, mm, in the frame of the system; absent when nobody did. Order: x, y, z.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub at: ::std::option::Option<::std::vec::Vec<f64>>,
     ///Boots and the like, in the author's order; absent when none.
     #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
     pub coverings: ::std::option::Option<::std::vec::Vec<SystemHarnessFitting>>,
@@ -7963,6 +8004,7 @@ pub struct SystemRevisionResult {
 ///  "type": "string",
 ///  "enum": [
 ///    "cad",
+///    "shaped",
 ///    "estimated"
 ///  ]
 ///}
@@ -7983,6 +8025,8 @@ pub struct SystemRevisionResult {
 pub enum SystemRunSource {
     #[serde(rename = "cad")]
     Cad,
+    #[serde(rename = "shaped")]
+    Shaped,
     #[serde(rename = "estimated")]
     Estimated,
 }
@@ -7990,6 +8034,7 @@ impl ::std::fmt::Display for SystemRunSource {
     fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
         match *self {
             Self::Cad => f.write_str("cad"),
+            Self::Shaped => f.write_str("shaped"),
             Self::Estimated => f.write_str("estimated"),
         }
     }
@@ -7999,6 +8044,7 @@ impl ::std::str::FromStr for SystemRunSource {
     fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "cad" => Ok(Self::Cad),
+            "shaped" => Ok(Self::Shaped),
             "estimated" => Ok(Self::Estimated),
             _ => Err("invalid value".into()),
         }

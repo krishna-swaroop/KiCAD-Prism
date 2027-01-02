@@ -10,7 +10,8 @@ export const SELECTED_HARNESS_COLOR = [0.22, 0.74, 0.97, 1];
 /** A drag preview draws translucent. */
 export const PREVIEW_ALPHA = 0.45;
 
-const HANDLE_KINDS = new Set(["waypoint", "branch-point", "auto"]);
+/** `end` marks a connector the bundle stays on, and cannot be dragged. */
+export const HANDLE_KINDS = new Set(["waypoint", "branch-point", "auto", "end"]);
 const FLAG_KINDS = new Set(["bend", "clearance"]);
 
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -132,7 +133,8 @@ export function harnessEntrySignature(entry) {
   if (!entry || typeof entry !== "object") return JSON.stringify(entry);
   let sig = entrySignatureCache.get(entry);
   if (sig === undefined) {
-    sig = JSON.stringify(entry);
+    // What lies over the drawing draws no tube anew.
+    sig = JSON.stringify({ ...entry, handles: undefined, flags: undefined });
     entrySignatureCache.set(entry, sig);
   }
   return sig;

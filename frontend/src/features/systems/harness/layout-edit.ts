@@ -63,7 +63,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
   // Between other points, or of another length, it no longer runs where it was shaped to.
   const change = (id: string, patch: Partial<Bundle>) => {
     dirty.add(id);
-    legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...("lengthMm" in patch ? { measured: undefined, estimated: undefined } : {}), ...patch } : b));
+    legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...("a" in patch || "b" in patch ? { points: undefined, replaces: undefined } : {}), ...("lengthMm" in patch ? { measured: undefined, estimated: undefined } : {}), ...patch } : b));
   };
   const turned = (id: string, patch: Partial<Bundle>) => { turns.delete(id); change(id, patch); };
   const branch = (p: Point) => {
@@ -259,7 +259,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
         const whole = s.kept && was && (!parts.length || (s.from.length === 1 && s.from[0].bundle === was.id && s.from[0].share > 0.999));
         const made: Partial<Bundle> = whole ? was : parts.length ? parts.slice(1).reduce((p, q) => ({ lengthMm: sum(p.lengthMm, q.lengthMm), coverings: together(p, q) }), parts[0]) : {};
         const carried = { lengthMm: made.lengthMm, coverings: made.coverings, measured: whole ? was.measured : undefined, estimated: whole ? was.estimated : guessed(made.lengthMm !== undefined && s.from.some((f) => f.share <= 0.999 || old.get(f.bundle)?.estimated)).estimated, path: whole ? was.path : undefined };
-        const bundle = { a: name(s.a), b: name(s.b), ...carried, parts: allParts(...taken.get(s)!), ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, estimated: undefined, path: s.path ?? undefined }) };
+        const bundle = { a: name(s.a), b: name(s.b), ...carried, parts: allParts(...taken.get(s)!), ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, estimated: undefined, path: s.path ?? undefined, points: undefined, replaces: undefined }) };
         if (was) {
           if (was.a !== bundle.a || was.b !== bundle.b) turns.delete(was.id);
           dirty.add(was.id);

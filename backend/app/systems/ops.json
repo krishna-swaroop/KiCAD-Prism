@@ -405,7 +405,9 @@
     {"name": "lengthMm", "required": false, "description": "Its length."},
     {"name": "measured", "required": false, "description": "The CAD design the length was read from: `{tool, design}`."},
     {"name": "estimated", "required": false, "description": "`true` when nobody has measured or typed the length."},
-    {"name": "path", "required": false, "description": "Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`."},
+    {"name": "path", "required": false, "description": "Where it runs in 3D: 2 to 2000 points `[x, y, z]`, from `a` to `b`, as shaped in CAD. Drops `points`."},
+    {"name": "points", "required": false, "description": "Up to 100 points it goes through in 3D, without its ends. Drops `path`. `null`: an estimate."},
+    {"name": "replaces", "required": false, "description": "With `points`, the `pathId` its `run` had: a linked CAD design then draws over that path unasked."},
     {"name": "coverings", "required": false, "description": "A list of `fitting`: `braid`, `heat-shrink`, `sleeve`, `tape` or `boot`.", "shapes": ["fitting"]},
     {"name": "parts", "required": false, "description": "Other parts to buy for it: a list of `{part, quantity}`."}]},
   {"name": "node", "description": "A point inside a harness.",
@@ -416,6 +418,7 @@
     {"name": "part", "required": false, "description": "Part number."},
     {"name": "fuse", "required": false, "description": "For a fuse: its part number, where `part` is the holder."},
     {"name": "value", "required": false, "description": "Such as `120R` or `3 A`."},
+    {"name": "at", "required": false, "description": "Where it is in 3D: `[x, y, z]`. A `path` ending there counts first."},
     {"name": "coverings", "required": false, "description": "A list of `fitting`.", "shapes": ["fitting"]}]},
   {"name": "cable", "description": "A cable or a twisted group. Its wires name it.",
    "fields": [

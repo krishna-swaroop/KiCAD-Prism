@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import re
 import sys
@@ -24,7 +25,7 @@ class Design:
         self.parameters: dict = {}
         self.tubes: dict = {}
         self.pipes: dict = {}
-        self.bent: dict = {}
+        self.bent: dict | None = None
         self.sketch = self.editing = None
         self.refused = 0
         self.points: dict = {}
@@ -57,7 +58,7 @@ class Design:
             raise
 
     def paths(self, document, sketch, folder, *, wires=None):
-        return self.bent
+        return copy.deepcopy(self.points) if self.bent is None else self.bent
 
     def _ends(self, curve):
         self.wires[curve] = {"id": curve, "start": self.points[curve][0], "end": self.points[curve][-1],
@@ -353,6 +354,261 @@ class SeatTests(unittest.TestCase):
         self.cad.refuse = "sketch.move3d"
         with self.assertRaises(SolidCraftError):
             self.drawing.follow(self.see({**self.AT, "c1": [0, 0, 5]}), {})
+        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", noted))
+
+    def shaped(self, points=None, at=None, parts=None, cad=(), on=None):
+        """The harness with points given to its bundles and a place to its branch in Prism. ``cad`` have their path from here, by its
+        id where it matters; ``on`` which of those the points were given."""
+        seen = self.see(parts)
+        harness = seen["harnesses"][0]
+        for bundle in harness["bundles"]:
+            if bundle["id"] in (points or {}):
+                bundle["points"] = points[bundle["id"]]
+            if bundle["id"] in cad:
+                path = cad[bundle["id"]] if isinstance(cad, dict) else "a7"
+                bundle["run"] = {"source": "cad", "pathId": path}
+            if bundle["id"] in (on or {}):
+                bundle["replaces"] = on[bundle["id"]]
+        if at:
+            harness["nodes"][0]["at"] = at
+        return seen
+
+    def of(self, bundle):
+        """The points the bundle's curve goes through."""
+        return self.cad.points[self.drawing._drawn()[1]["bundles"][bundle]["curves"][0]]
+
+    def test_a_bundle_shaped_in_prism_is_drawn_through_its_points(self) -> None:
+        self.drawing.draw(self.shaped({"b1": [[20, 20, 80], [60, 80, 80]]}, at=[90, 90, 50]), {})
+        drawn = self.of("b1")
+        self.assertEqual((drawn[0], drawn[2:]), ([0, 0, 10], [[20, 20, 80], [60, 80, 80], [90, 90, 50]]))
+        self.assertEqual((self.of("b2")[0], self.of("b3")[0]), ([90, 90, 50], [90, 90, 50]))
+        self.assertEqual(self.drawing.draw(self.shaped({"b1": [[20, 20, 80], [60, 80, 80]]}, at=[90, 90, 50]), {}), [])
+        # It is as Prism has it, so there is no length to take from here.
+        self.assertEqual(self.drawing.routes(), [])
+
+    def test_points_that_move_keep_the_curve_and_its_tube(self) -> None:
+        self.drawing.draw(self.shaped({"b3": [[20, 20, 80], [60, 180, 80]]}), {})
+        curves, tubes = list(self.cad.wires), dict(self.cad.tubes)
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[20, 20, 90], [60, 180, 80]]}), {}), ["shaped B3 as in Prism"])
+        self.assertEqual((self.of("b3")[1:3], list(self.cad.wires), self.cad.tubes), ([[20, 20, 90], [60, 180, 80]], curves, tubes))
+
+    def test_another_number_of_points_draws_the_curve_and_its_tube_anew(self) -> None:
+        self.drawing.draw(self.see(), {})
+        plain, others = self.of("b3"), [self.of("b1"), self.of("b2")]
+        points = [[90, 150, 60], [60, 200, 80], [20, 260, 60]]
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": points}), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1:4], len(self.cad.wires), list(self.cad.tubes.values())), (points, 3, ["B3"]))
+        self.assertEqual([self.of("b1"), self.of("b2")], others)
+        # Reset in Prism: back to how Prism would draw it.
+        self.assertEqual(self.drawing.draw(self.see(), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual(self.of("b3"), plain)
+        self.assertEqual(self.drawing.draw(self.see(), {}), [])
+
+    def test_a_branch_moved_in_prism_takes_its_bundles_along(self) -> None:
+        self.drawing.draw(self.see(), {})
+        was, curves = self.of("b1")[-1], list(self.cad.wires)
+        self.assertEqual(self.drawing.draw(self.shaped(at=[50, 60, 70]), {}), ["shaped B1, B2, B3 as in Prism"])
+        self.assertEqual((self.of("b1")[-1], self.of("b2")[0], self.of("b3")[0], list(self.cad.wires)), ([50, 60, 70],) * 3 + (curves,))
+        self.drawing.draw(self.see(), {})
+        self.assertEqual(self.of("b1")[-1], was)
+
+    def test_a_bundle_shaped_on_both_sides_waits_for_a_choice(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w3 = [*self.cad.wires][2]
+        self.cad.command("sketch.move3d", "d1", wire=w3, index=4, to=[0, 280, 10])
+        mine = self.shaped({"b3": [[60, 180, 80]]})
+        for _ in range(2):
+            self.assertEqual(self.drawing.draw(mine, {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual((self.cad.points[w3][4], self.drawing.redrawn), ([0, 280, 10], set()))
+        self.assertEqual(self.drawing.draw(mine, {}, keep={"b3"}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1], self.of("b3")[-1], self.drawing.redrawn), ([60, 180, 80], [0, 300, 10], {"b3"}))
+        self.assertEqual(self.drawing.draw(mine, {}), [])
+
+    def test_a_path_prism_took_from_here_can_then_be_shaped_there(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w3 = [*self.cad.wires][2]
+        self.cad.command("sketch.move3d", "d1", wire=w3, index=4, to=[0, 280, 10])
+        taken = self.shaped(cad={"b3"})
+        self.assertEqual(self.drawing.read()["agreed"], {})
+        self.assertEqual(self.drawing.draw(taken, {}, same=["b3"]), [])
+        self.assertEqual((self.drawing.read()["agreed"], self.cad.points[w3][4]), ({"b3": "a7"}, [0, 280, 10]))
+        # Points that do not say they were given this path may be any, such as what an undo brings back.
+        for on in (None, {"b3": "a8"}):
+            self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}, on=on), {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}, on={"b3": "a7"}), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1], self.drawing.read()["agreed"]), ([60, 180, 80], {}))
+
+    def test_taking_a_path_from_here_leaves_its_neighbours_alone(self) -> None:
+        placed_branch = [90, 90, 50]
+        self.drawing.draw(self.shaped(at=placed_branch), {})
+        self.assertEqual(self.drawing.draw(self.shaped(at=placed_branch, cad={"b3"}), {}, same=["b3"]), [])
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}, at=placed_branch, on={"b3": "a7"}), {}), ["shaped B3 as in Prism", "sized B3"])
+
+    def test_a_shaped_bundle_goes_with_its_connector_and_keeps_its_points(self) -> None:
+        points = {"b1": [[20, 20, 80], [60, 80, 80]]}
+        self.drawing.draw(self.shaped(points, at=[90, 90, 50]), {})
+        moved = {**self.AT, "c1": [0, 0, 5]}
+        self.assertEqual(self.drawing.draw(self.shaped(points, at=[90, 90, 50], parts=moved), {}), ["moved the ends of Main at c1 J1"])
+        self.assertEqual((self.of("b1")[0], self.of("b1")[2:]), ([0, 0, 15], [*points["b1"], [90, 90, 50]]))
+
+    def hand(self, bundle, index, to):
+        """Someone moves one of the curve's points in the design."""
+        curve = self.drawing._drawn()[1]["bundles"][bundle]["curves"][0]
+        self.cad.command("sketch.move3d", "d1", wire=curve, index=index, to=to)
+
+    def test_a_path_prism_has_from_here_is_never_drawn_over(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 2, [33, 180, 70])
+        self.hand("b3", 4, [0, 280, 10])
+        mine = self.of("b3")
+        self.assertEqual(self.drawing.draw(self.shaped(cad={"b3"}), {}, same=["b3"], keep={"b3"}), [])
+        self.assertEqual((self.of("b3"), self.drawing.redrawn), (mine, set()))
+
+    def test_undoing_a_path_taken_from_here_leaves_it_here_to_take_again(self) -> None:
+        points = {"b3": [[20, 20, 80], [60, 180, 80]]}
+        plain, shaped, placed_ = self.see(), self.shaped(points), self.shaped(points, at=[50, 60, 70])
+        for drawn, before in ((shaped, shaped), (placed_, placed_), (plain, plain), (plain, shaped), (plain, placed_), (shaped, self.shaped({"b3": [[1, 2, 90]]}))):
+            with self.subTest(drawn=drawn["harnesses"][0], before=before["harnesses"][0]):
+                self.setUp()
+                self.drawing.draw(drawn, {})
+                self.hand("b3", 2, [33, 180, 300])
+                self.hand("b3", 4, [0, 280, 10])
+                self.drawing.draw(before, {})
+                mine, taken = self.of("b3"), copy.deepcopy(before)
+                taken["harnesses"][0]["bundles"][2].pop("points", None)
+                taken["harnesses"][0]["bundles"][2]["run"] = {"source": "cad", "pathId": "a7"}
+                # Typing a length takes the path away too, and gives no other shape.
+                typed = copy.deepcopy(taken)
+                del typed["harnesses"][0]["bundles"][2]["run"]
+                for now in (before, taken, typed, taken, before):
+                    self.drawing.draw(now, {}, same=["b3"])
+                    self.assertEqual(self.of("b3"), mine)
+                self.assertIn("h1/b3", [r["name"] for r in self.drawing.routes()])
+
+    def test_a_branch_taken_elsewhere_here_asks_for_a_choice_on_all_it_holds(self) -> None:
+        at = [50, 60, 70]
+        self.drawing.draw(self.shaped(at=at), {})
+        self.hand("b3", 0, [80, 80, 80])
+        self.assertEqual(self.drawing.draw(self.shaped(at=at, cad={"b3"}), {}, same=["b3"]), [])
+        shaped = self.shaped({"b3": [[10, 200, 50]]}, at=at, on={"b3": "a7"})
+        self.assertEqual(self.drawing.draw(shaped, {}), ["B1, B2 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.drawing.read()["shapes"], {})
+        self.assertIn("shaped B1, B2, B3 as in Prism", self.drawing.draw(shaped, {}, keep={"b1", "b2"}))
+        self.assertEqual((self.of("b1")[-1], self.of("b3")[0], self.of("b3")[1]), (at, at, [10, 200, 50]))
+
+    def test_a_path_is_noted_only_with_the_curve_it_is_of(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        mine = self.of("b3")
+        self.drawing.draw(self.shaped(cad={"b3": "a1"}), {}, same=["b3"])
+        # Prism took another that is gone again before the link came to it: what was shaped on that one was not shaped on this.
+        self.assertEqual(self.drawing.draw(self.shaped(cad={"b3": "a2"}), {}), [])
+        self.assertEqual(self.drawing.read()["agreed"], {"b3": "a1"})
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}, on={"b3": "a2"}), {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.of("b3"), mine)
+
+    def test_a_curve_moved_since_prism_was_told_of_it_is_not_what_it_took(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        self.drawing.read()
+        self.hand("b3", 4, [0, 250, 10])
+        self.drawing.draw(self.shaped(cad={"b3": "a1"}), {}, same=["b3"])
+        self.assertEqual(self.drawing.read()["agreed"], {})
+
+    def test_a_bundle_drawn_in_two_pieces_is_taken_whole_or_not_at_all(self) -> None:
+        self.drawing.draw(self.see(), {})
+        note, = self.cad.notes.values()
+        note["bundles"]["b3"]["curves"] += note["bundles"]["b1"]["curves"]
+        self.hand("b3", 4, [0, 280, 10])
+        self.drawing.draw(self.shaped(cad={"b3": "a1"}), {}, same=["b3"])
+        self.hand("b3", 4, [0, 250, 10])
+        self.hand("b1", 0, [0, 5, 10])
+        self.drawing.read()
+        # One piece is put back after Prism was told of both.
+        self.hand("b1", 0, [0, 0, 10])
+        self.drawing.draw(self.shaped(cad={"b3": "a2"}), {}, same=["b3"])
+        self.assertEqual(self.drawing.read()["agreed"], {})
+
+    def test_the_same_length_by_chance_is_no_agreement(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        mine = self.of("b3")
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}), {}, same=["b3"]), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual(self.of("b3"), mine)
+
+    def test_curves_of_unknown_making_in_an_older_design_are_someones_own(self) -> None:
+        self.drawing.draw(self.see(), {})
+        note, = self.cad.notes.values()
+        note["kept"] = note["bundles"]["b3"]["curves"]
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}), {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual([r["name"] for r in self.drawing.routes()], ["h1/b3"])
+
+    def test_a_note_never_holds_more_than_solidcraft_takes(self) -> None:
+        names = [f"c{n}" for n in range(220)]
+        at = {c: [1000.123 * math.cos(n), 1000.123 * math.sin(n), n * 1.01] for n, c in enumerate(names)}
+        sizes, command = [], self.cad.command
+
+        def sized(name, document, /, **p):
+            if name == "document.metadata.set":
+                sizes.append(len(json.dumps(p["value"], separators=(",", ":"))))
+            return command(name, document, **p)
+
+        self.cad.command = sized
+        for shift in (0, 5):
+            self.drawing.draw(placed(view(*((f"b{n}", c, "n1") for n, c in enumerate(names))), {c: [x + shift, y, z] for c, (x, y, z) in at.items()}), {})
+        self.assertLess(max(sizes), 65536)
+
+    def test_a_branch_waits_for_every_bundle_on_it(self) -> None:
+        self.drawing.draw(self.see(), {})
+        was = self.of("b1")[-1]
+        self.hand("b3", 4, [0, 280, 10])
+        moved = self.shaped(at=[50, 60, 70])
+        for _ in range(2):
+            self.assertEqual(self.drawing.draw(moved, {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual((self.of("b1")[-1], self.drawing.read()["shapes"]), (was, {}))
+        self.assertEqual(self.drawing.draw(moved, {}, keep={"b3"}), ["shaped B1, B2, B3 as in Prism"])
+        self.assertEqual((self.of("b1")[-1], self.of("b2")[0], self.of("b3")[0], self.of("b3")[-1]), ([50, 60, 70],) * 3 + ([0, 300, 10],))
+        self.assertEqual((self.drawing.redrawn, self.drawing.draw(moved, {})), ({"b3"}, []))
+
+    def test_what_is_not_about_the_branch_goes_ahead_of_it(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 4, [0, 280, 10])
+        self.assertEqual(self.drawing.draw(self.shaped({"b1": [[20, 20, 80]]}), {}), ["shaped B1 as in Prism"])
+
+    def test_a_shape_given_here_while_the_link_was_cut_off_is_not_drawn_over(self) -> None:
+        mine = self.shaped({"b3": [[20, 20, 80], [60, 180, 80]]})
+        for index, to in ((1, [1, 2, 200]), (None, None)):
+            with self.subTest(index=index):
+                self.setUp()
+                self.drawing.draw(self.see(), {})
+                self.cut_off("sketch.finish", lambda: self.drawing.draw(mine, {}))
+                if index is None:
+                    # As Prism drew it: done, and no one's own.
+                    self.assertEqual((self.drawing.draw(mine, {}), self.drawing.routes()), ([] if self.cad.tubes else ["sized B3"], []))
+                    continue
+                self.hand("b3", index, to)
+                self.hand("b3", len(self.of("b3")) - 1, [0, 250, 10])
+                by_hand = self.of("b3")
+                again = self.shaped({"b3": [[20, 20, 80], [60, 180, 90]]})
+                self.assertIn("B3 changed here and in Prism; choose which to keep there", self.drawing.draw(again, {}))
+                self.assertEqual((self.of("b3"), [route["name"] for route in self.drawing.routes()]), (by_hand, ["h1/b3"]))
+
+    def test_a_path_prism_took_goes_with_its_connector_and_is_still_agreed(self) -> None:
+        self.drawing.draw(self.see(), {})
+        self.hand("b3", 2, [33, 180, 70])
+        self.hand("b3", 0, [90, 90, 10])
+        taken = {"cad": {"b1", "b2", "b3"}}
+        self.drawing.draw(self.shaped(**taken), {}, same=["b3"])
+        moved = {**self.AT, "c3": [0, 350, 0]}
+        self.assertEqual(self.drawing.draw(self.shaped(**taken, parts=moved), {}), ["moved the ends of Main at c3 J1"])
+        self.assertIn("b3", self.drawing.read()["agreed"])
+
+    def test_a_shaping_that_is_refused_is_taken_back(self) -> None:
+        self.drawing.draw(self.see(), {})
+        noted = copy.deepcopy(self.cad.notes)
+        self.cad.refuse = "sketch.move3d"
+        with self.assertRaises(SolidCraftError):
+            self.drawing.draw(self.shaped(at=[50, 60, 70]), {})
         self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", noted))
 
     def cut_off(self, name, act, failure=SolidCraftError):

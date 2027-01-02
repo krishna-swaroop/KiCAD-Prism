@@ -4554,6 +4554,107 @@
         "title": "CadDrawn",
         "type": "object"
       },
+      "CadGiven": {
+        "description": "The points a bundle runs through, and where someone put the branches at its ends.",
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "b": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  },
+                  {
+                    "maximum": 1000000.0,
+                    "minimum": -1000000.0,
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxItems": 3,
+                  "minItems": 3,
+                  "prefixItems": [
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    },
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    },
+                    {
+                      "maximum": 1000000.0,
+                      "minimum": -1000000.0,
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points"
+          }
+        },
+        "title": "CadGiven",
+        "type": "object"
+      },
       "CadItem": {
         "description": "Something in the design. One whose ``id`` the system does not have is a part to take in.",
         "properties": {
@@ -4641,10 +4742,57 @@
         "title": "CadItem",
         "type": "object"
       },
+      "CadKeep": {
+        "properties": {
+          "bundles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Bundles",
+            "type": "array"
+          },
+          "keep": {
+            "default": true,
+            "title": "Keep",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bundles"
+        ],
+        "title": "CadKeep",
+        "type": "object"
+      },
       "CadLink": {
         "properties": {
+          "agreed": {
+            "additionalProperties": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "default": {},
+            "maxProperties": 1000,
+            "title": "Agreed",
+            "type": "object"
+          },
           "design": {
             "$ref": "#/components/schemas/CadDesign"
+          },
+          "draws": {
+            "default": false,
+            "title": "Draws",
+            "type": "boolean"
+          },
+          "redrawn": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Redrawn",
+            "type": "array"
           },
           "routes": {
             "items": {
@@ -4653,6 +4801,15 @@
             "maxItems": 1000,
             "title": "Routes",
             "type": "array"
+          },
+          "shapes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CadGiven"
+            },
+            "default": {},
+            "maxProperties": 1000,
+            "title": "Shapes",
+            "type": "object"
           },
           "sketch": {
             "anyOf": [
@@ -4683,6 +4840,11 @@
           "design": {
             "title": "Design",
             "type": "string"
+          },
+          "draws": {
+            "default": false,
+            "title": "Draws",
+            "type": "boolean"
           },
           "linkedBy": {
             "title": "Linkedby",
@@ -5247,6 +5409,17 @@
             },
             "title": "Harnesses",
             "type": "array"
+          },
+          "keep": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Keep",
+            "type": "object"
           }
         },
         "required": [
@@ -18777,6 +18950,22 @@
               "$ref": "#/components/schemas/CadBundle"
             },
             "title": "Bundles",
+            "type": "array"
+          },
+          "clashes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Clashes",
+            "type": "array"
+          },
+          "keep": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Keep",
             "type": "array"
           },
           "link": {
@@ -84231,6 +84420,68 @@
           }
         },
         "summary": "Send a CAD design's cable routes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad/keep": {
+      "post": {
+        "description": "The linked design draws these bundles anew, over what someone shaped there. It does so when it is next open.",
+        "operationId": "keep_harness_path",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadKeep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Prism's path for bundles shaped in CAD",
         "tags": [
           "systems"
         ]

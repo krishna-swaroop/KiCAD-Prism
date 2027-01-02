@@ -92,3 +92,11 @@ test("per-harness entry signatures match identical content and drawnTubes report
   assert.equal(full.truncated, false);
   assert.equal(capped.truncated, true);
 });
+
+test("an end stays an end, and handles or flags alone draw no tube anew", () => {
+  const entry = { harness: "h1", segments: [], handles: [{ id: "c1", kind: "end", positionMm: [1, 2, 3] }], flags: [] };
+  assert.equal(harnessOverlayItems([entry]).handles[0].kind, "end");
+  const other = { ...entry, handles: [], flags: [{ id: "f", kind: "bend", atMm: [0, 0, 0] }] };
+  assert.equal(harnessEntrySignature(entry), harnessEntrySignature(other));
+  assert.notEqual(harnessEntrySignature(entry), harnessEntrySignature({ ...entry, segments: [{ id: "b1" }] }));
+});

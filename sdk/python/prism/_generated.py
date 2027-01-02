@@ -791,6 +791,13 @@ class CadDrawn(TypedDict, total=False):
     curves: list[str]
 
 
+class CadGiven(TypedDict, total=False):
+    """The points a bundle runs through, and where someone put the branches at its ends."""
+    a: list[Any] | None
+    b: list[Any] | None
+    points: list[list[Any]] | None
+
+
 class CadItem(TypedDict, total=False):
     """Something in the design. One whose ``id`` the system does not have is a part to take in."""
     id: str
@@ -800,15 +807,25 @@ class CadItem(TypedDict, total=False):
     translationMm: list[Any]
 
 
+class CadKeep(TypedDict, total=False):
+    bundles: list[str]
+    keep: bool
+
+
 class CadLink(TypedDict, total=False):
+    agreed: dict[str, str]
     design: CadDesign
+    draws: bool
+    redrawn: list[str]
     routes: list[CadRoute]
+    shapes: dict[str, CadGiven]
     sketch: CadSketch | None
     tool: str
 
 
-class CadLinkInfo(TypedDict, total=True):
+class CadLinkInfo(TypedDict, total=False):
     design: str
+    draws: bool
     linkedBy: str
     live: bool
     seenAt: str
@@ -864,8 +881,9 @@ class CadSketch(TypedDict, total=True):
     places: dict[str, list[Any]]
 
 
-class CadStillLinked(TypedDict, total=True):
+class CadStillLinked(TypedDict, total=False):
     harnesses: list[str]
+    keep: dict[str, list[str]]
 
 
 class CallsToday(TypedDict, total=True):
@@ -3347,6 +3365,8 @@ class HTTPValidationError(TypedDict, total=False):
 
 class HarnessCad(TypedDict, total=False):
     bundles: list[CadBundle]
+    clashes: list[str]
+    keep: list[str]
     link: CadLinkInfo | None
     shape: CadShape | None
     unmatched: list[str]
@@ -12051,6 +12071,15 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/inventory-sources/{target_id}/push-token",
             path_params={"target_id": target_id},
+        )
+
+    def keep_harness_path(self, system_id: str, harness_id: str, *, body: dict[str, Any] | None = None) -> HarnessCad:
+        """Keep Prism's path for bundles shaped in CAD"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad/keep",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            body=body,
         )
 
     def keep_usual_build(self, project_id: str, *, body: dict[str, Any] | None = None) -> UsualBuild:

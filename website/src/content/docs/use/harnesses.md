@@ -132,20 +132,46 @@ patch connector.
 ## See the path in 3D
 
 The [**3D**](/KiCAD-Prism/use/system-builder/#see-it-in-3d) tab draws the harness
-between the connectors. Until a path comes from CAD, it is an estimate: it leaves each
-connector the right way and goes round the boards in between and any part that stands
-more than 5 mm off one. It doesn't avoid devices or the enclosure. Don't take lengths
-from it.
+between the connectors. Until you shape a path, here or in CAD, it is an estimate: it
+leaves each connector the right way and goes round the boards in between and any part that
+stands more than 5 mm off one. It doesn't avoid devices or the enclosure. Don't take
+lengths from it.
 
-To get real lengths, shape the harness in CAD beside Prism:
+### Shape a path in Prism
+
+1. In the **3D** tab, turn on **Move** and select a bundle. Its points appear.
+2. Drag a point, or press the cable anywhere and pull to add one. The selected point also
+   has the arrows that boards have, and its **X**, **Y** and **Z** in the side panel.
+3. To move a branch, drag its point. Every bundle on it comes along.
+4. To remove the selected point, press **Delete**.
+
+The ends stay on their connectors. When you move a board, they go with it and the rest of
+the path keeps its shape.
+
+The side panel shows how long the path is under **In 3D**. This doesn't change the length
+the wires are cut to: select **Use** to take it. **Reset** drops the shape and goes back
+to the estimate.
+
+### Shape a path in CAD
+
+To shape the harness in CAD beside Prism, link it to an open SolidCraft design:
 
 ```bash
 prism systems link <system> <harness>
 prism systems link <system> --harnesses   # every harness of the system
 ```
 
-Prism draws the harness in the open SolidCraft design. Drag its curves to where the
-harness should run, then accept the measured lengths in **Layout**.
+Prism draws the harness in the design. Drag its curves to where the harness should run,
+then accept the measured lengths in **Layout**. A path you shape in Prism is drawn in the
+design again.
+
+If the same bundle was changed in both, Prism says **Path changed here and in SolidCraft**
+in the side panel, and the 3D tab shows both paths. Select **Keep mine** to have SolidCraft
+draw Prism's path, or **Use SolidCraft's** to take the one from the design. Until you
+choose, neither is touched, and a branch stays where it is while a bundle on it needs a
+choice.
+
+### Check what it passes through
 
 If a bundle passes through a board or a tall part on it, Prism adds a warning that names
 the part, such as "B4 passes through J801 on Carrier". Each part counts as the box round
@@ -274,7 +300,7 @@ the larger of the two counts.
 
 Prism warns you when:
 
-- a path shaped in CAD bends tighter than the bundle allows. Slight turns, and turns within a
+- a path shaped in Prism or in CAD bends tighter than the bundle allows. Slight turns, and turns within a
   few millimetres of a connector, are not checked
 - a net's name states a voltage above the rated voltage of its wire, such as `+28V` on a
   wire rated for 20 V

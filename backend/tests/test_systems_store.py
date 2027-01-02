@@ -23,7 +23,7 @@ from app.services import event_log
 from app.services.design_bundle.errors import DesignDataPending
 from app.services.workspace_schema_migrations import WORKSPACE_LEDGER
 from app.systems import addables, harness_files, pictures
-from app.systems.cad_links import CadLinks
+from app.systems.cad_links import CadLinks, same_shape, shaped_in_prism
 from app.systems.engine import Engine, OpRefused
 from app.systems.store import (ExportBlocked, RevisionNotFound, StaleSystem, SystemInUse, SystemNotFound, SystemStore)
 from support.postgres import requires_scratch_postgres, scratch_schema
@@ -379,7 +379,7 @@ class SystemStoreTests(StoreCase):
             # The design says it is still open for many at once; only what is linked to it counts.
             seen = f"/api/systems/{system['id']}/harnesses/cad/seen"
             for design, still in (("/a.sc", ["h1"]), ("/b.sc", [])):
-                self.assertEqual(client.put(seen, json={"design": design, "harnesses": ["h1", "h9", ""]}).json(), {"harnesses": still})
+                self.assertEqual(client.put(seen, json={"design": design, "harnesses": ["h1", "h9", ""]}).json(), {"harnesses": still, "keep": {}})
             self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
             self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
             with self.schema.connection() as conn:
@@ -399,6 +399,47 @@ class SystemStoreTests(StoreCase):
             ends[0]["points"], ends[1]["points"] = [[0, 0, 0], [4, 1, 0], [9, 0, 0]], [[9, 0, 0], [9, 5, 0]]
             shape = client.put(url, json=drawn).json()["shape"]
             self.assertEqual(shape["bundles"][0]["path"], [[0, 0, 0], [4, 1, 0], [9, 0, 0], [9, 5, 0]])
+            # Shaped in Prism since Prism took that path: the design only has still to be drawn anew. Shaped there too, someone chooses.
+            system = self.apply(system, {"op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": {"points": [[5, 5, 5]]}})
+            self.assertEqual(client.put(url, json=drawn).json()["bundles"][0]["state"], "changed")
+            self.assertEqual(client.put(url, json={**drawn, "agreed": {"b1": "a7"}}).json()["clashes"], ["b1"])
+            system = self.apply(system, {"op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": {"replaces": "a7"}})
+            self.assertEqual(client.put(url, json={**drawn, "agreed": {"b1": "a7"}}).json()["bundles"][0]["state"], "missing")
+            self.assertEqual(client.put(url, json={**drawn, "agreed": {"b1": "a8"}}).json()["clashes"], ["b1"])
+            client.put(url, json=drawn)
+            self.assertEqual(client.post(f"{url}/keep", json={"bundles": ["b1", "b9", "b1"]}).json()["keep"], ["b1"])
+            self.assertEqual(client.put(seen, json={"design": "/b.sc", "harnesses": ["h1"]}).json(), {"harnesses": ["h1"], "keep": {"h1": ["b1"]}})
+            self.assertEqual(client.put(url, json=drawn).json()["keep"], ["b1"])
+            self.assertEqual(client.put(url, json={**drawn, "redrawn": ["b1"]}).json()["keep"], [])
+            # A choice is for the shape as it was, for this design, and until it is taken back.
+            points = lambda p: self.apply(system, {"op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": {"points": p}})  # noqa: E731
+            keep = lambda **more: client.post(f"{url}/keep", json={"bundles": ["b1"], **more}).json()  # noqa: E731
+            self.assertEqual(client.get(url).json()["clashes"], ["b1"])
+            self.assertEqual((keep()["clashes"], keep(keep=False)["keep"], client.get(url).json()["clashes"]), ([], [], ["b1"]))
+            keep()
+            system = points([[6, 6, 6]])
+            self.assertEqual((client.get(url).json()["keep"], client.put(url, json=drawn).json()["clashes"]), ([], ["b1"]))
+            system = points([[5, 5, 5]])
+            self.assertEqual(client.get(url).json()["keep"], [])
+            # Drawn there from that very shape, and changed since: only the design has something new.
+            as_here = {**drawn, "shapes": {"b1": {"points": [[5, 5, 5.0004]], "a": None, "b": None}}}
+            found = client.put(url, json=as_here).json()
+            self.assertEqual((found["clashes"], found["bundles"][0]["state"]), ([], "changed"))
+            # A branch on a path from CAD is where that ends: what was said of it here asks nothing of its neighbours.
+            shapes = shaped_in_prism({"nodes": [{"id": "bp1", "at": [1, 2, 3]}], "bundles": [
+                {"id": "b1", "a": "c1", "b": "bp1"}, {"id": "b2", "a": "bp1", "b": "c2", "path": [[0, 0, 0], [1, 1, 1]]}]})
+            self.assertEqual(shapes, {"b1": {"points": None, "a": None}})
+            self.assertTrue(same_shape(shapes["b1"], {"b": [1, 2, 3]}))
+            keep()
+            with self.store._connect() as conn:
+                conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute' WHERE harness_id = 'h1'")
+                conn.commit()
+            other = {**drawn, "design": {"id": "/c.sc", "name": "c"}}
+            self.assertEqual(client.put(url, json=other).json()["keep"], [])
+            with self.store._connect() as conn:
+                conn.execute("UPDATE ws_system_cad_links SET seen_at = now() - interval '1 minute' WHERE harness_id = 'h1'")
+                conn.commit()
+            client.put(url, json=drawn)
             self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)

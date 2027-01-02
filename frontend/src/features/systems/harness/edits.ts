@@ -197,10 +197,15 @@ export function addedHarness(document: SystemDocument, given: Fields): SystemDoc
 }
 
 const laid = (item: Fields, set: Fields) => Object.fromEntries(Object.entries({ ...item, ...set }).filter(([, v]) => v !== null));
-/** What a bundle's edit makes untrue of it: a length typed is not measured, and it runs elsewhere now. */
+/** What a bundle's edit makes untrue of it: a length typed is not measured, and it runs elsewhere now. What someone shaped in Prism is no
+ *  measure of its length, and stays. */
 const outdated = (bundle: Fields, set: Fields) => {
   const longer = "lengthMm" in set && set.lengthMm !== (bundle.lengthMm ?? null);
-  return { ...(longer ? { measured: null, estimated: null } : {}), ...(longer || "a" in set || "b" in set ? { path: null } : {}) };
+  const elsewhere = "a" in set || "b" in set;
+  return {
+    ...(longer ? { measured: null, estimated: null } : {}), ...(set.points ? { measured: null } : {}),
+    ...(longer || elsewhere || set.points ? { path: null } : {}), ...(elsewhere || set.path ? { points: null, replaces: null } : {}),
+  };
 };
 const sameEnd = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;
 

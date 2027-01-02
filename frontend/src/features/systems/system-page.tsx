@@ -3,6 +3,8 @@ import { ArrowLeft, GitPullRequestArrow, Loader2, Redo2, Search, Undo2 } from "l
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { invalidateServerState } from "@/lib/server-state";
+
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +17,7 @@ import { shortcutKeys } from "@/lib/shortcuts";
 import type { User } from "@/types/auth";
 
 import { AddPalette } from "./add-palette";
-import { blockId, freeName, nextId, usedIds, when, type Op, type Stretch, type SystemAddable, type SystemDocument, type WireEnd } from "./api";
+import { blockId, freeName, keepHarnessPath, nextId, usedIds, when, type Op, type Stretch, type SystemAddable, type SystemDocument, type WireEnd } from "./api";
 import { ChangeReview } from "./change-review";
 import { ExportDialog } from "./export-dialog";
 import { useHarnessCad } from "./harness/cad";
@@ -537,6 +539,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
               <HarnessRail document={document} view={view} model={model!} pins={pins} harness={railed} missing={missing} cad={cad} shapes={shapes} layout={harnessTab(params.get("hview")) === "layout"} selected={picked} pin={pin} canEdit={canEdit} onSelect={pickItems}
                 onPin={pickPin} onApply={copy.apply}
                 onTrace={(start) => follow({ start, through: [] })} onDelete={removeItems} onOpenLink={(id) => openAll(id)} onOpenHarness={openHarness} onCopyHarness={setCopying}
+                onKeepPath={(bundle, keep) => void keepHarnessPath(systemId, railed.id, [bundle], keep).then(() => Promise.all([invalidateServerState(["systems", "cad", systemId]), invalidateServerState(["systems", "cad-harnesses", systemId])]), (failure: Error) => toast.error(failure.message))}
                 onDeleteHarness={() => { applySaying([{ op: "remove-harness", id: railed.id }]); if (in3d) select(null); else openAll(); }} />
             ) : inAll && model ? (
               <SystemWiringRail system={record.name} document={document} view={view} model={model} pins={pins} selected={pickedAll} canEdit={canEdit} onSelect={(ids) => select(ids.join(",") || null)} onApply={applyInAll}

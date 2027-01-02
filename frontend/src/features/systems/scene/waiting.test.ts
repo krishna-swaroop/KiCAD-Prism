@@ -26,7 +26,7 @@ it("does not ask for a point on a device with no model", () => {
 
 it("lists estimated bundles and leaves out those from CAD", () => {
   const rows = notRouted([harness(seat, ["estimated", "cad"])], document, new Set());
-  expect(rows).toEqual([{ key: "h1/b1", name: "Fan loom B1", why: "Not from CAD", select: "h1/b1", frame: ["main", "fan"], estimated: true }]);
+  expect(rows).toEqual([{ key: "h1/b1", name: "Fan loom B1", why: "Not shaped", select: "h1/b1", frame: ["main", "fan"], estimated: true }]);
 });
 
 it("lists the system's own things that have no place, not what is inside them", () => {

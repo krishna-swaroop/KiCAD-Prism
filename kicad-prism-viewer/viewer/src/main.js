@@ -75,7 +75,7 @@ import {
   assetLoadable, assetOccurrenceMatrix, boardTransition, bundleToBoardFromBounds, childWorldMatrix, drawnOccurrences,
   explodedWorldMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
-import { harnessEntrySignature, harnessOverlayItems, harnessTubes, tubeColor } from "./harness-descriptor.js";
+import { HANDLE_KINDS, harnessEntrySignature, harnessOverlayItems, harnessTubes, tubeColor } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { LoadQueue } from "./load-queue.js";
 import { sharedHold } from "./shared-geometry.js";
@@ -1172,6 +1172,7 @@ export async function mountSystemViewer(options = {}) {
     gizmo: null,
     // The Route tool: on only while the host runs it. `move.allowed` still gates dragging.
     routeMode: false,
+    routeKey: null,
     // Harnesses from the descriptor, in world mm (the host sends ready polylines).
     showHarnesses: true,
     harnesses: [],
@@ -1241,6 +1242,7 @@ export async function mountSystemViewer(options = {}) {
     selectBoardContext,
     setEmphasisSets,
     setSystemScene,
+    setHarnesses,
     frameNetEmphasis,
     frameAll,
     setMoveAllowed,
@@ -1292,6 +1294,15 @@ export async function mountSystemViewer(options = {}) {
   };
 }
 
+/** Show other harnesses in the scene there is: what the host sends while one is being shaped. */
+function setHarnesses(harnesses) {
+  if (!system?.baseDescriptor) return;
+  system.harnesses = Array.isArray(harnesses) ? harnesses : [];
+  syncSystemHarnesses();
+  // Handles alone may have changed, which draws no tube anew.
+  buildHarnessOverlay();
+}
+
 /**
  * Show a `prism.system_scene.a0` descriptor (CONTRACTS_P2 §20). Boards already
  * loaded are kept; newly ready ones start loading.
@@ -1310,7 +1321,7 @@ function setSystemScene(descriptor) {
     ? (descriptor.occurrences || []).find((item) => item.path === system.move.target)
     : null;
   if (!target) {
-    system.move.drag = null;
+    if (system.move.drag?.kind !== "point") system.move.drag = null;
     system.move.preview = null;
     system.move.target = null;
   } else if (!system.move.drag && samePose(system.move.preview, target.pose)) system.move.preview = null;
@@ -1336,6 +1347,7 @@ function setSystemScene(descriptor) {
   hideSystemParts(descriptor);
   placeSystem();
   syncSystemHarnesses();
+  buildHarnessOverlay();
   if (system.move.enabled) {
     retargetMove({ quiet: true });
     // The host re-read the scene (after a save, or while bundles build): let it show the saved state.
@@ -2261,6 +2273,8 @@ function frameParts(parts) {
 // selection names; another board still selects but shows no gizmo.
 
 const MOVE_MM = 0.001; // descriptor millimetres → renderer metres
+/** What the gizmo does to a point of a harness: moves it along the scene's axes. */
+const POINT_LIMITS = { translate: [0, 1, 2], rotate: [] };
 const GIZMO_PX = 90; // on-screen length of a translate arrow
 const AXIS_COLORS = ["#e5484d", "#30a46c", "#3e63dd"];
 const AXIS_NAMES = ["X", "Y", "Z"];
@@ -2435,18 +2449,22 @@ function updateMoveGizmo() {
     if (system) system.gizmo = null;
     return;
   }
-  const target = moveTargetOccurrence();
-  const rect = target ? canvasRect() : null;
+  // A point of a harness is moved before what else is selected.
+  const point = shapedPoint();
+  const target = point ? null : moveTargetOccurrence();
+  const rect = point || target ? canvasRect() : null;
   const preview = system?.move.preview;
-  const gizmoSig = target && panel
+  const gizmoSig = point && panel
+    ? `${point.key}|${point.positionMm.join(",")}|${rect?.width || 0}x${rect?.height || 0}|${panel.matrix.join(",")}`
+    : target && panel
     ? `${target.path}|${system.move.space}|${rect?.width || 0}x${rect?.height || 0}|${preview ? preview.translationMm.join(",") + ":" + (preview.rotationDeg || []).join(",") : ""}|${panel.matrix.join(",")}`
     : "hidden";
   if (gizmoSig === lastGizmoSignature) return;
   lastGizmoSignature = gizmoSig;
   // An occurrence may limit its gizmo (SB2-48b): `move: {translate, rotate, rotateSnapDeg, pivot}`, in its own axes.
-  const limits = target && typeof target.move === "object" ? target.move : null;
-  const limitPose = limits ? system.move.preview ?? target.pose : null;
-  const pivot = system?.move.enabled && target && panel
+  const limits = point ? POINT_LIMITS : target && typeof target.move === "object" ? target.move : null;
+  const limitPose = limits && !point ? system.move.preview ?? target.pose : null;
+  const pivot = point && panel ? point.positionMm : system?.move.enabled && target && panel
     ? (limits?.pivot === "origin" ? [...limitPose.translationMm] : movePivotMm())
     : null;
   const center = pivot ? screenOfMm(pivot) : null;
@@ -2500,7 +2518,9 @@ function updateMoveGizmo() {
   const dot = svg.querySelector('[data-part="pivot"]');
   dot.setAttribute("cx", center[0]);
   dot.setAttribute("cy", center[1]);
-  system.gizmo = { center, pivot, handles, back, limits };
+  // The point has a handle of its own there.
+  dot.style.display = point ? "none" : "";
+  system.gizmo = { center, pivot, handles, back, limits, point };
 }
 
 function buildMoveGizmo(svg) {
@@ -2536,18 +2556,28 @@ function buildMoveGizmo(svg) {
 function startGizmoDrag(event) {
   const part = event.target.closest?.("[data-part]")?.dataset.part;
   if (!system || !part || !system.gizmo || !/^[tr][012]$/.test(part)) return;
-  const target = moveTargetOccurrence();
-  if (!target) return;
+  const { limits, point } = system.gizmo;
+  const target = point ? null : moveTargetOccurrence();
+  if (!target && !point) return;
   event.preventDefault();
   event.stopPropagation();
-  const limits = system.gizmo.limits;
   if (limits && !((part[0] === "t" ? limits.translate : limits.rotate) || []).includes(Number(part[1]))) return;
   const rect = moveGizmoEl.getBoundingClientRect();
-  system.move.drag = {
+  const start = [event.clientX - rect.left, event.clientY - rect.top];
+  system.move.drag = point ? {
+    kind: "point",
+    handle: system.gizmo.handles[Number(part[1])],
+    start,
+    harness: point.harness,
+    target: { kind: point.kind, id: point.id },
+    fromMm: [...point.positionMm],
+    pointMm: [...point.positionMm],
+    changed: false,
+  } : {
     kind: part[0] === "t" ? "translate" : "rotate",
     snapDeg: limits?.rotateSnapDeg ?? null,
     handle: system.gizmo.handles[Number(part[1])],
-    start: [event.clientX - rect.left, event.clientY - rect.top],
+    start,
     startPose: canonicalPose(system.move.preview ?? target.pose),
     hadPreview: Boolean(system.move.preview),
     center: system.gizmo.center,
@@ -2569,13 +2599,24 @@ function moveGizmoDrag(event) {
   const now = [event.clientX - rect.left, event.clientY - rect.top];
   const fine = event.shiftKey;
   const steps = snapSteps(system.move.snap);
+  if (drag.kind === "point") {
+    const stepMm = fine ? steps.fineMm : steps.mm;
+    const amount = snapTo(axisAmount([now[0] - drag.start[0], now[1] - drag.start[1]], drag.handle.pxPerMm), stepMm);
+    if (!drag.changed && !amount) return;
+    const phase = drag.changed ? "move" : "start";
+    drag.changed = true;
+    drag.pointMm = drag.fromMm.map((value, k) => value + drag.handle.axis[k] * amount);
+    showReadout(moveReadout(amount, fine || stepMm < 1), now);
+    emitHarnessDrag(phase, drag);
+    return;
+  }
   let pose;
   let readout;
   if (drag.kind === "translate") {
     const stepMm = fine ? steps.fineMm : steps.mm;
     const amount = snapTo(axisAmount([now[0] - drag.start[0], now[1] - drag.start[1]], drag.handle.pxPerMm), stepMm);
     pose = translatePose(drag.startPose, drag.handle.axis, amount);
-    readout = `${amount >= 0 ? "+" : ""}${amount.toFixed(fine || stepMm < 1 ? 1 : 0)} mm`;
+    readout = moveReadout(amount, fine || stepMm < 1);
   } else {
     const raw = ringRotation(drag.handle.axis, drag.back, screenAngle(drag.center, drag.start, now)) * 180 / Math.PI;
     const stepDeg = drag.snapDeg ?? (fine ? steps.fineDeg : steps.deg);
@@ -2591,6 +2632,8 @@ function moveGizmoDrag(event) {
   emitMove("preview");
 }
 
+const moveReadout = (amount, tenths) => `${amount >= 0 ? "+" : ""}${amount.toFixed(tenths ? 1 : 0)} mm`;
+
 function showReadout(text, at) {
   const readout = moveGizmoEl.querySelector('[data-part="readout"]');
   readout.textContent = text;
@@ -2605,7 +2648,9 @@ function endGizmoDrag(event) {
   if (moveGizmoEl.hasPointerCapture?.(event.pointerId)) moveGizmoEl.releasePointerCapture(event.pointerId);
   system.move.drag = null;
   moveGizmoEl.querySelector('[data-part="readout"]').textContent = "";
-  if (drag.changed) emitMove("commit");
+  if (drag.kind === "point") {
+    if (drag.changed) emitHarnessDrag("end", drag);
+  } else if (drag.changed) emitMove("commit");
   else if (!drag.hadPreview) cancelMove();
 }
 
@@ -2613,6 +2658,12 @@ function endGizmoDrag(event) {
 function abortGizmoDrag() {
   const drag = system?.move.drag;
   if (!drag) return false;
+  if (drag.kind === "point") {
+    system.move.drag = null;
+    moveGizmoEl.querySelector('[data-part="readout"]').textContent = "";
+    if (drag.changed) emitHarnessDrag("cancel", drag);
+    return true;
+  }
   system.move.drag = null;
   system.move.preview = drag.hadPreview ? drag.startPose : null;
   moveGizmoEl.querySelector('[data-part="readout"]').textContent = "";
@@ -2720,10 +2771,11 @@ function setHarnessEmphasis({ selected = [], lit = null } = {}) {
   lastSystemRender.key = "";
 }
 
-/** Route mode: a press on a tube or handle drags it (only while moving is allowed). */
-function setRouteMode(on) {
+/** Route mode: a press on a handle, or on the bundle `key` (`harness/id`), drags it (only while moving is allowed). */
+function setRouteMode(on, key = null) {
   if (!system) return;
   system.routeMode = Boolean(on);
+  system.routeKey = key;
   if (!system.routeMode) {
     cancelHarnessDrag();
     if (canvas?.style.cursor === "grab") canvas.style.cursor = "";
@@ -2747,15 +2799,29 @@ function tubeAt(event) {
   return hit ? { tube: system.harnessTubes[hit.index], pointMm: hit.pointMm } : null;
 }
 
+/** The tube a press would shape, as `tubeAt` has it. */
+function shapedTubeAt(event) {
+  const hit = tubeAt(event);
+  return hit && `${hit.tube.harness}/${hit.tube.id}` === system.routeKey ? hit : null;
+}
+
+/** The handle the gizmo moves: the selected one, in move mode. */
+function shapedPoint() {
+  if (!system?.move.enabled || !system.routeMode) return null;
+  return system.harnessOverlay.items.find((item) => item.selected && item.positionMm) ?? null;
+}
+
 /** Report a click on a tube or handle; a harness replaces any board selection. */
 function emitHarnessSelect(target, shiftKey = false) {
   if (!system) return;
-  clearSelection();
+  // A handle is of the bundle that is selected already.
+  if (!HANDLE_KINDS.has(target.kind)) clearSelection();
   system.onHarness?.({
     type: "select",
     harness: target.harness,
     kind: target.kind,
     id: String(target.id),
+    ...(target.bundle ? { bundle: target.bundle } : {}),
     ...(target.pointMm ? { pointMm: [...target.pointMm] } : {}),
     shiftKey: Boolean(shiftKey),
   });
@@ -2830,7 +2896,7 @@ function cancelHarnessDrag() {
 /** Route mode: `grab` over a tube, unchanged elsewhere. */
 function updateHarnessCursor(event) {
   if (!system?.routeMode || !canvas) return;
-  canvas.style.cursor = tubeAt(event) ? "grab" : "";
+  canvas.style.cursor = shapedTubeAt(event) ? "grab" : "";
 }
 
 const SVG_NODE = "http://www.w3.org/2000/svg";
@@ -2868,25 +2934,31 @@ function buildHarnessOverlay() {
     nodes.push(group);
     items.push({ key: `flag:${flag.harness}:${flag.kind}:${flag.id}`, atMm: flag.atMm, node: group });
   }
+  let count = 0;
   for (const handle of handles) {
     const key = `handle:${handle.harness}:${handle.kind}:${handle.id}`;
     const group = overlayNode("g", {
       class: `harness-handle ${handle.kind}${handle.selected ? " selected" : ""}`,
       "data-harness-handle": key,
-      role: "button",
+      ...(handle.kind === "end" ? {} : { role: "button", tabindex: "0", "aria-label": handle.kind === "waypoint" ? `Point ${++count}` : handle.kind === "branch-point" ? "Branch" : "Automatic breakout", "aria-pressed": String(handle.selected) }),
     });
     if (handle.selected) group.append(overlayNode("circle", { r: 11, class: "handle-halo" }));
-    if (handle.kind === "branch-point") group.append(overlayNode("polygon", { points: "0,-6.5 6.5,0 0,6.5 -6.5,0", class: "handle-body" }));
+    if (handle.kind === "end") group.append(overlayNode("rect", { x: -4.5, y: -4.5, width: 9, height: 9, class: "handle-body" }));
+    else if (handle.kind === "branch-point") group.append(overlayNode("polygon", { points: "0,-6.5 6.5,0 0,6.5 -6.5,0", class: "handle-body" }));
     else if (handle.kind === "auto") group.append(overlayNode("circle", { r: 6, class: "handle-body auto" }));
     else group.append(overlayNode("circle", { r: 6, class: "handle-body" }), overlayNode("circle", { r: 2, class: "handle-dot" }));
     const title = overlayNode("title");
-    title.textContent = handle.kind === "waypoint" ? "Waypoint" : handle.kind === "branch-point" ? "Branch point" : "Automatic breakout";
+    title.textContent = { waypoint: "Point", "branch-point": "Branch", end: "Connector" }[handle.kind] ?? "Automatic breakout";
     group.append(title);
     nodes.push(group);
-    items.push({ key, harness: handle.harness, kind: handle.kind, id: handle.id, positionMm: handle.positionMm, atMm: handle.positionMm, node: group });
+    items.push({ key, harness: handle.harness, kind: handle.kind, id: handle.id, selected: handle.selected, positionMm: handle.kind === "end" ? null : handle.positionMm, atMm: handle.positionMm, node: group });
   }
+  const focused = svg.getRootNode().activeElement?.dataset?.harnessHandle;
   svg.replaceChildren(...nodes);
+  if (focused) nodes.find((node) => node.dataset.harnessHandle === focused)?.focus({ preventScroll: true });
   svg.toggleAttribute("hidden", !items.length);
+  // New elements have no place yet, even where the old ones had the same.
+  lastHarnessOverlayKey = "";
   system.harnessOverlay = { signature, items };
 }
 
@@ -2936,6 +3008,14 @@ function bindHarnessOverlay() {
     } catch {
       // A synthetic pointer cannot be captured.
     }
+  });
+  svg.addEventListener("keydown", (event) => {
+    const key = event.target.closest?.("[data-harness-handle]")?.dataset.harnessHandle;
+    const item = (event.key === "Enter" || event.key === " ") && system?.harnessOverlay.items.find((entry) => entry.key === key);
+    if (!item || item.positionMm == null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    emitHarnessSelect({ harness: item.harness, kind: item.kind, id: item.id });
   });
   svg.addEventListener("pointermove", (event) => {
     if (advanceHarnessPointer(event)) event.preventDefault();
@@ -6105,7 +6185,7 @@ function bindInteractions() {
       system.framed = true;
       // Route mode (with moving allowed) owns a press on a tube: no camera orbit.
       const routing = event.button === 0 && system.routeMode && system.move.allowed && !event.shiftKey;
-      const hit = routing ? tubeAt(event) : null;
+      const hit = routing ? shapedTubeAt(event) : null;
       if (hit) {
         beginHarnessPress(event, { harness: hit.tube.harness, kind: "segment", id: hit.tube.id, fromMm: hit.pointMm });
         canvas.setPointerCapture(event.pointerId);
@@ -6452,7 +6532,7 @@ async function pickAt(event) {
     // A thin wire is hard to hit: with nothing under the cursor, one close by will do.
     const tube = hit.kind === "tube" ? hit.tube : hit.occurrenceKey == null && hit.kind !== "analytic" ? tubeAt(event)?.tube : null;
     system.harnessClicked = Boolean(tube);
-    if (tube) emitHarnessSelect({ harness: tube.harness, kind: tube.strand ? "wire" : "segment", id: tube.strand ?? tube.id }, event.shiftKey);
+    if (tube) emitHarnessSelect({ harness: tube.harness, kind: tube.strand ? "wire" : "segment", id: tube.strand ?? tube.id, bundle: tube.id }, event.shiftKey);
     else selectSystemHit(hit);
     return;
   }

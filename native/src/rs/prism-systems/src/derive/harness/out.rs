@@ -160,6 +160,9 @@ pub struct BundleOut {
 pub struct Run {
     pub points: Vec<Vec3>,
     pub source: RunSource,
+    /// What tells its CAD path from any other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path_id: Option<String>,
     /// What it is drawn as thick as, mm. Sizes nobody gave are guessed.
     pub diameter_mm: f64,
     /// What runs in it, largest first.
@@ -180,6 +183,8 @@ pub struct Member {
 pub enum RunSource {
     /// Someone shaped it in CAD.
     Cad,
+    /// Someone shaped it in Prism.
+    Shaped,
     /// Nobody has: a few points a curve through them shows what it joins.
     Estimated,
 }

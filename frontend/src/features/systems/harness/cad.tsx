@@ -38,9 +38,10 @@ export function shapedIn({ link }: HarnessCad, b: CadBundle) {
   return { lengthMm: b.lengthMm, measured: { tool: link!.tool, design: link!.design }, ...(whole ? { path: b.path } : {}) };
 }
 
-/** Take every bundle that differs, and say where it came from. */
+/** Take every bundle that differs, and say where it came from. One shaped here since is for its own panel to settle. */
 export function takeLengths(harness: ViewHarness, cad: HarnessCad): Op[] {
-  const own = new Set(harness.bundles.map((b) => b.id));
+  const mine = new Set([...(cad.clashes ?? []), ...(cad.keep ?? [])]);
+  const own = new Set(harness.bundles.flatMap((b) => (mine.has(b.id) ? [] : [b.id])));
   return cad.bundles.filter((b) => b.state === "changed" && b.lengthMm !== null && own.has(b.bundle)).map((b) =>
     setItems(harness, "bundles", [b.bundle], shapedIn(cad, b)));
 }

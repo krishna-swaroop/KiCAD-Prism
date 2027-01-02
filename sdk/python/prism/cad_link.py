@@ -18,10 +18,11 @@ curves already there become the bundles' own.
 from __future__ import annotations
 
 import copy
+import json
 import math
 from collections import Counter
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Collection, Mapping, Sequence
 
 from .cad_place import Placement
 from .cad_seats import Seat, arrange, carried, curve, exit_of
@@ -30,6 +31,7 @@ from .solidcraft import SolidCraft, SolidCraftError
 #: Each harness has a note of its own under this: SolidCraft takes 64 KB a note, and 256 KB in all. Designs from before
 #: have them all in one.
 KEY = "io.prism.link"
+_MOST_NOTED = 60_000
 #: Ends closer than this are one point.
 MEET_MM = 0.05
 #: The samples SolidCraft 0.70 takes from one drawn point of a 3D spline to the next; a straight one has only its ends.
@@ -37,6 +39,9 @@ _SAMPLES = 24
 _MOST_POINTS = 500
 #: The most points Prism takes along one curve.
 _MOST_TRACED = 2000
+#: What someone has given a bundle in Prism: the points it runs through, and where the branches at its ends are.
+Want = list[Any]
+NO_WANT: Want = [None, None, None]
 
 
 def _notes(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -100,6 +105,10 @@ class Drawing:
         self._seen: dict[str, list[float]] = {}
         #: The notes of an older design, all in one, while this harness's is among them.
         self._older: dict[str, Any] | None = None
+        #: Bundles just drawn over what someone had shaped here, which Prism is still to hear of.
+        self.redrawn: set[str] = set()
+        #: The curves as Prism was last told of them.
+        self._told: Mapping[str, dict[str, Any]] = {}
         # The curves as they were when last read point by point, and those points.
         self._read: tuple[list[dict[str, Any]], dict[str, list[list[float]]]] = ([], {})
         self._parts = Placement(cad, design, system, cache=cache, download=lambda *_: None, upload=lambda *_: "", read_only=True)
@@ -114,6 +123,9 @@ class Drawing:
         older = (inspected.get("metadata") or {}).get(KEY) or {}
         self._older = older if self._owner in older else None
         own = notes.get(self._owner)
+        for unsure in own.pop("kept", ()) if own else ():
+            # Nobody knows who shaped these, so they are someone's own.
+            own.get("first", {}).pop(unsure, None)
         if own and "doing" in own:
             own = self._mended(own, inspected.get("sketches") or [])
         sketch = next((s for s in inspected.get("sketches") or [] if own and s["id"] == own["sketch"]), None)
@@ -121,7 +133,16 @@ class Drawing:
 
     def _note(self, notes: dict[str, Any], own: dict[str, Any], **doing: Any) -> None:
         """Keep the harness's note in the design. ``doing``: what is about to be drawn, in case the link is cut off before it is noted."""
-        self._store({**own, "doing": doing} if doing else own)
+        note = {**own, "doing": doing} if doing else dict(own)
+        # Without the points, what is found after a cut is taken for someone's own; without what Prism took, someone is asked.
+        for part, name in (("doing", "through"), ("doing", "wants"), (None, "agreed"), (None, "taken")):
+            if len(json.dumps(_short(note), separators=(",", ":"))) < _MOST_NOTED:
+                break
+            if part is None:
+                note.pop(name, None)
+            elif doing:
+                note[part] = {k: v for k, v in note[part].items() if k != name}
+        self._store(note)
         if not doing:
             notes[self._owner] = own
 
@@ -140,8 +161,8 @@ class Drawing:
     def _mended(self, own: dict[str, Any], sketches: list[dict[str, Any]]) -> dict[str, Any]:
         """The note of a drawing the link was cut off from, by what is in the design now.
 
-        A curve Prism was drawing may be as Prism left it, or shaped since. So it has no length until it
-        is next moved, and it is never drawn anew.
+        A curve Prism was drawing that runs through the points it was to have is as Prism drew it. Any other was shaped
+        since, and is someone's own.
         """
         own = copy.deepcopy(own)
         doing = own.pop("doing")
@@ -171,12 +192,31 @@ class Drawing:
             held = own["ends"].get(end)
             if held and all(math.dist(curves[c][side], seat[0]) < MEET_MM for c, side in held):
                 own.setdefault("seats", {})[end] = seat
-        new = {w["id"] for w in made.values()}
-        for c, now in self._measure_curves(own["sketch"], curves).items():
-            if c in new or c in doing.get("fresh", ()) and not _same(own["first"].get(c), now):
+        through = {made[name]["id"] if name in made else name: points for name, points in doing.get("through", {}).items()}
+        lies = self._lie(own["sketch"], curves, through)
+        for c, now in self._measure_curves(own["sketch"], {c: w for c, w in curves.items() if c in through}).items():
+            if c in lies:
                 own["first"][c] = now
-                own["kept"] = [*own.get("kept", ()), c]
+            elif c in own["first"] and not _same(own["first"][c], now):
+                del own["first"][c]
+        for bundle, want in doing.get("wants", {}).items():
+            # One that is as it was before is still to be drawn.
+            note = own["bundles"].get(bundle)
+            if note and all(c in lies or c in through and c not in own["first"] for c in note["curves"]):
+                _shape(own, bundle, want)
         return own
+
+    def _lie(self, sketch: int, curves: Mapping[str, dict[str, Any]], through: Mapping[str, list[list[float]]]) -> set[str]:
+        """Those of the curves that run through these points."""
+        ends = {c: points for c, points in through.items() if c in curves and points
+                and max(math.dist(curves[c]["start"], points[0]), math.dist(curves[c]["end"], points[-1])) < MEET_MM}
+        if not ends:
+            return set()
+        try:
+            paths = self.cad.paths(self.document, sketch, self._cache, wires=list(curves.values()))
+        except (SolidCraftError, OSError, ValueError):
+            return set()
+        return {c for c, points in ends.items() if all(_along(paths.get(c, []), p) is not None for p in points)}
 
     def _open(self, notes: Mapping[str, Any], name: str, /, **params: Any) -> dict[str, Any]:
         """Open a sketch to draw in. One that is refused may be because someone else's is open, which is left as it is."""
@@ -216,7 +256,16 @@ class Drawing:
         """The paths and how the harness is drawn, from one look at the design: the open app answers one question a frame."""
         look = look or self.look()
         own, curves, measured = self._measured(look)
-        return {"routes": self._routes(own, measured, look), "sketch": self._sketched(own, curves, measured)}
+        self._told = measured
+        return {"routes": self._routes(own, measured, look), "sketch": self._sketched(own, curves, measured),
+                "agreed": {b: at for b, at in (own.get("taken") or {}).items() if b in own["bundles"] and self._agreed(own, own["bundles"][b], measured)} if own else {},
+                "shapes": {b: {"points": w[0], "a": w[1], "b": w[2]} for b, w in (own.get("shapes") or {}).items() if b in own["bundles"]} if own else {}}
+
+    @staticmethod
+    def _agreed(own: Mapping[str, Any], note: Mapping[str, Any], measured: Mapping[str, Any]) -> bool:
+        """Whether a bundle still runs here as Prism last took it."""
+        agreed = own.get("agreed") or {}
+        return bool(note["curves"]) and all(c in agreed and c in measured and _same(agreed[c], measured[c]) for c in note["curves"])
 
     def _measured(self, look: Look) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
         _all, own, curves, _state = self._drawn(state=look.state)
@@ -349,10 +398,13 @@ class Drawing:
         self._note(notes, own)
         return [f"moved the ends of {own['name']} at {', '.join(e['name'] or e['id'].upper() for e in harness['ends'] if e['id'] in moved)}"]
 
-    def draw(self, view: Mapping[str, Any], layout: Mapping[str, Any], *, redraw: bool = False, reshaped: bool = False) -> list[str]:
-        """Bring the drawing up to the harness: missing bundles, then diameters. Says what was done and what was not.
+    def draw(self, view: Mapping[str, Any], layout: Mapping[str, Any], *, redraw: bool = False, reshaped: bool = False,
+             same: Collection[str] = (), keep: Collection[str] = ()) -> list[str]:
+        """Bring the drawing up to the harness: missing bundles, what was shaped in Prism, then diameters. Says what was done and
+        what was not.
 
-        While it is ``reshaped``, someone has drawn it another way that Prism has not taken, and nothing is added to it.
+        While it is ``reshaped``, someone has drawn it another way that Prism has not taken, and nothing is added to it. Prism has the
+        ``same`` bundles as they are here, and those to ``keep`` are drawn as it has them whatever was done to them here.
         """
         harness = next(h for h in view["harnesses"] if h["id"] == self._harness)
         bundles = {b["id"]: b for b in harness["bundles"]}
@@ -367,15 +419,32 @@ class Drawing:
         if reshaped and not redraw:
             return [*said, f"{own['name']} is drawn another way here; accept it in Prism, or run with --redraw to replace it", *self._tubes(own, bundles, notes)]
         drawn = {b: n for b, n in own["bundles"].items() if all(c in curves for c in n["curves"])}
+        # A length alone may be the same by chance.
+        from_cad = {b["id"] for b in harness["bundles"] if (b.get("run") or {}).get("source") == "cad"}
+        if taken := [c for b in same if b in drawn and b in from_cad for c in drawn[b]["curves"]]:
+            now = self._measure_curves(own["sketch"], {c: curves[c] for c in taken})
+            was = own.get("agreed") or {}
+            # One moved since Prism was told of it is not what Prism took.
+            now = {c: at for c, at in now.items() if _same(self._told.get(c, at), at)}
+            now = {c: now[c] for b in same if b in drawn and b in from_cad and all(c in now for c in drawn[b]["curves"]) for c in drawn[b]["curves"]}
+            # Which path Prism has of each, noted only with the curve it is of: one may change without the other.
+            paths = {b: path for b in same if b in drawn and b in from_cad and (path := bundles[b]["run"].get("pathId")) and all(c in now for c in drawn[b]["curves"])}
+            if any(not _same(was.get(c), at) for c, at in now.items()) or any((own.get("taken") or {}).get(b) != path for b, path in paths.items()):
+                own["agreed"] = {**was, **now}
+                own["taken"] = {**(own.get("taken") or {}), **paths}
+                self._note(notes, own)
+        put = _put(harness)
+        on_cad = _on_cad(harness)
+        wants = {b: _want(bundle, put, on_cad, (own.get("shapes") or {}).get(b, NO_WANT)) for b, bundle in bundles.items()}
         stale = [b for b, n in drawn.items() if b not in bundles or {n["a"], n["b"]} != {bundles[b]["a"], bundles[b]["b"]}]
         if stale and not redraw:
             said.append(f"{_names(stale)} changed shape in Prism; run with --redraw to replace what is drawn")
         # A point is where the bundles that keep their shape have it, else on its connector.
         kept = {p for bundle, note in drawn.items() if bundle not in stale for p in (note["a"], note["b"])}
-        at = {p: place for p, place in self._places(own, curves).items() if p in kept}
+        at = {**put, **{p: place for p, place in self._places(own, curves).items() if p in kept}}
         replaced = stale if redraw else []
         if redraw and reshaped:
-            replaced, at = list(own["bundles"]), {}
+            replaced, at = list(own["bundles"]), dict(put)
         missing = [b for b in bundles if b not in drawn or b in replaced]
         # A bundle next to one that has changed waits for it, or it would meet the old shape.
         if stale and not redraw:
@@ -385,24 +454,28 @@ class Drawing:
             places = arrange([(b["a"], b["b"]) for b in bundles.values()], {e["id"] for e in harness["ends"]},
                              {**{e: list(s[0]) for e, s in seats.items()}, **at}, flat)
             self._sketch(notes, own, replaced, list(curves) if redraw and reshaped else [c for b in replaced for c in own["bundles"][b]["curves"]],
-                         [bundles[b] for b in missing], places, seats)
+                         [bundles[b] for b in missing], places, seats, wants)
             curves = self._wires(own)
             added_wires = {own["bundles"][b]["curves"][0]: curves[own["bundles"][b]["curves"][0]] for b in missing}
             own["first"].update(self._measure_curves(own["sketch"], added_wires))
             self._note(notes, own)
             if missing:
                 said.append(f"drew {_names(missing)}")
+        if not stale or redraw:
+            said += self._reshape(notes, own, curves, harness, wants, put, seats, flat, set(keep))
         said += self._tubes(own, bundles, notes)
         return said
 
     def _sketch(self, notes: Mapping[str, Any], own: dict[str, Any], replaced: list[str], curves: list[str], bundles: list[Mapping[str, Any]],
-                places: Mapping[str, list[float]], seats: Mapping[str, Seat]) -> None:
+                places: Mapping[str, list[float]], seats: Mapping[str, Seat], wants: Mapping[str, Want]) -> None:
         run, before = self.cad.command, copy.deepcopy(notes)
         for bundle in replaced:
             self._untube(bundle, own["bundles"][bundle])
         now = self._state(sketches=True).get("sketches") or []
-        self._note({**notes}, own, sketches=[s["id"] for s in now], wires=[w["id"] for s in now if s["id"] == own["sketch"] for w in s.get("wires") or []],
-                   bundles=[{"id": b["id"], "a": b["a"], "b": b["b"], "at": [list(places[b["a"]]), list(places[b["b"]])]} for b in bundles],
+        through = {b["id"]: curve(places[b["a"]], places[b["b"]], seats.get(b["a"]), seats.get(b["b"]), wants[b["id"]][0]) for b in bundles}
+        drawn = {b["id"]: _reached(wants[b["id"]], places[b["a"]], places[b["b"]]) for b in bundles}
+        self._note({**notes}, own, wants=drawn, sketches=[s["id"] for s in now], wires=[w["id"] for s in now if s["id"] == own["sketch"] for w in s.get("wires") or []],
+                   bundles=[{"id": b["id"], "a": b["a"], "b": b["b"], "at": [list(places[b["a"]]), list(places[b["b"]])]} for b in bundles], through=_near(through),
                    seats={p: [*map(list, seats[p])] for b in bundles for p in (b["a"], b["b"]) if p in seats})
         if own["sketch"] is None:
             own["sketch"] = self._open(before, "sketch.create3d", name=own["name"])["sketch"]
@@ -418,7 +491,8 @@ class Drawing:
             own["ends"] = {p: left for p, ends in own["ends"].items() if (left := [e for e in ends if e[0] not in gone])}
             for bundle in bundles:
                 a, b = bundle["a"], bundle["b"]
-                made, = run("sketch.spline3d", self.document, points=curve(places[a], places[b], seats.get(a), seats.get(b)))["curves"]
+                made, = run("sketch.spline3d", self.document, points=through[bundle["id"]])["curves"]
+                _shape(own, bundle["id"], drawn[bundle["id"]])
                 own["bundles"][bundle["id"]] = {"curves": [made], "a": a, "b": b}
                 own["ends"].setdefault(a, []).append([made, "start"])
                 own["ends"].setdefault(b, []).append([made, "end"])
@@ -427,6 +501,90 @@ class Drawing:
             self._take_back(before)
             raise
         run("sketch.finish", self.document)
+
+    def _reshape(self, notes: dict[str, Any], own: dict[str, Any], curves: Mapping[str, dict[str, Any]], harness: Mapping[str, Any],
+                 wants: Mapping[str, Want], put: Mapping[str, list[float]], seats: Mapping[str, Seat], flat: Mapping[str, list[float]],
+                 keep: set[str]) -> list[str]:
+        """Draw anew what has been shaped in Prism since. What someone has shaped here since Prism last had it stays, unless it
+        is one to ``keep`` as Prism has it."""
+        shapes, drawn = own.get("shapes") or {}, {b: n for b, n in own["bundles"].items() if b in wants and all(c in curves for c in n["curves"])}
+        # A bundle Prism has from a design runs there as it does here, or did.
+        from_cad = {b["id"] for b in harness["bundles"] if (b.get("run") or {}).get("source") == "cad"}
+        given = {b["id"]: b for b in harness["bundles"]}
+        was = copy.deepcopy(own.get("shapes"))
+        noted = {b: list(shapes.get(b, NO_WANT)) for b in drawn}
+        on: dict[str, set[str]] = {}
+        for b, note in drawn.items():
+            for p in (note["a"], note["b"]):
+                on.setdefault(p, set()).add(b)
+        here = self._places(own, curves)
+
+        def there(want: Sequence[float], point: str) -> bool:
+            return point in here and math.dist(want, here[point]) < MEET_MM
+
+        sides = ((1, "a"), (2, "b"))
+        for b in [b for b in drawn if b not in from_cad and (b in keep or wants[b] != noted[b])]:
+            for k, side in sides:
+                p = drawn[b][side]
+                if wants[b][k] is not None and not there(wants[b][k], p):
+                    # Someone has taken the branch elsewhere here, so nothing on it is as Prism has it.
+                    for other in on[p] - from_cad:
+                        noted[other][next(n for n, s in sides if drawn[other][s] == p)] = None
+        for b, shape in noted.items():
+            _shape(own, b, shape)
+        if (was or {}) != (own.get("shapes") or {}):
+            self._note(notes, own)
+        changed = [b for b in drawn if b not in from_cad and (b in keep or wants[b] != noted[b])]
+        if not changed:
+            return []
+        measured = self._measure_curves(own["sketch"], {c: curves[c] for b in changed for c in drawn[b]["curves"]})
+        plain = {b for b in changed if all(_same(own["first"].get(c), measured[c]) for c in drawn[b]["curves"])}
+        # What was shaped on the very path that is here may go over it.
+        taken = own.get("taken") or {}
+        on_it = {b for b in changed if given[b].get("replaces") and given[b]["replaces"] == taken.get(b)}
+        go = {b for b in changed if b in keep or b in plain or b in on_it and self._agreed(own, drawn[b], measured)}
+        held = [b for b in changed if b not in go]
+        said = [f"{_names(held)} changed here and in Prism; choose which to keep there"] if held else []
+        # A branch goes only when everything on it may, and what is to go to it waits until then. An end is back on its connector.
+        while stuck := {b for b in go for k, side in sides if wants[b][k] is not None and wants[b][k] != noted[b][k]
+                        and not on[drawn[b][side]] <= go and not there(wants[b][k], drawn[b][side])}:
+            go -= stuck
+        if not go:
+            return said
+        free = {p for p, bundles in on.items() if bundles <= go}
+        fixed = {**put, **{e: list(seat[0]) for e, seat in seats.items()}}
+        known = {**{p: at for p, at in here.items() if p not in free}, **{p: fixed[p] for p in free if p in fixed}}
+        points = {p: flat.get(p, at) for p, at in here.items()}
+        places = arrange([(n["a"], n["b"]) for n in own["bundles"].values() if n["a"] in points and n["b"] in points],
+                         {e["id"] for e in harness["ends"]}, known, points)
+        through = {b: curve(places[drawn[b]["a"]], places[drawn[b]["b"]], seats.get(drawn[b]["a"]), seats.get(drawn[b]["b"]), wants[b][0]) for b in go}
+        # Points that only move take the tube along. Another number of them needs another curve.
+        moved = [b for b in sorted(go) if len(drawn[b]["curves"]) == 1 and self._size(drawn[b]["curves"][0], curves[drawn[b]["curves"][0]].get("points")) == len(through[b])]
+        anew = [b for b in sorted(go) if b not in moved]
+        if moved:
+            was_noted = copy.deepcopy(notes)
+            self._note({**notes}, own, seats={}, wants={b: wants[b] for b in moved}, through=_near({drawn[b]["curves"][0]: through[b] for b in moved}))
+            self._open(was_noted, "sketch.edit", sketch=own["sketch"])
+            try:
+                for b in moved:
+                    for index, to in enumerate(through[b]):
+                        self.cad.command("sketch.move3d", self.document, wire=drawn[b]["curves"][0], index=index, to=to)
+            except BaseException:
+                self._take_back(was_noted)
+                raise
+            self.cad.command("sketch.finish", self.document)
+            for b in moved:
+                _shape(own, b, wants[b])
+        if anew:
+            self._sketch(notes, own, anew, [c for b in anew for c in drawn[b]["curves"]], [given[b] for b in anew], places, seats, wants)
+        now = self._wires(own)
+        mine = [c for b in go for c in own["bundles"][b]["curves"]]
+        own["first"].update(self._measure_curves(own["sketch"], {c: now[c] for c in mine if c in now}))
+        own["agreed"] = {c: at for c, at in (own.get("agreed") or {}).items() if c in now and c not in mine}
+        own["taken"] = {b: was for b, was in (own.get("taken") or {}).items() if b in own["bundles"] and b not in go}
+        self._note(notes, own)
+        self.redrawn |= go & keep
+        return [*said, f"shaped {_names(sorted(go))} as in Prism"]
 
     def _wires(self, own: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         return {w["id"]: w for w in next(s for s in self._state(sketches=True)["sketches"] if s["id"] == own["sketch"])["wires"]}
@@ -453,7 +611,7 @@ class Drawing:
         measured = self._measure_curves(own["sketch"], curves)
         fresh = {c for c, now in measured.items() if _same(own["first"].get(c), now)}
         # Of those, the ones that may be drawn anew.
-        plain = fresh - set(own.get("kept", ()))
+        plain = fresh
 
         def goes(end: str) -> bool:
             held = [(c, side) for c, side in own["ends"].get(end, []) if c in measured]
@@ -471,6 +629,9 @@ class Drawing:
         shaped = {p for p, at in own["ends"].items() if any(c in measured and c not in plain for c, _ in at)}
         known = {p: at for p, at in held.items() if p not in moved and (p in shaped or p in seats or p in before)}
         known |= {e: list(seats[e][0]) for e in moved}
+        # A branch someone has put somewhere in Prism stays there.
+        known |= {p: at for b, (_, *put) in (own.get("shapes") or {}).items() if b in own["bundles"]
+                  for p, at in zip((own["bundles"][b]["a"], own["bundles"][b]["b"]), put) if at and p in held and p not in shaped}
         points = {p: flat.get(p, at) for p, at in held.items()}
         edges = [(n["a"], n["b"]) for n in own["bundles"].values() if n["a"] in points and n["b"] in points]
         places = arrange(edges, ends, known, points)
@@ -479,18 +640,25 @@ class Drawing:
             for c, side in at:
                 on.setdefault(c, {})[side] = point
         moved_set = set(moved)
+        shaped_by = {n["curves"][0]: (own.get("shapes") or {}).get(b, NO_WANT)[0] for b, n in own["bundles"].items() if len(n["curves"]) == 1}
         run, was_noted = self.cad.command, copy.deepcopy(notes)
-        self._note({**notes}, own, fresh=sorted(fresh), seats={e: [*map(list, seats[e])] for e in moved})
+        ends_of = {c: curve(places[on_c["start"]], places[on_c["end"]], seats.get(on_c["start"]), seats.get(on_c["end"]), shaped_by.get(c))
+                   for c, on_c in on.items() if c in plain and len(on_c) == 2 and (
+                       moved_set & {*on_c.values()} or any(math.dist(places[p], curves[c][side]) > MEET_MM for side, p in on_c.items()))}
+        agreed = own.get("agreed") or {}
+        as_taken = {c for c, now in measured.items() if c in agreed and _same(agreed[c], now)}
+        self._note({**notes}, own, through=_near(ends_of), seats={e: [*map(list, seats[e])] for e in moved})
         # Keep move3d sequential outside batch so SolidCraft's MCP lock is not held across sketch.finish's pipe rebuild.
         self._open(was_noted, "sketch.edit", sketch=own["sketch"])
         try:
             for c, sides in on.items():
-                if c not in measured or len(sides) < 2:
+                if c not in measured or len(sides) < 2 or c in plain and c not in ends_of:
                     continue
                 a, b = sides["start"], sides["end"]
                 size = self._size(c, curves[c].get("points")) if c in plain or {a, b} & moved_set else 0
-                if c in plain and size == 5:
-                    for index, to in enumerate(curve(places[a], places[b], seats.get(a), seats.get(b))):
+                through = curve(places[a], places[b], seats.get(a), seats.get(b), shaped_by.get(c))
+                if c in plain and size == len(through):
+                    for index, to in enumerate(through):
                         run("sketch.move3d", self.document, wire=c, index=index, to=to)
                     continue
                 for end, other, index, inner in ((a, b, 0, 1), (b, a, size - 1, size - 2)):
@@ -504,6 +672,8 @@ class Drawing:
         now = self._wires(own)
         fresh_wires = {c: now[c] for c in fresh if c in now}
         own["first"].update(self._measure_curves(own["sketch"], fresh_wires))
+        if as_taken:
+            own["agreed"] = {**agreed, **self._measure_curves(own["sketch"], {c: now[c] for c in as_taken if c in now})}
         before.update({e: [*map(list, seats[e])] for e in moved})
         return moved
 
@@ -603,6 +773,43 @@ class Drawing:
             self._note(notes, own)
             said.append(f"sized {_names(sized)}")
         return said
+
+
+def _on_cad(harness: Mapping[str, Any]) -> set[str]:
+    """The ends of the bundles shaped in CAD."""
+    return {p for b in harness["bundles"] if (b.get("run") or {}).get("source") == "cad" for p in (b["a"], b["b"])}
+
+
+def _put(harness: Mapping[str, Any]) -> dict[str, list[float]]:
+    """The branches someone has put somewhere in Prism. One on a bundle shaped in CAD is where that ends."""
+    on_cad = _on_cad(harness)
+    return {n["id"]: list(n["at"]) for n in harness.get("nodes") or [] if n.get("at") and n["id"] not in on_cad}
+
+
+def _want(bundle: Mapping[str, Any], put: Mapping[str, list[float]], on_cad: Collection[str], was: Want) -> Want:
+    """What a bundle is to be drawn from. A branch that is now where CAD has it asks for nothing new."""
+    points = bundle.get("points")
+    return [[list(p) for p in points] if points is not None else None,
+            *(was[k] if bundle[side] in on_cad else put.get(bundle[side]) for k, side in ((1, "a"), (2, "b")))]
+
+
+def _reached(want: Want, a: Sequence[float], b: Sequence[float]) -> Want:
+    """What has been drawn of a want with its ends here: a branch others hold somewhere else has still to go."""
+    return [want[0], *(at if at and math.dist(at, here) < MEET_MM else None for at, here in zip(want[1:], (a, b)))]
+
+
+def _near(through: Mapping[str, list[Any]]) -> dict[str, list[Any]]:
+    """The points near enough to know a curve by: a note holds only so much."""
+    return {c: [[round(v, 2) for v in p] for p in points] for c, points in through.items()}
+
+
+def _shape(own: dict[str, Any], bundle: str, want: Want) -> None:
+    """Note what a bundle was drawn from."""
+    shapes = own.setdefault("shapes", {})
+    if want == NO_WANT:
+        shapes.pop(bundle, None)
+    else:
+        shapes[bundle] = want
 
 
 def _short(value: Any) -> Any:

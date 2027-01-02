@@ -2,6 +2,7 @@
 import type { Cable, Fitting, HarnessCad, Housing, NodeKind, Point3, Pose, SceneHarness, SceneItem, SystemScene, ViewBundle, ViewHarness } from "../api";
 import { WIRE_COLOURS } from "../harness/model";
 import { carried, pointAt } from "./scene";
+import { clashing } from "./shaping";
 
 type Rgba = [number, number, number, number];
 
@@ -9,6 +10,8 @@ type Rgba = [number, number, number, number];
 export interface Drawn {
   /** `h1`, or `package/h1`. */
   key: string;
+  /** Paths the linked design has otherwise than someone shaped them here. */
+  theirs?: { id: string; points: Point3[]; radiusMm: number }[];
   bundles: (Pick<ViewBundle, "id" | "a" | "b"> & { lengthMm?: number | null; coverings?: Fitting[] | null; run: ViewBundle["run"] })[];
   cables: { id: string; kind: Cable["kind"]; shielded?: boolean | null }[];
   wires: { id: string; color?: string | null; cable?: string | null; core?: string | null; twist?: string | null; /** The ends it joins. */ at?: string[] }[];
@@ -56,6 +59,10 @@ const THICK_MM = 0.35;
 const INSERT_MM = 4;
 /** The room a drawn path has to turn into once it is out of a connector, mm. */
 const TURN_MM = 15;
+/** What a bundle's path in the linked design is called, beside its own. */
+export const GHOST = "~";
+/** A path from the linked design, beside the one from here. */
+const THEIRS: Rgba = [0.58, 0.2, 0.92, 1];
 const HOUSING: Rgba = [0.24, 0.26, 0.29, 1];
 
 function rgba(color: string | null | undefined): Rgba {
@@ -222,6 +229,11 @@ export function harnessSegments(h: Drawn) {
   });
 }
 
+/** Where the linked design has bundles that were shaped here too: seen through. */
+export const harnessGhosts = (h: Drawn) => (h.theirs ?? []).map(({ id, points, radiusMm }) => ({
+  id: `${id}${GHOST}`, samplesMm: points.flat(), radiusMm: Math.max(0.3, radiusMm), color: THEIRS, preview: true, nodes: [], wires: [], ends: [null, null], strands: [],
+}));
+
 function samePoint3(a: Point3 | null | undefined, b: Point3 | null | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -273,7 +285,7 @@ function sameViewHarness3d(a: ViewHarness, b: ViewHarness): boolean {
   for (let i = 0; i < a.bundles.length; i += 1) {
     const ba = a.bundles[i];
     const bb = b.bundles[i];
-    if (ba.id !== bb.id || ba.a !== bb.a || ba.b !== bb.b || ba.lengthMm !== bb.lengthMm
+    if (ba.id !== bb.id || ba.a !== bb.a || ba.b !== bb.b || ba.lengthMm !== bb.lengthMm || !ba.points !== !bb.points
       || !sameFittings(ba.coverings, bb.coverings) || !sameRun(ba.run, bb.run)) return false;
   }
   for (let i = 0; i < a.cables.length; i += 1) {
@@ -313,6 +325,7 @@ function sameViewHarness3d(a: ViewHarness, b: ViewHarness): boolean {
 function sameCadShape(a: HarnessCad | undefined, b: HarnessCad | undefined): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
+  if (a.link?.live !== b.link?.live || a.bundles.length !== b.bundles.length || a.keep?.join() !== b.keep?.join() || a.clashes?.join() !== b.clashes?.join() || a.bundles.some((c, i) => c.state !== b.bundles[i]?.state || (c.state === "changed" && c.path.join() !== b.bundles[i].path.join()))) return false;
   const ba = a.shape?.bundles;
   const bb = b.shape?.bundles;
   if (ba === bb) return true;
@@ -342,12 +355,16 @@ export function ownHarnesses(harnesses: readonly ViewHarness[], cad: ReadonlyMap
       nextCache.set(h.id, cached);
       return cached.drawn;
     }
+    // What was shaped here since is shown as it is here.
+    const mine = new Set([...(cadH?.clashes ?? []), ...(cadH?.keep ?? [])]);
+    const differs = new Set(cadH?.bundles.flatMap((c) => (c.state === "changed" ? [c.bundle] : [])));
     const live = new Map(cadH?.shape?.bundles.flatMap((b) => (b.id && b.kept && b.path ? [[b.id, b.path] as const] : [])));
     const endsById = new Map(h.ends.map((e) => [e.id, e]));
     const drawn: Drawn = {
       key: h.id, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: [w.a.at, w.b.at] })), nodes: h.nodes, inside: null,
       housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, { ...e.at.housing, normal: e.at.normal }] as const] : []))),
-      bundles: h.bundles.map((b) => (b.run && live.has(b.id) ? { ...b, run: { ...b.run, points: live.get(b.id)!, source: "cad" as const } } : b)),
+      bundles: h.bundles.map((b) => (b.run && live.has(b.id) && !mine.has(b.id) && (!b.points || differs.has(b.id)) ? { ...b, run: { ...b.run, points: live.get(b.id)!, source: "cad" as const } } : b)),
+      theirs: h.bundles.flatMap((b) => { const c = clashing(cadH, b.id); return c && c.path.length > 1 ? [{ id: b.id, points: c.path, radiusMm: (b.run?.diameterMm ?? 2) / 2 }] : []; }),
       holders: new Map(h.ends.flatMap((e) => (e.occ ?? e.patch ? [[e.id, (e.occ ?? e.patch)!] as const] : []))),
       contacts: new Map(h.wires.flatMap((w) => [w.a, w.b].flatMap((end) => {
         const at = end.cavity === undefined ? undefined : endsById.get(end.at)?.at?.pins?.[end.cavity];
