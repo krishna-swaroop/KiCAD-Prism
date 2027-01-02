@@ -19,7 +19,7 @@ import {
   annotationAt, dragSheetGeometry, entryAt, geometryItem, geometryWire, isRough, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
 import { buildRuleIndex, connectorOf, refusal } from "./sheet/rules";
-import { HoverMark, SheetSvg } from "./sheet/sheet-svg";
+import { FONT, HoverMark, SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
@@ -624,7 +624,7 @@ function PlaceGhost({ at, label }: { at: Point; label: string }) {
     <g pointerEvents="none">
       <rect x={snap(at.x)} y={snap(at.y)} width={30.48} height={20.32} fill={SCH.componentBody} fillOpacity={0.6} stroke={SCH.outline}
         strokeWidth={0.25} strokeDasharray="1 0.6" />
-      <text x={snap(at.x)} y={snap(at.y) - 0.8} fontSize={1.6} fill={SCH.name}>{label}</text>
+      <text x={snap(at.x)} y={snap(at.y) - 0.8} fontSize={1.6} fontFamily={FONT} fill={SCH.name}>{label}</text>
     </g>
   );
 }

@@ -23,11 +23,17 @@ const CHAR = 0.8;
 export const NAME = 1.7;
 export const PIN_NAME = 1.4;
 
-/** About how wide `text` is in the sheet's font, semibold. */
-export function textWidth(text: string, size: number): number {
-  let em = 0;
-  for (const c of text) em += "ijlI.,:;'|! ".includes(c) ? 0.28 : "frt-()/[]".includes(c) ? 0.4 : "W@%".includes(c) ? 1.05 : "mwM&".includes(c) ? 0.88 : "GOQ".includes(c) ? 0.78 : c > "\u2e7f" ? 1 : c >= "a" && c <= "z" ? 0.58 : 0.66;
-  return em * size;
+/** How wide each letter of KiCad's stroke font is, in thousandths of its size. */
+const ADVANCE = new Map(([
+  [244, "`"], [305, "!',.:;Iij"], [335, "l"], [366, "^ft"], [396, "r"], [427, "()[]{}\\"], [457, "~"], [488, " \"*JT_vy"], [518, "Lksxz"],
+  [549, "?AFVYce"], [579, "Eabdghnopqu"], [610, "$0123456789SXZ|"], [640, "#BCDGKPR"], [670, "/HNOQUw"], [731, "%MW"], [792, "&+-<=>"], [823, "@"], [853, "m"],
+] as const).flatMap(([width, letters]) => [...letters].map((c) => [c, width] as const)));
+
+/** How wide `text` is on the sheet; the bold letters are set a little closer. */
+export function textWidth(text: string, size: number, bold = true): number {
+  let sum = 0;
+  for (const c of text) sum += ADVANCE.get(c) ?? (c > "\u2e7f" ? 1100 : 670);
+  return (sum / 1000) * size * (bold ? 0.9375 : 1);
 }
 
 export type Side = "left" | "right";
@@ -314,7 +320,7 @@ export function wireText(wire: Pick<SheetWire, "id" | "kind" | "pinCount" | "pat
   const id = connectionName(wire.id);
   const count = wire.kind === "link" && wire.pinCount ? String(wire.pinCount) : "";
   const idWidth = textWidth(id, PIN_NAME);
-  return { id, count, idWidth, width: idWidth + (count ? 0.7 + textWidth(count, PIN_NAME) : 0), lift: wire.kind === "link" && !wire.patched ? 0.75 : 1.1 };
+  return { id, count, idWidth, width: idWidth + (count ? 0.7 + textWidth(count, PIN_NAME, false) : 0), lift: wire.kind === "link" && !wire.patched ? 0.85 : 1.2 };
 }
 
 interface MarkSeg {
@@ -532,7 +538,7 @@ const geometryMeta = new WeakMap<SheetGeometry, {
 function wireMarkerAt(wire: SheetWire, items: readonly SheetItem[]): Point {
   const { width, lift } = wireText(wire);
   const away = width / 2 + 0.4 + TRIANGLE;
-  const { x, y } = { x: wire.mark.x + away, y: wire.mark.y - lift - 0.35 };
+  const { x, y } = { x: wire.mark.x + away, y: wire.mark.y - lift - 0.25 };
   const block = items.some((i) => x + TRIANGLE > i.x && x - TRIANGLE < i.x + i.w && y + TRIANGLE > i.y && y - TRIANGLE < i.y + i.h);
   return { x: block ? wire.mark.x - away : x, y };
 }

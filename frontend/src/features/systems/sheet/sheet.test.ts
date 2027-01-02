@@ -236,7 +236,7 @@ describe("the paper", () => {
 
   it("gives wide letters and scripts their room", () => {
     expect(textWidth("电源管理控制板", 1)).toBeGreaterThanOrEqual(7);
-    expect(textWidth("WWWW", 1)).toBeGreaterThan(4.1);
+    expect(textWidth("WWWW", 1)).toBeGreaterThan(textWidth("aaaa", 1));
   });
 
   it("has the triangle of a wire's problem clear of a block beside its mark", () => {

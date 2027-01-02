@@ -7,20 +7,22 @@ import {
 import { connectionName } from "../api";
 import type { SheetTrace } from "../trace";
 import { SCH } from "./theme";
+import "./fonts/kicad-stroke.css";
 
+export const FONT = '"KiCad Stroke", "Inter Variable", sans-serif';
 const STROKE = 0.1524;
 const OUTLINE = 0.26;
 const WIRE = 0.26;
 const LINK = 0.46;
 /** From the middle of a line of text down to its baseline, as a part of its size. */
-const MIDDLE = 0.35;
+const MIDDLE = 0.32;
 
 /** Text at ten times its size, drawn back down: browsers space letters this small too far apart. */
 function Text({ at, children, fill, size = TEXT, anchor = "start", weight = 400 }: {
   at: Point; children: ReactNode; fill: string; size?: number; anchor?: "start" | "middle" | "end"; weight?: number;
 }) {
   return (
-    <text transform={`translate(${at.x} ${at.y}) scale(0.1)`} fill={fill} fontSize={size * 10} fontWeight={weight} textAnchor={anchor}
+    <text transform={`translate(${at.x} ${at.y}) scale(0.1)`} fill={fill} fontSize={size * 10} fontWeight={weight} textAnchor={anchor} fontFamily={FONT}
       style={{ userSelect: "none" }}>
       {children}
     </text>
@@ -101,7 +103,7 @@ const Group = memo(function Group({ group, selected, hot, trace }: { group: Shee
       ) : null}
       {selected ? <rect x={Math.min(x0, x1) - 0.5} y={y - n - 0.5} width={group.w + 1} height={2 * n + 1} fill={SCH.halo} rx={0.3} /> : null}
       <path d={d} fill={SCH.paper} stroke={group.colour} strokeWidth={selected ? 0.3 : 0.2} strokeLinejoin="round" />
-      <Text at={{ x: x0 + dir * 0.7, y: y + TEXT * MIDDLE }} fill={group.colour} size={Math.min(TEXT, (group.w - 1.9) / textWidth(group.name, 1))} weight={500} anchor={dir > 0 ? "start" : "end"}>{group.name}</Text>
+      <Text at={{ x: x0 + dir * 0.7, y: y + TEXT * MIDDLE }} fill={group.colour} size={Math.min(TEXT, (group.w - 1.9) / textWidth(group.name, 1, false))} weight={500} anchor={dir > 0 ? "start" : "end"}>{group.name}</Text>
       <Text at={{ x: x0 - dir * 1.4, y: y - 0.45 }} fill={SCH.pinNumber} size={0.95} anchor="middle">{group.count}</Text>
       {hot ? <circle cx={group.tip.x} cy={y} r={0.55} fill="none" stroke={SCH.link} strokeWidth={STROKE * 1.4} /> : null}
     </g>
@@ -114,7 +116,7 @@ const HierLabel = memo(function HierLabel({ label, selected, trace }: { label: S
   const dir = label.side === "right" ? 1 : -1;
   const { x, y } = label.at;
   const n = 0.95;
-  const size = Math.min(TEXT, (label.w - 2) / textWidth(label.name, 1));
+  const size = Math.min(TEXT, (label.w - 2) / textWidth(label.name, 1, false));
   return (
     <g data-label={label.id} opacity={fade(trace, lit)}>
       {selected ? (
@@ -303,7 +305,7 @@ export const HoverMark = memo(function HoverMark({ geometry, id }: { geometry: S
 });
 
 const THIN = { stroke: SCH.worksheet, strokeWidth: 0.12, fill: "none" } as const;
-const SMALL = { fill: SCH.worksheet, size: 1 } as const;
+const SMALL = { fill: SCH.value, size: 1 } as const;
 
 /** The paper: its edge, a frame with zones along it, a faint grid and the title block. */
 const Worksheet = memo(function Worksheet({ page, title, revision }: { page: SheetGeometry["page"]; title: string; revision: string }) {
