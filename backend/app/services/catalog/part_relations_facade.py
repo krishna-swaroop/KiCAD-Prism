@@ -239,12 +239,7 @@ class CatalogPartRelationsFacade:
     def device_model(self, component_id: str, revision_id: str) -> dict[str, Any] | None:
         """The 3D model of a bought-out device at a revision, as ``list_models`` gives it; None without one,
         and for a part, whose model sits on its footprint."""
-        self._initialize()
-        with self._connect() as conn:
-            component = self._revision_kernel.component_row(conn, component_id)
-        if component is None or str(component["kind"]) != device_record.KIND or not component["is_active"]:
-            return None
-        return next(iter(self.list_models(component_id, revision_id)), None)
+        return self.device_models([(component_id, revision_id)]).get((component_id, revision_id))
 
     def device_models(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any] | None]:
         """Batched ``device_model`` over many ``(component_id, revision_id)`` pairs in one connection."""
@@ -305,13 +300,7 @@ class CatalogPartRelationsFacade:
     def mating_model(self, mpn: str) -> dict[str, Any] | None:
         """The 3D model of the one part with this number, as ``list_models`` gives it, once someone has aligned it:
         until then nothing says which way it mates."""
-        self._initialize()
-        with self._connect() as conn:
-            part = catalog_mates.parts_by_mpn(conn, [mpn]).get(mpn.strip().lower())
-        if part is None:
-            return None
-        aligned = [m for m in self.list_models(part["componentId"]) if m["alignment"]["updatedAt"]]
-        return {**aligned[0], "componentId": part["componentId"]} if aligned else None
+        return self.mating_models([mpn]).get(mpn)
 
     def mating_models(self, mpns: Iterable[str]) -> dict[str, dict[str, Any] | None]:
         """Batched ``mating_model`` over many MPNs in one connection."""

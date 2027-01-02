@@ -385,3 +385,135 @@ class BatchedCatalogModelsUnitTests(unittest.TestCase):
         self.assertEqual(found["CONN-05"]["alignment"]["offsetMm"], [5, 0, 0])
         # Only 3 SQL queries inside facade (alignment, step_assets, cached) + 1 parts_by_mpn = 4 total, constant in MPN count.
         self.assertEqual(len(executed), 3)
+
+
+@requires_scratch_postgres("real catalog batch model tests")
+class CatalogBatchModelsPostgresTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import tempfile
+        import uuid
+        from app.services.component_catalog_service_postgres import ComponentCatalogPostgresService
+        from support.postgres import CATALOG_URL
+
+        for name, value in (("PRISM_SYSTEMS_ENABLED", True), ("CATALOG_KLC_ENABLED", False)):
+            patcher = patch(f"app.core.config.settings.{name}", value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.service = ComponentCatalogPostgresService(store_root=Path(tmp.name) / "components", database_url=CATALOG_URL)
+        self.service.initialize()
+        self.addCleanup(self.service.close)
+        self.token = uuid.uuid4().hex[:8]
+        self.actor = "designer@example.com"
+
+    def _make_device(self, tag: str) -> dict:
+        from app.services.catalog.device_record import DeviceRecord
+
+        record = DeviceRecord.model_validate({"connectors": [{"name": "J1", "pins": [{"number": "1"}]}]})
+        payload = {
+            "name": f"Dev {tag} {self.token}", "value": f"Dev {tag}", "description": "Test device",
+            "manufacturer": "TestMfg", "mpn": f"DEV-{tag}-{self.token}", "datasheet_url": "",
+        }
+        cid = self.service.part_relations.create_device(payload, record, actor=self.actor, change_summary="New")
+        self.addCleanup(self.service.deactivate_component, cid, actor=self.actor, reason="cleanup")
+        return self.service.get_component(cid)
+
+    def _make_part(self, tag: str) -> dict:
+        made = self.service.create_manual_component(
+            value=f"Part {tag}", description="Test part", datasheet="https://example.com/d.pdf",
+            manufacturer="TestMfg", manufacturer_part_number=f"PART-{tag}-{self.token}", actor=self.actor,
+        )
+        self.addCleanup(self.service.deactivate_component, made["id"], actor=self.actor, reason="cleanup")
+        return self.service.get_component(made["id"])
+
+    def _attach_step(self, comp: dict, filename: str, body: bytes) -> dict:
+        self.service.attach_auxiliary_asset(
+            comp["id"], asset_type="3dmodel", upload_name=filename, payload=body,
+            target_library=self.token, actor=self.actor, expected_revision_id=comp["revision_id"],
+        )
+        return self.service.get_component(comp["id"])
+
+    def _store_glb(self, step_sha256: str, converter: str) -> str:
+        from app.services.catalog import models as catalog_models
+
+        key = catalog_models.glb_key(step_sha256, converter)
+        with self.service.connection() as conn:
+            catalog_models.store_glb(
+                conn, self.service.part_relations._models_root(), key=key, step_sha256=step_sha256,
+                converter=converter,
+                converted={"glb": make_glb((0.01, 0.02, 0.03)), "bounds": {"minMm": [0, 0, 0], "maxMm": [10, 20, 30]}, "materials": 1},
+                now="2026-01-01T00:00:00Z",
+            )
+            conn.commit()
+        return key
+
+    def test_device_models_and_mating_models_match_single_queries(self) -> None:
+        from app.services.catalog import models as catalog_models
+
+        rel = self.service.part_relations
+        conv = "geometer-test"
+        with patch.object(catalog_models, "converter_id", lambda: conv):
+            # Devices: with GLB+alignment, with STEP only, without model, inactive, plain part, missing.
+            dev_glb = self._attach_step(self._make_device("D1"), "d1.step", f"STEP-D1-{self.token}".encode())
+            d1_model = rel.list_models(dev_glb["id"], dev_glb["revision_id"])[0]
+            self._store_glb(d1_model["stepSha256"], conv)
+            rel.set_model_alignment(dev_glb["id"], d1_model["assetId"], {"offsetMm": [1, 2, 3], "rotationDeg": [0, 0, 90], "scale": 1.0}, actor=self.actor)
+
+            dev_noglb = self._attach_step(self._make_device("D2"), "d2.step", f"STEP-D2-{self.token}".encode())
+            dev_nomodel = self._make_device("D3")
+            dev_inactive = self._attach_step(self._make_device("D4"), "d4.step", f"STEP-D4-{self.token}".encode())
+            self.service.deactivate_component(dev_inactive["id"], actor=self.actor, reason="gone")
+
+            # Parts: aligned+GLB, aligned without GLB, unaligned, no model, two STEPs with 2nd aligned.
+            part_glb = self._attach_step(self._make_part("P1"), "p1.step", f"STEP-P1-{self.token}".encode())
+            p1_model = rel.list_models(part_glb["id"])[0]
+            self._store_glb(p1_model["stepSha256"], conv)
+            rel.set_model_alignment(part_glb["id"], p1_model["assetId"], {"offsetMm": [4, 5, 6], "rotationDeg": [0, 0, 0], "scale": 1.0}, actor=self.actor)
+
+            part_noglb = self._attach_step(self._make_part("P2"), "p2.step", f"STEP-P2-{self.token}".encode())
+            p2_model = rel.list_models(part_noglb["id"])[0]
+            rel.set_model_alignment(part_noglb["id"], p2_model["assetId"], {"offsetMm": [0, 1, 0], "rotationDeg": [0, 0, 0], "scale": 1.0}, actor=self.actor)
+
+            part_unaligned = self._attach_step(self._make_part("P3"), "p3.step", f"STEP-P3-{self.token}".encode())
+            part_nomodel = self._make_part("P4")
+
+            device_pairs = [
+                (dev_glb["id"], dev_glb["revision_id"]),
+                (dev_noglb["id"], dev_noglb["revision_id"]),
+                (dev_nomodel["id"], dev_nomodel["revision_id"]),
+                (dev_inactive["id"], dev_inactive["revision_id"]),
+                (part_glb["id"], part_glb["revision_id"]),
+                (dev_glb["id"], "rev-missing"),
+                ("comp-missing", "rev-missing"),
+            ]
+            batched_devs = rel.device_models(device_pairs)
+            for pair in device_pairs:
+                self.assertEqual(batched_devs[pair], rel.device_model(*pair), f"device mismatch for {pair}")
+            self.assertIsNotNone(batched_devs[(dev_glb["id"], dev_glb["revision_id"])]["glb"])
+            self.assertEqual(batched_devs[(dev_glb["id"], dev_glb["revision_id"])]["alignment"]["offsetMm"], [1.0, 2.0, 3.0])
+            self.assertIsNone(batched_devs[(dev_noglb["id"], dev_noglb["revision_id"])]["glb"])
+            self.assertIsNone(batched_devs[(dev_nomodel["id"], dev_nomodel["revision_id"])])
+            self.assertIsNone(batched_devs[(dev_inactive["id"], dev_inactive["revision_id"])])
+            self.assertIsNone(batched_devs[(part_glb["id"], part_glb["revision_id"])])
+            self.assertIsNone(batched_devs[(dev_glb["id"], "rev-missing")])
+            self.assertIsNone(batched_devs[("comp-missing", "rev-missing")])
+
+            mpns = [
+                part_glb["mpn"],
+                f"  {part_glb['mpn'].lower()}  ",
+                part_noglb["mpn"],
+                part_unaligned["mpn"],
+                part_nomodel["mpn"],
+                f"MISSING-{self.token}",
+            ]
+            batched_mates = rel.mating_models(mpns)
+            for mpn in mpns:
+                self.assertEqual(batched_mates[mpn], rel.mating_model(mpn), f"mate mismatch for {mpn}")
+            self.assertIsNotNone(batched_mates[part_glb["mpn"]]["glb"])
+            self.assertEqual(batched_mates[part_glb["mpn"]], batched_mates[f"  {part_glb['mpn'].lower()}  "])
+            self.assertIsNone(batched_mates[part_noglb["mpn"]]["glb"])
+            self.assertEqual(batched_mates[part_noglb["mpn"]]["componentId"], part_noglb["id"])
+            self.assertIsNone(batched_mates[part_unaligned["mpn"]])
+            self.assertIsNone(batched_mates[part_nomodel["mpn"]])
+            self.assertIsNone(batched_mates[f"MISSING-{self.token}"])

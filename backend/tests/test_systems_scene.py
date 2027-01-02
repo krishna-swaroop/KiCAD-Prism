@@ -168,18 +168,15 @@ class SystemSceneTests(StoreCase):
             self.assertNotIn(secret, json.dumps(found))
 
     def test_a_harness_connector_is_drawn_by_its_parts_model_once_that_is_aligned(self) -> None:
-        def listed(updated: str | None, glb: dict | None) -> list[dict]:
-            return [{"assetId": "s", "name": "plug.step", "glb": glb,
-                     "alignment": {"offsetMm": [1, 2, 3], "rotationDeg": [0, 0, 0], "scale": 1, "updatedBy": "a", "updatedAt": updated}}]
-
         relations = catalog_service.part_relations
         mating_model = self.mating_model
         drawn = {"key": "b" * 64, "bounds": {"minMm": [0, 0, 0], "maxMm": [1, 1, 1]}}
-        with patch.object(type(catalog_service), "part_relations", relations), patch.object(relations, "_initialize"), patch.object(relations, "_connect"), \
-                patch("app.services.catalog.part_relations_facade.catalog_mates.parts_by_mpn", lambda _conn, _mpns: {"plug-1": {"componentId": "c"}}):
-            with patch.object(relations, "list_models", lambda _id: listed(None, drawn)):
+        aligned_doc = {"componentId": "c", "assetId": "s", "name": "plug.step", "glb": drawn,
+                       "alignment": {"offsetMm": [1, 2, 3], "rotationDeg": [0, 0, 0], "scale": 1, "updatedBy": "a", "updatedAt": "2026-01-01"}}
+        with patch.object(type(catalog_service), "part_relations", relations):
+            with patch.object(relations, "mating_models", lambda mpns: {m: None for m in mpns}):
                 self.assertIsNone(mating_model("PLUG-1", requested_by="a")["model"])
-            with patch.object(relations, "list_models", lambda _id: listed("2026-01-01", drawn)):
+            with patch.object(relations, "mating_models", lambda mpns: {m: aligned_doc if m == "PLUG-1" else None for m in mpns}):
                 found = mating_model("PLUG-1", requested_by="a")
                 self.assertEqual((found["model"]["key"], found["matrixMm"][12:15]), ("b" * 64, [1, 2, 3]))
                 self.assertIsNone(mating_model("OTHER", requested_by="a")["model"])
