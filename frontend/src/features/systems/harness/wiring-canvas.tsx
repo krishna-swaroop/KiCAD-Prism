@@ -12,7 +12,7 @@ import { adds, boxOf } from "../select-box";
 import { useSvgViewport } from "../use-svg-viewport";
 import { ZoomButtons } from "../zoom-buttons";
 import { wiresIn } from "./box-select";
-import { destinations, pinOptions, pinsOf, placeCode, placeName, placeOptions } from "./destinations";
+import { destinations, hasPins, pinOptions, placeCode, placeName, placeOptions } from "./destinations";
 import { CARD, HEAD, PART, ROW, TABLE, curve, path, wiringGeometry, type Card, type Part, type Point, type Port, type WiringGeometry } from "./geometry";
 import { designator, endTitle, holds, leaf, netAt, netsDiffer, pinOf, pinText, pointKey, pointName, refusal, type Refusal, refusalBetween, samePoint, unconnected, WIRE_COLOURS, wiresAt } from "./model";
 import type { Missing } from "./missing";
@@ -60,7 +60,9 @@ type Drag =
 const NONE: string[] = [];
 const stroke = (name: string | undefined) => (name ? WIRE_COLOURS[name.toLowerCase()] ?? name : undefined);
 
-function WirePath({ wire, a, b, strand, selected, faded }: { wire: ViewWire; a: Port; b: Port; /** Set when it runs with others: only its ends are drawn here. */ strand?: Strand; selected: boolean; faded: boolean }) {
+const samePort = (a: Port, b: Port) => a.x === b.x && a.y === b.y && a.dir === b.dir;
+
+const WirePath = memo(function WirePath({ wire, a, b, strand, selected, faded }: { wire: ViewWire; a: Port; b: Port; /** Set when it runs with others: only its ends are drawn here. */ strand?: Strand; selected: boolean; faded: boolean }) {
   const d = strand?.fans ?? path(curve(a, b));
   const colour = stroke(wire.color);
   const shield = wire.core === "S";
@@ -73,18 +75,18 @@ function WirePath({ wire, a, b, strand, selected, faded }: { wire: ViewWire; a: 
       {wire.stripe ? <path d={d} fill="none" stroke={stroke(wire.stripe)} strokeWidth={1.4} strokeDasharray="7 7" /> : null}
     </g>
   );
-}
+}, (p, q) => p.wire === q.wire && samePort(p.a, q.a) && samePort(p.b, q.b) && p.strand === q.strand && p.selected === q.selected && p.faded === q.faded);
 
 /** A wire's number, by its pin and over what passes there. */
-function WireName({ wire, at, faded }: { wire: ViewWire; at: Port; faded: boolean }) {
+const WireName = memo(function WireName({ wire, at, faded }: { wire: ViewWire; at: Port; faded: boolean }) {
   return (
     <text data-item={wire.id} x={at.x + at.dir * 10} y={at.y - 4} textAnchor={at.dir < 0 ? "end" : "start"} fontSize={10} opacity={faded ? 0.15 : 1} paintOrder="stroke" strokeWidth={3} strokeLinejoin="round"
       className="cursor-pointer select-none fill-muted-foreground stroke-background font-mono">{wire.label ? `${wire.designator} ${clip(wire.label, 18)}` : wire.designator}</text>
   );
-}
+}, (p, q) => p.wire === q.wire && samePort(p.at, q.at) && p.faded === q.faded);
 
 /** A group's name on its trunk, which it keeps legible over the wires. */
-function Tag({ id, at, text, selected, faded }: { id: string; at: Point; text: string; selected: boolean; faded: boolean }) {
+const Tag = memo(function Tag({ id, at, text, selected, faded }: { id: string; at: Point; text: string; selected: boolean; faded: boolean }) {
   const w = text.length * 6.2 + 10;
   return (
     <g data-item={id} className="cursor-pointer" opacity={faded ? 0.15 : 1}>
@@ -92,18 +94,24 @@ function Tag({ id, at, text, selected, faded }: { id: string; at: Point; text: s
       <text x={at.x} y={at.y + 3.5} fontSize={10} textAnchor="middle" className="select-none fill-foreground font-mono">{text}</text>
     </g>
   );
-}
+}, (p, q) => p.id === q.id && p.at.x === q.at.x && p.at.y === q.at.y && p.text === q.text && p.selected === q.selected && p.faded === q.faded);
 
 /** The stretch wires run together: a twist, or a cable in its jacket. */
-function TrunkMark({ trunk, trunks, harness, picked, lit, moving }: { trunk: Trunk; trunks: Trunks; harness: ViewHarness; picked: ReadonlySet<string>; lit: ReadonlySet<string> | null; moving: readonly string[] }) {
-  const cable = harness.cables.find((c) => c.id === trunk.id)!;
+const TrunkMark = memo(function TrunkMark({ trunk, cable, wiresById, strands, picked, lit, moving }: {
+  trunk: Trunk; cable: ViewHarness["cables"][number]; wiresById: ReadonlyMap<string, ViewWire>; strands: ReadonlyMap<string, Strand>; picked: ReadonlySet<string>; lit: ReadonlySet<string> | null; moving: ReadonlySet<string>;
+}) {
   const jacket = cable.kind === "cable" || !!cable.shielded;
   const chosen = picked.has(trunk.id);
-  const own = harness.wires.flatMap((w) => { const strand = trunks.strands.get(w.id); return cable.wires.includes(w.id) && strand?.front ? [{ w, strand }] : []; });
+  const own: { w: ViewWire; strand: Strand }[] = [];
+  for (const id of cable.wires) {
+    const w = wiresById.get(id);
+    const strand = strands.get(id);
+    if (w && strand?.front) own.push({ w, strand });
+  }
   const layer = (side: "back" | "front") => own.map(({ w, strand }) => {
     const colour = stroke(w.color);
     return (
-      <g key={w.id} opacity={(lit && !lit.has(w.id)) || moving.includes(w.id) ? 0.2 : 1}>
+      <g key={w.id} opacity={(lit && !lit.has(w.id)) || moving.has(w.id) ? 0.2 : 1}>
         <path d={strand[side]} className={jacket ? "stroke-jacket" : "stroke-background"} strokeWidth={6} />
         <path d={strand[side]} className="stroke-foreground/50" strokeWidth={4.5} />
         <path d={strand[side]} stroke={colour} className={colour ? undefined : "stroke-card"} strokeWidth={3} strokeLinecap="round" />
@@ -129,14 +137,24 @@ function TrunkMark({ trunk, trunks, harness, picked, lit, moving }: { trunk: Tru
       </g>
     </g>
   );
-}
+}, (p, q) => {
+  if (p.cable !== q.cable || p.wiresById !== q.wiresById || p.lit !== q.lit) return false;
+  if (p.trunk.d !== q.trunk.d || p.trunk.width !== q.trunk.width) return false;
+  if (p.picked.has(p.trunk.id) !== q.picked.has(q.trunk.id)) return false;
+  for (const id of p.cable.wires) {
+    if (p.strands.get(id) !== q.strands.get(id)) return false;
+    if (p.picked.has(id) !== q.picked.has(id)) return false;
+    if (p.moving.has(id) !== q.moving.has(id)) return false;
+  }
+  return true;
+});
 
 const clip = (text: string, room: number) => (text.length > room ? `${text.slice(0, room - 1)}…` : text);
 
 /** One cell of a card's connection table. */
-function Cell({ at, name, x, y, w, text, more, open, editable }: { at: string; name: "to" | "cavity"; x: number; y: number; w: number; text: string; more?: boolean; /** Something should be here. */ open?: boolean; editable: boolean }) {
+function Cell({ name, x, y, w, text, more, open, editable }: { name: "to" | "cavity"; x: number; y: number; w: number; text: string; more?: boolean; /** Something should be here. */ open?: boolean; editable: boolean }) {
   return (
-    <g data-cell={editable ? `${at} ${name}` : undefined} className={cn("group/cell", editable && "cursor-pointer")}>
+    <g data-cell={editable ? name : undefined} className={cn("group/cell", editable && "cursor-pointer")}>
       <rect x={x} y={y - 9} width={w} height={18} rx={3} className={cn("fill-background/60", editable ? "stroke-border group-hover/cell:stroke-foreground/50" : "stroke-transparent")} />
       <text x={x + 6} y={y + 4} fontSize={11} className={cn("select-none", open ? "fill-warning-text" : "font-mono", more ? "fill-muted-foreground" : !open && "fill-foreground")}>{shortened(text, Math.floor((w - 18) / 6.6))}</text>
       {editable ? <path d={`M${x + w - 12} ${y - 1.5}l3 3l3 -3`} fill="none" strokeWidth={1.2} className="stroke-muted-foreground" /> : null}
@@ -144,29 +162,17 @@ function Cell({ at, name, x, y, w, text, more, open, editable }: { at: string; n
   );
 }
 
-function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, pending, asked }: {
+const sameCard = (p: Card, q: Card) => p === q || (
+  p.end === q.end && p.x === q.x && p.y === q.y && p.h === q.h && p.side === q.side && p.hidden === q.hidden && p.open === q.open
+  && p.rows.length === q.rows.length && p.rows.every((r, i) => r.y === q.rows[i].y && samePoint(r.point, q.rows[i].point))
+);
+
+const EndCard = memo(function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, pending, asked }: {
   asked: ReadonlySet<string>; card: Card; harness: ViewHarness; selected: boolean; pin: string | null; from: WireEnd | null; moving: string[]; faded: boolean; canEdit: boolean; pending: Pending | null;
 }) {
   const { end, x, y, side } = card;
-  const { wiresByPoint, pinsByKey } = useMemo(() => {
-    const wbp = new Map<string, ViewWire[]>();
-    for (const w of harness.wires) {
-      for (const ep of [w.a, w.b]) {
-        const k = pointKey(ep);
-        let list = wbp.get(k);
-        if (!list) wbp.set(k, (list = []));
-        list.push(w);
-      }
-    }
-    const pbk = new Map<string, ViewHarness["ends"][number]["pins"][number]>();
-    for (const e of harness.ends) {
-      for (const p of e.pins) pbk.set(`${e.id}/${p.number}`, p);
-    }
-    return { wiresByPoint: wbp, pinsByKey: pbk };
-  }, [harness.wires, harness.ends]);
-  const fastPinOf = (point: WireEnd) => (point.cavity ? pinsByKey.get(`${point.at}/${point.cavity}`) : undefined);
   const netOf = (point: WireEnd) => {
-    const known = fastPinOf(point);
+    const known = pinOf(harness, point);
     return known && !unconnected(known.net) ? leaf(known.net) : (end.kind === "patch" ? netAt(harness, point) : null) ?? (known?.name === point.cavity ? undefined : known?.name) ?? point.land ?? "";
   };
   const short = shortenedApart(card.rows.map((r) => netOf(r.point)), 24);
@@ -186,8 +192,8 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
       </g>
       {card.rows.map(({ point, y: at }) => {
         const pk = pointKey(point);
-        const known = fastPinOf(point);
-        const wires = wiresByPoint.get(pk) ?? [];
+        const known = pinOf(harness, point);
+        const wires = wiresAt(harness, point);
         const ok = from !== null && !refusal(harness, from, point, moving);
         const picked = pin === pk;
         const [to, ...others] = destinations(harness, point);
@@ -196,7 +202,7 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
         const open = !wires.length && !place && asked.has(pk);
         const [first, second] = others.length ? [`${others.length + 1} wires`, ""] : [place ? placeCode(harness, place) : open ? "Not wired" : "", pinText(cavity ?? "")];
         return (
-          <g key={pointKey(point)} data-point={pointKey(point)} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>
+          <g key={`${point.at}\0${point.cavity ?? ""}\0${point.land ?? ""}`} data-point={pk} data-at={point.at} data-cavity={point.cavity} data-land={point.land} className="cursor-crosshair" opacity={from && !ok && !samePoint(from, point) ? 0.35 : 1}>
             <title>{[pointName(point), known?.net && spelt(known.net), known?.reserved ? "Reserved" : null].filter(Boolean).join("  ")}</title>
             <rect x={x - (side < 0 ? 12 : 0)} y={at - ROW / 2} width={CARD + 12} height={ROW} className={picked ? "fill-primary/15" : "fill-transparent hover:fill-accent"} />
             <text x={x + TABLE.pin} y={at + 4} fontSize={11} className="select-none fill-foreground font-mono">{pinText(point.cavity ?? "")}</text>
@@ -205,9 +211,9 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
               {short.get(netOf(point))}
             </text>
             {/* A shield's landing and a pin with several wires are changed on the wire. */}
-            <Cell at={pointKey(point)} name="to" x={x + TABLE.to.x} y={at} w={TABLE.to.w} text={first} open={open} more={others.length > 0} editable={canEdit && !others.length && !point.land} />
-            <Cell at={pointKey(point)} name="cavity" x={x + TABLE.cavity.x} y={at} w={TABLE.cavity.w} text={second}
-              editable={canEdit && !others.length && !point.land && !!place && pinsOf(harness, place) !== null} />
+            <Cell name="to" x={x + TABLE.to.x} y={at} w={TABLE.to.w} text={first} open={open} more={others.length > 0} editable={canEdit && !others.length && !point.land} />
+            <Cell name="cavity" x={x + TABLE.cavity.x} y={at} w={TABLE.cavity.w} text={second}
+              editable={canEdit && !others.length && !point.land && !!place && hasPins(harness, place)} />
             <circle cx={side > 0 ? x + CARD : x} cy={at} r={ok ? 6 : 4} strokeWidth={1.5}
               className={cn(ok ? "fill-success stroke-background" : wires.length ? "fill-foreground stroke-background" : "fill-background stroke-muted-foreground")} />
           </g>
@@ -223,12 +229,13 @@ function EndCard({ card, harness, selected, pin, from, moving, faded, canEdit, p
       ) : null}
     </g>
   );
-}
+}, (p, q) => sameCard(p.card, q.card) && p.harness === q.harness && p.selected === q.selected && p.pin === q.pin
+  && p.from === q.from && p.moving === q.moving && p.faded === q.faded && p.canEdit === q.canEdit && p.pending === q.pending && p.asked === q.asked);
 
-function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { part: Part; harness: ViewHarness; selected: boolean; from: WireEnd | null; faded: boolean }) {
+const PartMark = memo(function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { part: Part; harness: ViewHarness; selected: boolean; from: WireEnd | null; faded: boolean }) {
   const target = (point: WireEnd) => from !== null && !refusal(harness, from, point);
   const port = (cavity: string, cx: number) => (
-    <circle data-point={`${node.id}/${cavity}`} cx={cx} cy={y} r={target({ at: node.id, cavity }) ? 6 : 4} strokeWidth={1.5}
+    <circle data-point={`${node.id}/${cavity}`} data-at={node.id} data-cavity={cavity} cx={cx} cy={y} r={target({ at: node.id, cavity }) ? 6 : 4} strokeWidth={1.5}
       className={cn("cursor-crosshair", target({ at: node.id, cavity }) ? "fill-success stroke-background" : "fill-background stroke-foreground")} />
   );
   if (node.kind === "splice") {
@@ -236,7 +243,7 @@ function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { pa
       <g data-item={node.id} data-handle opacity={faded ? 0.15 : 1} className="cursor-grab">
         <text x={x} y={y - 13} fontSize={10} textAnchor="middle" className="select-none fill-foreground font-mono">{node.designator}</text>
         <circle cx={x} cy={y} r={10} className={cn(selected ? "fill-primary/30" : "fill-transparent")} />
-        <circle data-point={`${node.id}/`} cx={x} cy={y} r={target({ at: node.id }) ? 8 : 6} strokeWidth={1.5}
+        <circle data-point={`${node.id}/`} data-at={node.id} cx={x} cy={y} r={target({ at: node.id }) ? 8 : 6} strokeWidth={1.5}
           className={cn("cursor-crosshair", target({ at: node.id }) ? "fill-success stroke-background" : "fill-foreground stroke-background")} />
       </g>
     );
@@ -255,16 +262,19 @@ function PartMark({ part: { node, x, y }, harness, selected, from, faded }: { pa
       {port(node.kind === "diode" ? "k" : "2", l + PART.w)}
     </g>
   );
-}
+}, (p, q) => p.part.node === q.part.node && p.part.x === q.part.x && p.part.y === q.part.y && p.harness === q.harness && p.selected === q.selected && p.from === q.from && p.faded === q.faded);
 
 /** Everything but the wire being drawn, so a drag does not draw it all again. */
 const Drawing = memo(function Drawing({ missing, harness, g, trunks, selected, pin, lit, from, moving, canEdit, pending }: {
   missing: readonly Missing[]; harness: ViewHarness; g: WiringGeometry; trunks: Trunks; selected: string[]; pin: string | null; lit: ReadonlySet<string> | null; from: WireEnd | null; moving: string[];
   canEdit: boolean; pending: Pending | null;
 }) {
-  const picked = new Set(selected);
+  const picked = useMemo(() => new Set(selected), [selected]);
+  const movingSet = useMemo(() => new Set(moving), [moving]);
+  const wiresById = useMemo(() => new Map(harness.wires.map((w) => [w.id, w])), [harness.wires]);
+  const cablesById = useMemo(() => new Map(harness.cables.map((c) => [c.id, c])), [harness.cables]);
   const off = (id: string) => lit !== null && !lit.has(id);
-  const touched = new Set(lit ? harness.wires.filter((w) => lit.has(w.id)).flatMap((w) => [w.a.at, w.b.at]) : []);
+  const touched = useMemo(() => new Set(lit ? harness.wires.filter((w) => lit.has(w.id)).flatMap((w) => [w.a.at, w.b.at]) : []), [lit, harness.wires]);
   const asked = useMemo(() => new Set(missing.flatMap((m) => [pointKey(m.a), pointKey(m.b)])), [missing]);
   return (
     <>
@@ -274,19 +284,22 @@ const Drawing = memo(function Drawing({ missing, harness, g, trunks, selected, p
       })}
       {harness.wires.map((w) => {
         const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
-        return a && b ? <WirePath key={w.id} wire={w} a={a} b={b} strand={trunks.strands.get(w.id)} selected={picked.has(w.id)} faded={off(w.id) || moving.includes(w.id)} /> : null;
+        return a && b ? <WirePath key={w.id} wire={w} a={a} b={b} strand={trunks.strands.get(w.id)} selected={picked.has(w.id)} faded={off(w.id) || movingSet.has(w.id)} /> : null;
       })}
-      {trunks.trunks.map((t) => <TrunkMark key={t.id} trunk={t} trunks={trunks} harness={harness} picked={picked} lit={lit} moving={moving} />)}
+      {trunks.trunks.map((t) => {
+        const cable = cablesById.get(t.id)!;
+        return <TrunkMark key={t.id} trunk={t} cable={cable} wiresById={wiresById} strands={trunks.strands} picked={picked} lit={lit} moving={movingSet} />;
+      })}
       {harness.wires.map((w) => {
         const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
-        return a && b ? <WireName key={w.id} wire={w} at={a.dir ? a : b} faded={off(w.id) || moving.includes(w.id)} /> : null;
+        return a && b ? <WireName key={w.id} wire={w} at={a.dir ? a : b} faded={off(w.id) || movingSet.has(w.id)} /> : null;
       })}
       {trunks.trunks.flatMap((t) => [...t.inner, t]).map(({ id, label }) => {
-        const group = harness.cables.find((c) => c.id === id)!;
+        const group = cablesById.get(id)!;
         return <Tag key={id} id={id} at={label} text={group.designator} selected={picked.has(id)} faded={lit !== null && !group.wires.some((w) => lit.has(w))} />;
       })}
       {g.cards.map((c) => (
-        <EndCard key={c.end.id} asked={asked} card={c} harness={harness} selected={picked.has(c.end.id)} pin={pin} from={from} moving={moving} faded={lit !== null && !touched.has(c.end.id)}
+        <EndCard key={c.end.id} asked={asked} card={c} harness={harness} selected={picked.has(c.end.id)} pin={pin?.startsWith(`${c.end.id}/`) ? pin : null} from={from} moving={moving} faded={lit !== null && !touched.has(c.end.id)}
           canEdit={canEdit} pending={pending?.from.at === c.end.id ? pending : null} />
       ))}
       {g.parts.map((p) => <PartMark key={p.node.id} part={p} harness={harness} selected={picked.has(p.node.id)} from={from} faded={lit !== null && !touched.has(p.node.id)} />)}
@@ -294,11 +307,15 @@ const Drawing = memo(function Drawing({ missing, harness, g, trunks, selected, p
   );
 });
 
-function pointOf(key: string): WireEnd {
-  const [at, cavity] = key.split("/");
-  if (cavity === "backshell" || cavity === "open") return { at, land: cavity };
-  return cavity ? { at, cavity } : { at };
+function pointFromElement(el: Element): WireEnd {
+  const at = el.getAttribute("data-at")!;
+  const land = el.getAttribute("data-land") as WireEnd["land"] | null;
+  const cavity = el.getAttribute("data-cavity");
+  if (land) return { at, land };
+  return cavity !== null ? { at, cavity } : { at };
 }
+
+type RefusedAction = { kind: "wire" } | { kind: "move" } | { kind: "retarget"; wireId: string; side: "a" | "b" };
 
 /** A connector picked for a pin that has no pin of it yet. */
 interface Pending { from: WireEnd; at: string }
@@ -308,13 +325,16 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const { document, harness, missing, selected, pin, lit, canEdit, cancelled, onHold } = props;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [drag, setDrag] = useState<{ value: Drag; epoch: number } | null>(null);
-  const [refused, setRefused] = useState<{ apply: (extra: { shared?: true; note?: string }) => void; from: WireEnd; to: WireEnd; moving: string[]; why: Refusal; left: number; top: number; epoch: number } | null>(null);
+  const [refused, setRefused] = useState<{ action: RefusedAction; from: WireEnd; to: WireEnd; moving: string[]; why: Refusal; left: number; top: number; epoch: number } | null>(null);
   const [cell, setCell] = useState<{ from: WireEnd; name: "to" | "cavity"; epoch: number } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [note, setNote] = useState("");
   const live = drag?.epoch === cancelled ? drag.value : null;
   // An undo, or someone else, may have cleared what was in the way.
-  const blocked = refused?.epoch === cancelled && refusalBetween(harness, refused.from, refused.to, refused.moving)?.message === refused.why.message ? refused : null;
+  const act = refused?.action;
+  const blocked = refused?.epoch === cancelled
+    && (act?.kind !== "retarget" || harness.wires.some((w) => w.id === act.wireId))
+    && refusalBetween(harness, refused.from, refused.to, refused.moving)?.message === refused.why.message ? refused : null;
   const holding = blocked !== null;
   useEffect(() => { onHold(holding); return () => onHold(false); }, [onHold, holding]);
   // It goes with the next press anywhere else.
@@ -329,10 +349,11 @@ export function WiringCanvas(props: WiringCanvasProps) {
     if (live?.kind !== "item" || !live.moved) return document;
     return { ...document, layout: { ...document.layout, [`${harness.id}/${live.id}`]: { ...document.layout?.[`${harness.id}/${live.id}`], ...live.at } } };
   }, [document, harness.id, live]);
-  const g = useMemo(() => wiringGeometry(placed, harness, open, missing), [placed, harness, open, missing]);
+  const base = useMemo(() => wiringGeometry(document, harness, open, missing), [document, harness, open, missing]);
+  const g = useMemo(() => (placed === document ? base : wiringGeometry(placed, harness, open, missing)), [placed, document, harness, open, missing, base]);
   const [kept] = useState<Kept>(() => new Map());
   const trunks = useMemo(() => trunksOf(harness, g.ports, kept), [harness, g, kept]);
-  const settled = useMemo(() => wiringGeometry(document, harness, open, missing).bounds, [document, harness, open, missing]);
+  const settled = base.bounds;
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(settled, {
     fitRequest: props.fitRequest, minZoom: 0.1, maxZoom: 4, fitPadding: 0.95, maxFitZoom: 1.2, ignoreWheelSelector: "[data-overlay]",
     place: `${props.place} wiring`, reveal: { request: props.reveal, at: selected.map((id) => `[data-item="${id}"]`).join() || "none" },
@@ -344,8 +365,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const set = (value: Drag | null) => setDrag(value && { value, epoch: cancelled });
   const target = (event: ReactPointerEvent) => {
     const hit = window.document.elementFromPoint(event.clientX, event.clientY);
-    const key = hit?.closest("[data-point]")?.getAttribute("data-point");
-    return { hit, point: key ? pointOf(key) : null };
+    const pointEl = hit?.closest("[data-point]");
+    return { hit, point: pointEl ? pointFromElement(pointEl) : null };
   };
 
   const down = (event: ReactPointerEvent) => {
@@ -392,7 +413,8 @@ export function WiringCanvas(props: WiringCanvasProps) {
       if (!live.moved && Math.hypot(dx, dy) * camera.zoom < 4) return;
       // A view that still fits itself would jump when the card lands.
       if (!live.moved) setCamera(camera);
-      set({ ...live, moved: true, at: { x: Math.round((live.from.x + dx) / 10) * 10, y: Math.round((live.from.y + dy) / 10) * 10 } });
+      const nextAt = { x: Math.round((live.from.x + dx) / 10) * 10, y: Math.round((live.from.y + dy) / 10) * 10 };
+      if (!live.moved || nextAt.x !== live.at.x || nextAt.y !== live.at.y) set({ ...live, moved: true, at: nextAt });
     } else {
       const { hit, point } = target(event);
       const more = hit?.closest("[data-more]")?.getAttribute("data-more");
@@ -414,7 +436,7 @@ export function WiringCanvas(props: WiringCanvasProps) {
       if (why) {
         setNote("");
         const { from: start, over, moving: wires } = live;
-        setRefused({ apply: (extra) => (wires.length ? props.onMoveWires(start, over, extra) : props.onWire(start, over, extra)), from: start, to: over, moving: wires, why, left: event.clientX - box.left, top: event.clientY - box.top, epoch: cancelled });
+        setRefused({ action: wires.length ? { kind: "move" } : { kind: "wire" }, from: start, to: over, moving: wires, why, left: event.clientX - box.left, top: event.clientY - box.top, epoch: cancelled });
       } else {
         keepOpen(live.from.at, live.over.at);
         if (live.moving.length) props.onMoveWires(live.from, live.over); else props.onWire(live.from, live.over);
@@ -439,7 +461,11 @@ export function WiringCanvas(props: WiringCanvasProps) {
 
   const override = (extra: { shared?: true; note?: string }) => {
     if (!blocked) return;
-    blocked.apply(extra);
+    const { action, from: start, to } = blocked;
+    keepOpen(start.at, to.at);
+    if (action.kind === "move") props.onMoveWires(start, to, extra);
+    else if (action.kind === "retarget") props.onRetarget(action.wireId, action.side, to, extra);
+    else props.onWire(start, to, extra);
     setRefused(null);
   };
 
@@ -448,6 +474,10 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const row = card ? card.rows.findIndex((r) => samePoint(r.point, edited!.from)) : -1;
   const now = edited ? destinations(harness, edited.from)[0] : undefined;
   const place = edited && pending && samePoint(pending.from, edited.from) ? pending.at : now?.to.at;
+  const pickOptions = useMemo(() => {
+    if (!edited) return [];
+    return edited.name === "to" ? placeOptions(harness, edited.from) : place ? pinOptions(harness, edited.from, place) : [];
+  }, [edited, harness, place]);
   const edit = (from: WireEnd | null, name: "to" | "cavity" = "to", at?: string) => {
     setCell(from && { from, name, epoch: cancelled });
     setPending(from && at ? { from, at } : null);
@@ -460,20 +490,20 @@ export function WiringCanvas(props: WiringCanvasProps) {
   const connect = (to: WireEnd, byKey: boolean) => {
     if (!edited || !card || !camera) return;
     const from = edited.from;
-    const apply = (extra?: { shared?: true; note?: string }) => {
-      keepOpen(from.at, to.at);
-      if (now) props.onRetarget(now.wire.id, now.side, to, extra); else props.onWire(from, to, extra);
-    };
     const kept = now && samePoint(now.to, to);
     const why = kept ? null : refusalBetween(harness, from, to, now ? [now.wire.id] : []);
     const next = byKey && !why ? below() : null;
     // Down the column: the next pin most often goes to the same connector.
     edit(next, "cavity", next && !destinations(harness, next).length ? to.at : undefined);
-    if (next && pinsOf(harness, to.at) === null) edit(next);
+    if (next && !hasPins(harness, to.at)) edit(next);
     if (why) {
       setNote("");
-      setRefused({ apply, from, to, moving: now ? [now.wire.id] : [], why, left: (card.x + TABLE.to.x - camera.cx) * camera.zoom + size.w / 2, top: (card.rows[row].y - camera.cy) * camera.zoom + size.h / 2, epoch: cancelled });
-    } else if (!kept) apply();
+      const action: RefusedAction = now ? { kind: "retarget", wireId: now.wire.id, side: now.side } : { kind: "wire" };
+      setRefused({ action, from, to, moving: now ? [now.wire.id] : [], why, left: (card.x + TABLE.to.x - camera.cx) * camera.zoom + size.w / 2, top: (card.rows[row].y - camera.cy) * camera.zoom + size.h / 2, epoch: cancelled });
+    } else if (!kept) {
+      keepOpen(from.at, to.at);
+      if (now) props.onRetarget(now.wire.id, now.side, to); else props.onWire(from, to);
+    }
   };
 
   const box = live?.kind === "box" && live.moved && camera
@@ -496,10 +526,13 @@ export function WiringCanvas(props: WiringCanvasProps) {
     <div ref={host} role="application" aria-label="Wiring" className={cn("relative min-h-0 flex-1 touch-none overflow-hidden bg-background", panning && "cursor-grabbing")}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => set(null)}
       onClick={(event) => {
-        const key = event.currentTarget.contains(event.target as Node) ? (event.target as Element).closest("[data-cell]")?.getAttribute("data-cell")?.split(" ") : null;
-        if (!key) return;
-        const from = pointOf(key[0]);
-        edit(from, key[1] as "to" | "cavity", pending && samePoint(pending.from, from) ? pending.at : undefined);
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        const cellEl = (event.target as Element).closest("[data-cell]");
+        const pointEl = cellEl?.closest("[data-point]");
+        if (!cellEl || !pointEl) return;
+        const from = pointFromElement(pointEl);
+        const name = cellEl.getAttribute("data-cell") as "to" | "cavity";
+        edit(from, name, pending && samePoint(pending.from, from) ? pending.at : undefined);
       }}>
       {viewBox ? (
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
@@ -523,18 +556,18 @@ export function WiringCanvas(props: WiringCanvasProps) {
       ) : null}
       {edited && card && row >= 0 && camera ? (
         <PickList key={`${pointKey(edited.from)} ${edited.name}`} label={`${pointName(edited.from)} ${edited.name === "to" ? "to" : `to ${placeName(harness, place ?? "")} pin`}`}
-          options={edited.name === "to" ? placeOptions(harness, edited.from) : place ? pinOptions(harness, edited.from, place) : []}
+          options={pickOptions}
           value={edited.name === "to" ? place : now && now.to.at === place ? now.to.cavity : undefined}
           clear={now ? `Remove ${now.wire.designator}` : undefined}
           onClear={() => { edit(null); props.onRemove([now!.wire.id]); }} onClose={() => edit(null)}
           onTab={(back) => {
-            if (!back && edited.name === "to" && place && pinsOf(harness, place) !== null) edit(edited.from, "cavity", place);
+            if (!back && edited.name === "to" && place && hasPins(harness, place)) edit(edited.from, "cavity", place);
             else if (back && edited.name === "cavity") edit(edited.from, "to", place);
             else edit(back ? null : below());
           }}
           onPick={(value, byKey) => {
             if (edited.name === "cavity") connect({ at: place!, cavity: value }, byKey);
-            else if (pinsOf(harness, value) === null) connect({ at: value }, byKey);
+            else if (!hasPins(harness, value)) connect({ at: value }, byKey);
             else edit(edited.from, "cavity", value);
           }}>
           <div data-overlay aria-hidden className="pointer-events-none absolute rounded-sm ring-2 ring-primary" style={{

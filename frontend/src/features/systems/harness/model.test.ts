@@ -39,6 +39,9 @@ it("says why a wire cannot finish on a pin, and what would let it", () => {
   expect(refusal(h, cav("c1", "3"), cav("c2", "1"))).toEqual({ message: "C2-1 has W1", fix: "share" });
   expect(refusal(h, cav("c1", "3"), cav("c2", "8"))).toEqual({ message: "C2-8 is reserved", fix: "note" });
   expect(netsDiffer(h, cav("c1", "3"), cav("c2", "4"))).toBe(true);
+  // Moving a wire onto its own far end is refused even when another wire shares that pin.
+  const shared = shown(preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "1"), shared: true }])]));
+  expect(refusal(shared, cav("c1", "1"), cav("c2", "1"), ["w1"])).toEqual({ message: "W1 ends there already" });
 });
 
 it("reads a pin the way people write it", () => {
@@ -77,6 +80,14 @@ it("adds and changes wires from a pasted block, and says which rows it did not u
   const next = after(result.ops);
   expect(lines(next)).toEqual(["w1 c1-1 c2-1", "w2 c1-2 c2-2", "w3 c1-3 c2-3"]);
   expect(next.wires[0]).toMatchObject({ awg: 24, color: "red", stripe: "white" });
+  // A blank line skips its row without shifting later lines onto earlier wires.
+  const three = shown(preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])]));
+  const gapped = pasteRows(three, three.wires, "24\n\t\n26", 0, "size");
+  expect(gapped).toMatchObject({ added: 0, changed: 2, refused: [] });
+  expect(after(gapped.ops, preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])])).wires.map((w) => w.awg)).toEqual([24, undefined, 26]);
+  // Pasting the same pin for both ends of an existing wire is refused.
+  const selfLoop = pasteRows(h, h.wires, "C1-3\tC1-3", 0, "from");
+  expect(selfLoop).toMatchObject({ added: 0, changed: 0, refused: ["Row 1: Same pin"] });
 });
 
 it("lists used pins first, and draws a wire between the facing sides", () => {
@@ -203,6 +214,16 @@ it("gathers runs that do not meet into one trunk, by Merge or by dropping one on
   const trunk = ["bp1-bp2 80", "bp1-c1 60", "bp1-c3 110", "bp2-c2 60", "bp2-c4 110"].sort();
   expect(tree(shaped((d) => d.merge(["b1", "b2"]), two))).toEqual(trunk);
   expect(tree(shaped((d) => d.connect({ bundle: "b2", at: { x: 200, y: 200 } }, { bundle: "b1", at: { x: 200, y: 0 } }), two))).toEqual(trunk);
+  // Short bundles (< 2.5 mm) keep their known lengths when merged or gathered.
+  const tiny = preview(BASE, [
+    link("l2", "a", "c"), link("l3", "d", "e"), { op: "set-harness", id: "h1", links: ["l1", "l3"] },
+    add("bundles", [{ id: "b1", a: "c1", b: "c2", lengthMm: 1 }, { id: "b2", a: "c4", b: "c3", lengthMm: 2 }]),
+    { op: "set-layout", items: { "h1/c1": { lx: 0, ly: 0 }, "h1/c2": { lx: 400, ly: 0 }, "h1/c3": { lx: 0, ly: 200 }, "h1/c4": { lx: 400, ly: 200 } } },
+  ]);
+  expect(tree(shaped((d) => d.merge(["b1", "b2"]), tiny))).toEqual(["bp1-bp2 0", "bp1-c1 0.5", "bp1-c3 1", "bp2-c2 0.5", "bp2-c4 1"].sort());
+  const shortPair = preview(FOUR, [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b4"], set: { lengthMm: 1 } }, { op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b5"], set: { lengthMm: 2 } }]);
+  const shortMerged = shown(shaped((d) => d.merge(["b4", "b5"]), shortPair));
+  expect(shortMerged.bundles.every((b) => b.lengthMm !== undefined)).toBe(true);
 });
 
 it.each<[string, Edit]>([

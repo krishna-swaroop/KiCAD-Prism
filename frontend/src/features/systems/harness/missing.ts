@@ -1,7 +1,6 @@
 /** The wires the links of a harness ask for that are not there. */
 import { type Op, type SystemDocument, type ViewHarness, type WireEnd } from "../api";
-import { preview } from "../working-copy";
-import { wireOps, type LinkPins } from "./route";
+import { wirePinOps, type LinkPins } from "./route";
 import { endsOf } from "./stretches";
 import type { Run } from "./system-wiring-geometry";
 
@@ -19,13 +18,5 @@ export function missingIn(document: SystemDocument, harness: ViewHarness, runs: 
 
 /** Makes these wires one after the other, so that each takes the next number. */
 export function wireEach(document: SystemDocument, pins: LinkPins, wanted: readonly { link: string; pin: string }[], harness?: string): { ops: Op[]; refused: string[] } {
-  const [ops, refused]: [Op[], string[]] = [[], []];
-  let after = document;
-  for (const { link, pin } of wanted) {
-    const made = wireOps(after, pins, [link], { harness, pin });
-    ops.push(...made.ops);
-    refused.push(...made.refused);
-    after = preview(after, made.ops);
-  }
-  return { ops, refused };
+  return wirePinOps(document, pins, wanted, harness);
 }

@@ -17,6 +17,14 @@ export function placeName(h: ViewHarness, id: string): string {
 /** The same in a cell: a connector's own name, without its board. */
 export const placeCode = (h: ViewHarness, id: string): string => [designator(id), endOf(h, id)?.conn?.split(" ").at(-1)].filter(Boolean).join(" ");
 
+/** Whether a place has named pins rather than a single landing. */
+export function hasPins(h: ViewHarness, id: string): boolean {
+  const end = endOf(h, id);
+  if (end) return end.kind !== "terminal" && end.kind !== "lead";
+  const node = nodeOf(h, id);
+  return !!(node && SIDES[node.kind]);
+}
+
 /** What can be said of a place's pins; null where a wire just ends. */
 export function pinsOf(h: ViewHarness, id: string): string[] | null {
   const end = endOf(h, id);
@@ -53,7 +61,7 @@ export function placeOptions(h: ViewHarness, from: WireEnd): Option[] {
   const all = [
     ...h.ends.map((e) => ({ value: e.id, code: placeName(h, e.id), label: endTitle(e) })),
     ...h.nodes.filter((n) => n.kind !== "branch").map((n) => ({ value: n.id, code: designator(n.id), label: n.label ?? n.value ?? NODE_NAMES[n.kind] })),
-  ].filter((o) => pinsOf(h, o.value) !== null || o.value !== from.at);
+  ].filter((o) => hasPins(h, o.value) || o.value !== from.at);
   return all.sort((p, q) => rank(p.value) - rank(q.value));
 }
 
@@ -70,10 +78,14 @@ export function pinOptions(h: ViewHarness, from: WireEnd, at: string): Option[] 
     const point = { at, cavity };
     if (samePoint(point, from)) return [];
     const pin = pinOf(h, point);
-    const wires = own.has(pointKey(point)) ? [] : wiresAt(h, point);
-    const name = pin && !unconnected(pin.net) ? leaf(pin.net) : pin?.name ?? "";
-    const same = !!net && netAt(h, point)?.toLowerCase() === net;
-    const rank = pin?.reserved ? 4 : wires.length ? 3 : meant.has(pointKey(point)) ? 0 : same ? 1 : 2;
+    const pk = pointKey(point);
+    const allWires = wiresAt(h, point);
+    const wires = own.has(pk) ? [] : allWires;
+    const pinNet = pin && !unconnected(pin.net) ? leaf(pin.net) : null;
+    const name = pinNet ?? pin?.name ?? "";
+    const pointNet = pinNet ?? allWires.find((w) => w.signal)?.signal ?? null;
+    const same = !!net && pointNet?.toLowerCase() === net;
+    const rank = pin?.reserved ? 4 : wires.length ? 3 : meant.has(pk) ? 0 : same ? 1 : 2;
     const detail = pin?.reserved ? "Reserved" : wires.length ? wires.map((w) => w.designator).join(", ") : undefined;
     return [{ rank, option: { value: cavity, code: pinText(cavity), label: name, ...(detail ? { detail, held: true } : {}) } }];
   }).sort((p, q) => p.rank - q.rank).map((o) => o.option);

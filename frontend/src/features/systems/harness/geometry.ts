@@ -21,11 +21,8 @@ export interface Part { node: ViewNode; x: number; y: number }
 export interface WiringGeometry { cards: Card[]; parts: Part[]; ports: Map<string, Port>; bounds: { x: number; y: number; w: number; h: number } }
 
 /** The pins a card lists: those wired, asked for or proposed, or all when it is open or has none. */
-function rowsOf(h: ViewHarness, end: ViewEnd, open: boolean, missing: readonly Missing[]): { points: WireEnd[]; hidden: number } {
-  const lands = h.wires.flatMap((w) => [w.a, w.b]).filter((e) => e.at === end.id && e.land);
-  const extra = [...new Map(lands.map((e) => [pointKey(e), e])).values()];
+function rowsOf(end: ViewEnd, open: boolean, proposed: ReadonlySet<string>, extra: readonly WireEnd[]): { points: WireEnd[]; hidden: number } {
   if (end.kind === "terminal" || end.kind === "lead") return { points: [{ at: end.id }], hidden: 0 };
-  const proposed = new Set([...h.proposed, ...missing].flatMap((p) => [pointKey(p.a), pointKey(p.b)]));
   const all = end.pins.map((p) => ({ at: end.id, cavity: p.number }));
   const used = all.filter((e, i) => end.pins[i].wires.length > 0 || proposed.has(pointKey(e)));
   const shown = open || !used.length ? all : used;
@@ -48,9 +45,51 @@ function columns(document: SystemDocument, h: ViewHarness): Map<string, number> 
 export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: ReadonlySet<string>, missing: readonly Missing[] = []): WiringGeometry {
   const column = columns(document, h);
   const middle = COLUMN;
+  const proposed = new Set<string>();
+  for (const p of h.proposed) { proposed.add(pointKey(p.a)); proposed.add(pointKey(p.b)); }
+  for (const m of missing) { proposed.add(pointKey(m.a)); proposed.add(pointKey(m.b)); }
+  const landsByEnd = new Map<string, Map<string, WireEnd>>();
+  const farByAt = new Map<string, string[]>();
+  const nearByNode = new Map<string, WireEnd[]>();
+  const pushFar = (at: string, other: string) => {
+    let list = farByAt.get(at);
+    if (!list) farByAt.set(at, (list = []));
+    list.push(other);
+  };
+  for (const w of h.wires) {
+    const { a, b } = w;
+    if (a.land) {
+      let map = landsByEnd.get(a.at);
+      if (!map) landsByEnd.set(a.at, (map = new Map()));
+      map.set(pointKey(a), a);
+    }
+    if (b.land) {
+      let map = landsByEnd.get(b.at);
+      if (!map) landsByEnd.set(b.at, (map = new Map()));
+      map.set(pointKey(b), b);
+    }
+    pushFar(a.at, b.at);
+    if (b.at !== a.at) pushFar(b.at, a.at);
+    let na = nearByNode.get(a.at);
+    if (!na) nearByNode.set(a.at, (na = []));
+    na.push(b);
+    if (b.at !== a.at) {
+      let nb = nearByNode.get(b.at);
+      if (!nb) nearByNode.set(b.at, (nb = []));
+      nb.push(a);
+    }
+  }
+  for (const p of h.proposed) {
+    const { a, b } = p;
+    pushFar(a.at, b.at);
+    if (b.at !== a.at) pushFar(b.at, a.at);
+  }
+
   const heights = [0, 0, 0];
   const cards = h.ends.map((end): Card => {
-    const { points, hidden } = rowsOf(h, end, open.has(end.id), missing);
+    const landMap = landsByEnd.get(end.id);
+    const extra = landMap ? [...landMap.values()] : [];
+    const { points, hidden } = rowsOf(end, open.has(end.id), proposed, extra);
     const height = HEAD + points.length * ROW + (hidden ? ROW : 0) + 6;
     const c = column.get(end.id)!;
     const own = document.layout?.[`${h.id}/${end.id}`];
@@ -61,36 +100,60 @@ export function wiringGeometry(document: SystemDocument, h: ViewHarness, open: R
     return { end, x, y, h: height, side: 1, hidden, open: open.has(end.id), rows: points.map((point, i) => ({ point, y: y + HEAD + ROW * (i + 0.5) })) };
   });
   const centre = new Map(cards.map((c) => [c.end.id, c.x + CARD / 2]));
-  const pairs = [...h.wires, ...h.proposed];
   for (const card of cards) {
-    const far = pairs.flatMap((w) => (w.a.at === card.end.id ? [w.b.at] : w.b.at === card.end.id ? [w.a.at] : [])).flatMap((id) => centre.get(id) ?? []);
-    const mine = centre.get(card.end.id)!;
-    if (far.length) card.side = far.reduce((a, b) => a + b, 0) / far.length >= mine ? 1 : -1;
-    else card.side = column.get(card.end.id) === 2 ? -1 : 1;
+    const endId = card.end.id;
+    const farIds = farByAt.get(endId);
+    let sum = 0;
+    let count = 0;
+    if (farIds) {
+      for (const id of farIds) {
+        const cx = centre.get(id);
+        if (cx !== undefined) { sum += cx; count += 1; }
+      }
+    }
+    const mine = centre.get(endId)!;
+    if (count) card.side = sum / count >= mine ? 1 : -1;
+    else card.side = column.get(endId) === 2 ? -1 : 1;
   }
   const ports = new Map<string, Port>();
   for (const c of cards) for (const r of c.rows) ports.set(pointKey(r.point), { x: c.side > 0 ? c.x + CARD : c.x, y: r.y, dir: c.side });
 
   let spare = Math.max(...heights, 0);
-  const parts = h.nodes.filter((n) => n.kind !== "branch").map((node): Part => {
+  const parts: Part[] = [];
+  for (const node of h.nodes) {
+    if (node.kind === "branch") continue;
     const own = document.layout?.[`${h.id}/${node.id}`];
-    const near = h.wires.flatMap((w) => (w.a.at === node.id ? [w.b] : w.b.at === node.id ? [w.a] : [])).flatMap((e) => ports.get(pointKey(e)) ?? []);
-    const mean = (pick: (p: Port) => number) => near.reduce((sum, p) => sum + pick(p), 0) / near.length;
-    const x = own?.x ?? (near.length > 1 ? mean((p) => p.x) : CARD + middle / 2);
-    const y = own?.y ?? (near.length ? mean((p) => p.y) : (spare += ROW * 2) - ROW * 2);
+    const nearEnds = nearByNode.get(node.id);
+    let sumX = 0, sumY = 0, count = 0;
+    if (nearEnds) {
+      for (const e of nearEnds) {
+        const p = ports.get(pointKey(e));
+        if (p) { sumX += p.x; sumY += p.y; count += 1; }
+      }
+    }
+    const x = own?.x ?? (count > 1 ? sumX / count : CARD + middle / 2);
+    const y = own?.y ?? (count ? sumY / count : (spare += ROW * 2) - ROW * 2);
     const sides = SIDES[node.kind];
     if (sides) {
       ports.set(`${node.id}/${sides[0]}`, { x: x - PART.w / 2, y, dir: -1 });
       ports.set(`${node.id}/${sides[1]}`, { x: x + PART.w / 2, y, dir: 1 });
     } else ports.set(`${node.id}/`, { x, y, dir: 0 });
-    return { node, x, y };
-  });
-  const boxes = [
-    ...cards.map((c) => [c.x, c.y, c.x + CARD, c.y + c.h]), ...parts.map((p) => [p.x - PART.w, p.y - PART.h, p.x + PART.w, p.y + PART.h]),
-  ];
-  const least = (i: number) => Math.min(...boxes.map((b) => b[i]), Infinity);
-  const most = (i: number) => Math.max(...boxes.map((b) => b[i]), -Infinity);
-  const bounds = boxes.length ? { x: least(0) - 30, y: least(1) - 30, w: most(2) - least(0) + 60, h: most(3) - least(1) + 60 } : { x: 0, y: 0, w: 800, h: 500 };
+    parts.push({ node, x, y });
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const c of cards) {
+    if (c.x < minX) minX = c.x;
+    if (c.y < minY) minY = c.y;
+    if (c.x + CARD > maxX) maxX = c.x + CARD;
+    if (c.y + c.h > maxY) maxY = c.y + c.h;
+  }
+  for (const p of parts) {
+    if (p.x - PART.w < minX) minX = p.x - PART.w;
+    if (p.y - PART.h < minY) minY = p.y - PART.h;
+    if (p.x + PART.w > maxX) maxX = p.x + PART.w;
+    if (p.y + PART.h > maxY) maxY = p.y + PART.h;
+  }
+  const bounds = cards.length + parts.length ? { x: minX - 30, y: minY - 30, w: maxX - minX + 60, h: maxY - minY + 60 } : { x: 0, y: 0, w: 800, h: 500 };
   return { cards, parts, ports, bounds };
 }
 

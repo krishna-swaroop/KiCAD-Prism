@@ -21,12 +21,15 @@ const MOST_NOTE = 2000;
 const MOST_CAPTION = 120;
 
 /** What is being written: the one it was when its dialog opened, or nothing yet. */
-type Editing = { list: "notes"; was?: HarnessNote } | { list: "pictures"; was?: HarnessPicture } | null;
+type Editing = { list: "notes"; was?: HarnessNote; index?: number } | { list: "pictures"; was?: HarnessPicture; index?: number } | null;
 
 /** `list` with `item` where `was` is now, or at its end; null when someone else has changed or deleted that one. */
-function put<T>(list: readonly T[], was: T | undefined, item: T): T[] | null {
+function put<T>(list: readonly T[], was: T | undefined, item: T, index?: number): T[] | null {
   if (!was) return [...list, item];
-  const at = list.findIndex((x) => JSON.stringify(x) === JSON.stringify(was));
+  const serial = JSON.stringify(was);
+  const at = index !== undefined && index < list.length && JSON.stringify(list[index]) === serial
+    ? index
+    : list.findIndex((x) => JSON.stringify(x) === serial);
   return at < 0 ? null : [...list.slice(0, at), item, ...list.slice(at + 1)];
 }
 /** What scrolls in a dialog taller than the window, with room for its focus rings. */
@@ -72,7 +75,7 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onShow }: {
               <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full border border-foreground/60 text-xs font-semibold tabular-nums">{at + 1}</span>
               <NoteText text={note.text} />
               <span className="flex max-w-[40%] flex-wrap justify-end gap-1 py-1">{about(note.at)}</span>
-              {menu(["Move up", "Move down"], notes, at, `Note ${at + 1}`, () => setEditing({ list: "notes", was: note }), (next) => save({ notes: next }))}
+              {menu(["Move up", "Move down"], notes, at, `Note ${at + 1}`, () => setEditing({ list: "notes", was: note, index: at }), (next) => save({ notes: next }))}
             </li>
           ))}
         </ol>
@@ -88,7 +91,7 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onShow }: {
               <div className="flex items-center gap-2 border-t py-1.5 pl-3 pr-1.5 text-sm">
                 <span className="min-w-0 flex-1 truncate" title={picture.caption}>{picture.caption}</span>
                 {about(picture.at)}
-                {menu(["Move earlier", "Move later"], pictures, at, `Picture ${at + 1}`, () => setEditing({ list: "pictures", was: picture }), (next) => save({ pictures: next }))}
+                {menu(["Move earlier", "Move later"], pictures, at, `Picture ${at + 1}`, () => setEditing({ list: "pictures", was: picture, index: at }), (next) => save({ pictures: next }))}
               </div>
             </li>
           ))}
@@ -102,8 +105,8 @@ export function NotesTab({ systemId, harness, canEdit, onApply, onShow }: {
           </DialogContent>
         </Dialog>
       ) : null}
-      {editing?.list === "notes" ? <NoteDialog harness={harness} note={editing.was} onClose={() => setEditing(null)} onSave={(note) => { const next = put(notes, editing.was, note); if (next) save({ notes: next }); return !!next; }} /> : null}
-      {editing?.list === "pictures" ? <PictureDialog systemId={systemId} harness={harness} picture={editing.was} onClose={() => setEditing(null)} onSave={(picture) => { const next = put(pictures, editing.was, picture); if (next) save({ pictures: next }); return !!next; }} /> : null}
+      {editing?.list === "notes" ? <NoteDialog harness={harness} note={editing.was} onClose={() => setEditing(null)} onSave={(note) => { const next = put(notes, editing.was, note, editing.index); if (next) save({ notes: next }); return !!next; }} /> : null}
+      {editing?.list === "pictures" ? <PictureDialog systemId={systemId} harness={harness} picture={editing.was} onClose={() => setEditing(null)} onSave={(picture) => { const next = put(pictures, editing.was, picture, editing.index); if (next) save({ pictures: next }); return !!next; }} /> : null}
     </div>
   );
 }

@@ -39,12 +39,48 @@ export function linkPins(view: Pick<SystemView, "connections">): Map<string, Lin
 export const unreadLinks = (view: Pick<SystemView, "connections" | "status">): Set<string> => (
   new Set(view.connections.filter((c) => !c.pins.length && (view.status === "pending" || c.status === "pending")).map((c) => c.id)));
 
+// Indexed by immutable array identity; any edit produces a new array.
+const harnessIndex = new WeakMap<readonly DocumentHarness[], { byId: Map<string, DocumentHarness>; byStretch: Map<string, string> }>();
+function harnessesOf(document: SystemDocument) {
+  const list = document.harnesses;
+  if (!list) return null;
+  let index = harnessIndex.get(list);
+  if (!index) {
+    const byId = new Map<string, DocumentHarness>();
+    const byStretch = new Map<string, string>();
+    for (const h of list) {
+      if (!byId.has(h.id)) byId.set(h.id, h);
+      for (const s of h.links) {
+        const k = stretchKey(s);
+        if (!byStretch.has(k)) byStretch.set(k, h.id);
+      }
+    }
+    index = { byId, byStretch };
+    harnessIndex.set(list, index);
+  }
+  return index;
+}
+
+const patchIndex = new WeakMap<readonly DocumentPatch[], Map<string, DocumentPatch>>();
+function patchOf(document: SystemDocument, id: string): DocumentPatch | undefined {
+  const list = document.patches;
+  if (!list) return undefined;
+  let map = patchIndex.get(list);
+  if (!map) {
+    map = new Map();
+    for (const p of list) if (!map.has(p.id)) map.set(p.id, p);
+    patchIndex.set(list, map);
+  }
+  return map.get(id);
+}
+
 /** The link's stretches in order, each with the harness that carries it. */
 export function legsOf(document: SystemDocument, link: Pick<DocumentConnection, "id" | "through">): Leg[] {
   const way = [undefined, ...(link.through ?? []).map((t) => t.patch), undefined];
+  const byStretch = harnessesOf(document)?.byStretch;
   return way.slice(1).map((to, i) => {
     const s = stretch(link.id, way[i], to);
-    return { stretch: s, harness: document.harnesses?.find((h) => h.links.some((x) => sameStretch(x, s)))?.id ?? null };
+    return { stretch: s, harness: byStretch?.get(stretchKey(s)) ?? null };
   });
 }
 
@@ -54,7 +90,12 @@ function joinsOf(h: DocumentHarness) {
   let find = joins.get(h);
   if (!find) {
     const up = new Map<string, string>();
-    const root = (x: string): string => { let at = x; for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p; return at; };
+    const root = (x: string): string => {
+      let at = x;
+      for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p;
+      for (let cur = x, p = up.get(cur); p !== undefined && p !== at; cur = p, p = up.get(cur)) up.set(cur, at);
+      return at;
+    };
     const join = (x: string, y: string) => { const [a, b] = [root(x), root(y)]; if (a !== b) up.set(a, b); };
     // A splice is one point and a fuse joins its sides; a resistor or diode is not a joint.
     for (const w of h.wires ?? []) join(pointAt(w.a), pointAt(w.b));
@@ -64,10 +105,26 @@ function joinsOf(h: DocumentHarness) {
   return find;
 }
 
+const directWires = new WeakMap<DocumentHarness, Map<string, Wire>>();
+function directOf(h: DocumentHarness): Map<string, Wire> {
+  let map = directWires.get(h);
+  if (!map) {
+    map = new Map();
+    for (const w of h.wires ?? []) {
+      const a = pointAt(w.a);
+      const b = pointAt(w.b);
+      map.set(`${a} ${b}`, w);
+      if (w.a.at !== w.b.at) map.set(`${b} ${a}`, w);
+    }
+    directWires.set(h, map);
+  }
+  return map;
+}
+
 const seats = new WeakMap<DocumentPatch, Map<string, string>>();
 /** The patch pin a pin of a link is on. */
 function seatOf(document: SystemDocument, patch: string, link: string, pin: string): string | null {
-  const p = document.patches?.find((x) => x.id === patch);
+  const p = patchOf(document, patch);
   if (!p) return null;
   let seat = seats.get(p);
   if (!seat) seats.set(p, seat = new Map(Object.entries(p.pins ?? {}).flatMap(([number, on]) => on.map((x) => [`${x.link}/${x.pin}`, number]))));
@@ -77,21 +134,15 @@ function seatOf(document: SystemDocument, patch: string, link: string, pin: stri
 /** The wires a leg asks for, and which there are. */
 export function strandsOf(document: SystemDocument, leg: Leg, pins: LinkPin[]): Strand[] {
   const { stretch: s } = leg;
-  const h = document.harnesses?.find((x) => x.id === leg.harness);
+  const h = leg.harness ? harnessesOf(document)?.byId.get(leg.harness) : undefined;
   const [ea, eb] = h ? endsOf(document, { ends: h.ends ?? [] }, s) : [];
   const joined = h && joinsOf(h);
-  const direct = new Map<string, Wire>();
-  if (ea && eb) {
-    for (const w of h!.wires ?? []) {
-      if (w.a.at === ea.id && w.b.at === eb.id) direct.set(`${pointAt(w.a)} ${pointAt(w.b)}`, w);
-      else if (w.a.at === eb.id && w.b.at === ea.id) direct.set(`${pointAt(w.b)} ${pointAt(w.a)}`, w);
-    }
-  }
+  const direct = h && ea && eb ? directOf(h) : null;
   return pins.map((p) => {
     const a = s.from === undefined ? p.a : seatOf(document, s.from, s.link, p.a);
     const b = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
     const [x, y] = [`${ea?.id}/${a}`, `${eb?.id}/${b}`];
-    return { a, b, net: p.net, ends: p.ends, wire: direct.get(`${x} ${y}`), done: !!joined && !!ea && !!eb && a !== null && b !== null && joined(x) === joined(y) };
+    return { a, b, net: p.net, ends: p.ends, wire: direct?.get(`${x} ${y}`), done: !!joined && !!ea && !!eb && a !== null && b !== null && joined(x) === joined(y) };
   });
 }
 
@@ -358,36 +409,122 @@ export const takeOut = (document: SystemDocument, pins: LinkPin[], id: string) =
 /** Straight from end to end, in the harness that has its first stretch. */
 export const direct = (document: SystemDocument, pins: LinkPin[], id: string) => reroute(document, pins, id, [], [legsOf(document, linkOf(document, id)!)[0].harness]);
 
+/** Claims and existing pins for just the harnesses being wired. */
+function harnessClaims(document: SystemDocument, pins: LinkPins, harnesses: Iterable<DocumentHarness>) {
+  const claims = new Map<string, number>();
+  const taken = new Map<string, string>();
+  for (const h of harnesses) {
+    for (const w of h.wires ?? []) for (const e of [w.a, w.b]) if (e.cavity) taken.set(`${h.id}/${pointAt(e)}`, w.id);
+    // How many links put something on a pin of a harness: only then is it meant to be shared.
+    for (const s of h.links) {
+      const linkPinsList = pins.get(s.link);
+      if (!linkPinsList || !linkOf(document, s.link)) continue;
+      const [ea, eb] = endsOf(document, { ends: h.ends ?? [] }, s);
+      for (const p of linkPinsList) {
+        const a = s.from === undefined ? p.a : seatOf(document, s.from, s.link, p.a);
+        const b = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
+        if (ea && a) { const k = `${h.id}/${ea.id}/${a}`; claims.set(k, (claims.get(k) ?? 0) + 1); }
+        if (eb && b) { const k = `${h.id}/${eb.id}/${b}`; claims.set(k, (claims.get(k) ?? 0) + 1); }
+      }
+    }
+  }
+  return { claims, taken };
+}
+
 /** Makes the wires these links are missing, in one harness or all that carry them. `refused` says what was in the way. */
 export function wireOps(document: SystemDocument, pins: LinkPins, links: string[], only?: { harness?: string; pin?: string }): { ops: Op[]; refused: string[] } {
-  const wanted = new Map<string, { a: WireEnd; b: WireEnd }[]>();
+  const wanted = new Map<string, { a: WireEnd; b: WireEnd; shared?: true }[]>();
   const refused: string[] = [];
-  // How many links put something on a pin of a harness: only then is it meant to be shared.
-  const claims = new Map<string, number>();
-  const legs = [...pins.keys()].flatMap((id) => {
+  const linkSet = new Set(links);
+  const byId = harnessesOf(document)?.byId;
+  const targets: { id: string; leg: Leg; h: DocumentHarness; linkPins: LinkPin[] }[] = [];
+  const touched = new Set<DocumentHarness>();
+  for (const [id, linkPins] of pins) {
+    if (!linkSet.has(id)) continue;
     const link = linkOf(document, id);
-    return link ? legsOf(document, link).filter((l) => l.harness).map((leg) => ({ id, leg, strands: strandsOf(document, leg, pins.get(id)!) })) : [];
-  }).map((x) => {
-    const h = document.harnesses!.find((y) => y.id === x.leg.harness)!;
-    const [ea, eb] = endsOf(document, { ends: h.ends ?? [] }, x.leg.stretch);
-    const at = (e: HarnessEnd | undefined, pin: string | null) => (e && pin ? { at: e.id, cavity: pin } : null);
-    const spots = x.strands.map((s) => [at(ea, s.a), at(eb, s.b)] as const);
-    for (const e of spots.flat()) if (e) claims.set(`${h.id}/${pointAt(e)}`, (claims.get(`${h.id}/${pointAt(e)}`) ?? 0) + 1);
-    return { ...x, h, spots };
-  });
-  const taken = new Map<string, string>();
-  for (const h of new Set(legs.map((l) => l.h))) for (const w of h.wires ?? []) for (const e of [w.a, w.b]) if (e.cavity) taken.set(`${h.id}/${pointAt(e)}`, w.id);
-  for (const { id, h, strands, spots } of legs) {
-    if (!links.includes(id) || (only?.harness && only.harness !== h.id)) continue;
-    strands.forEach((s, i) => {
-      const [a, b] = spots[i];
-      if (s.done || !a || !b || (only?.pin && only.pin !== pins.get(id)![i].a)) return;
-      const [x, y] = [`${h.id}/${pointAt(a)}`, `${h.id}/${pointAt(b)}`];
-      const blocked = [x, y].find((k) => taken.has(k) && claims.get(k)! < 2);
-      if (blocked) { refused.push(`${blocked.split("/").slice(1).join("-").toUpperCase()} has ${designator(taken.get(blocked)!)}`); return; }
-      wanted.set(h.id, [...(wanted.get(h.id) ?? []), { a, b, ...(taken.has(x) || taken.has(y) ? { shared: true } : {}) }]);
-      for (const k of [x, y]) if (!taken.has(k)) taken.set(k, "new");
-    });
+    if (!link) continue;
+    for (const leg of legsOf(document, link)) {
+      if (!leg.harness || (only?.harness && only.harness !== leg.harness)) continue;
+      const h = byId?.get(leg.harness);
+      if (!h) continue;
+      touched.add(h);
+      targets.push({ id, leg, h, linkPins });
+    }
+  }
+  const { claims, taken } = harnessClaims(document, pins, touched);
+  for (const { leg, h, linkPins } of targets) {
+    const [ea, eb] = endsOf(document, { ends: h.ends ?? [] }, leg.stretch);
+    if (!ea || !eb) continue;
+    const joined = joinsOf(h);
+    const s = leg.stretch;
+    for (const p of linkPins) {
+      if (only?.pin && only.pin !== p.a) continue;
+      const aPin = s.from === undefined ? p.a : seatOf(document, s.from, s.link, p.a);
+      const bPin = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
+      if (!aPin || !bPin) continue;
+      const [pa, pb] = [`${ea.id}/${aPin}`, `${eb.id}/${bPin}`];
+      if (joined(pa) === joined(pb)) continue;
+      const [x, y] = [`${h.id}/${pa}`, `${h.id}/${pb}`];
+      const blocked = [x, y].find((k) => taken.has(k) && (claims.get(k) ?? 0) < 2);
+      if (blocked) { refused.push(`${blocked.split("/").slice(1).join("-").toUpperCase()} has ${designator(taken.get(blocked)!)}`); continue; }
+      let list = wanted.get(h.id);
+      if (!list) wanted.set(h.id, (list = []));
+      list.push({ a: { at: ea.id, cavity: aPin }, b: { at: eb.id, cavity: bPin }, ...(taken.has(x) || taken.has(y) ? { shared: true } : {}) });
+      if (!taken.has(x)) taken.set(x, "new");
+      if (!taken.has(y)) taken.set(y, "new");
+    }
+  }
+  return { ops: [...wanted].map(([h, wires]) => items(h, "wires", wires)), refused };
+}
+
+/** Makes just these `(link, pin)` wires in one batch, preserving their order and checking shared pins against the whole harness. */
+export function wirePinOps(document: SystemDocument, pins: LinkPins, list: readonly { link: string; pin: string }[], harness?: string): { ops: Op[]; refused: string[] } {
+  const wanted = new Map<string, { a: WireEnd; b: WireEnd; shared?: true }[]>();
+  const refused: string[] = [];
+  const byId = harnessesOf(document)?.byId;
+  const legsByLink = new Map<string, { leg: Leg; h: DocumentHarness; ea: HarnessEnd; eb: HarnessEnd; pinMap: Map<string, LinkPin> }[]>();
+  const touched = new Set<DocumentHarness>();
+  for (const { link: id } of list) {
+    if (legsByLink.has(id)) continue;
+    const linkPins = pins.get(id);
+    const link = linkPins ? linkOf(document, id) : undefined;
+    if (!link || !linkPins) { legsByLink.set(id, []); continue; }
+    const pinMap = new Map(linkPins.map((p) => [p.a, p]));
+    const entries: { leg: Leg; h: DocumentHarness; ea: HarnessEnd; eb: HarnessEnd; pinMap: Map<string, LinkPin> }[] = [];
+    for (const leg of legsOf(document, link)) {
+      if (!leg.harness || (harness && harness !== leg.harness)) continue;
+      const h = byId?.get(leg.harness);
+      if (!h) continue;
+      const [ea, eb] = endsOf(document, { ends: h.ends ?? [] }, leg.stretch);
+      if (!ea || !eb) continue;
+      touched.add(h);
+      entries.push({ leg, h, ea, eb, pinMap });
+    }
+    legsByLink.set(id, entries);
+  }
+  const { claims, taken } = harnessClaims(document, pins, touched);
+  const doneKeys = new Set<string>();
+  for (const { link: id, pin } of list) {
+    for (const { leg, h, ea, eb, pinMap } of legsByLink.get(id) ?? []) {
+      const p = pinMap.get(pin);
+      if (!p) continue;
+      const s = leg.stretch;
+      const aPin = s.from === undefined ? p.a : seatOf(document, s.from, s.link, p.a);
+      const bPin = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
+      if (!aPin || !bPin) continue;
+      const [pa, pb] = [`${ea.id}/${aPin}`, `${eb.id}/${bPin}`];
+      const pairKey = `${h.id} ${pa} ${pb}`;
+      if (doneKeys.has(pairKey) || joinsOf(h)(pa) === joinsOf(h)(pb)) continue;
+      const [x, y] = [`${h.id}/${pa}`, `${h.id}/${pb}`];
+      const blocked = [x, y].find((k) => taken.has(k) && (claims.get(k) ?? 0) < 2);
+      if (blocked) { refused.push(`${blocked.split("/").slice(1).join("-").toUpperCase()} has ${designator(taken.get(blocked)!)}`); continue; }
+      let out = wanted.get(h.id);
+      if (!out) wanted.set(h.id, (out = []));
+      out.push({ a: { at: ea.id, cavity: aPin }, b: { at: eb.id, cavity: bPin }, ...(taken.has(x) || taken.has(y) ? { shared: true } : {}) });
+      doneKeys.add(pairKey);
+      if (!taken.has(x)) taken.set(x, "new");
+      if (!taken.has(y)) taken.set(y, "new");
+    }
   }
   return { ops: [...wanted].map(([h, wires]) => items(h, "wires", wires)), refused };
 }

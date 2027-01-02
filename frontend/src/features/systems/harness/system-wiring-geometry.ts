@@ -46,6 +46,39 @@ export function wiringModel(document: SystemDocument, pins: LinkPins, unread?: R
   };
 }
 
+const byLinkCache = new WeakMap<WiringModel, Map<string, Run[]>>();
+/** Runs grouped by link id, cached per model. */
+export function runsByLink(model: WiringModel): Map<string, Run[]> {
+  let map = byLinkCache.get(model);
+  if (!map) {
+    map = new Map();
+    for (const r of model.runs) {
+      let list = map.get(r.link);
+      if (!list) map.set(r.link, (list = []));
+      list.push(r);
+    }
+    byLinkCache.set(model, map);
+  }
+  return map;
+}
+
+const byHarnessCache = new WeakMap<WiringModel, Map<string, Run[]>>();
+/** Runs grouped by carrying harness id, cached per model. */
+export function runsByHarness(model: WiringModel): Map<string, Run[]> {
+  let map = byHarnessCache.get(model);
+  if (!map) {
+    map = new Map();
+    for (const r of model.runs) {
+      if (!r.harness) continue;
+      let list = map.get(r.harness);
+      if (!list) map.set(r.harness, (list = []));
+      list.push(r);
+    }
+    byHarnessCache.set(model, map);
+  }
+  return map;
+}
+
 const widthOf = (key: CardKey) => (key.startsWith("c:") ? WIDTH.connector : key.startsWith("p:") ? WIDTH.patch : WIDTH.harness);
 
 /** The links on each card, with how many wires each has. */
@@ -84,30 +117,63 @@ export function arranged(model: WiringModel, document?: SystemDocument): Map<Car
   const section = (key: CardKey) => { const id = key.slice(2); return order.get(document?.inSection?.[key.startsWith("c:") ? id.slice(0, id.indexOf("/")) : id] ?? "") ?? order.size; };
   const load = loads(model);
   const up = new Map<string, string>();
-  const root = (x: string): string => { let at = x; for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p; return at; };
+  const root = (x: string): string => {
+    let at = x;
+    for (let p = up.get(at); p !== undefined; p = up.get(at)) at = p;
+    for (let cur = x, p = up.get(cur); p !== undefined && p !== at; cur = p, p = up.get(cur)) up.set(cur, at);
+    return at;
+  };
   const join = (a: string, b: string) => { const [p, q] = [root(a), root(b)]; if (p !== q) up.set(p, q); };
   for (const r of model.runs) { join(r.a, r.b); if (r.harness) join(r.a, `of ${r.harness}`); }
   const groups = new Map<string, CardKey[]>();
-  for (const key of model.cards) groups.set(root(key), [...(groups.get(root(key)) ?? []), key]);
+  for (const key of model.cards) {
+    const r = root(key);
+    let list = groups.get(r);
+    if (!list) groups.set(r, (list = []));
+    list.push(key);
+  }
+  const groupRuns = new Map<string, Run[]>();
+  for (const r of model.runs) {
+    const g = root(r.a);
+    let list = groupRuns.get(g);
+    if (!list) groupRuns.set(g, (list = []));
+    list.push(r);
+  }
   const blocks: { places: [CardKey, Point][]; w: number; h: number }[] = [];
-  for (const keys of groups.values()) {
-    const mine = new Set(keys);
-    const runs = model.runs.filter((r) => mine.has(r.a));
-    const last = Math.max(1, ...runs.map((r) => r.index + 1));
+  for (const [g, keys] of groups) {
+    const runs = groupRuns.get(g) ?? [];
+    let last = 1;
     const column = new Map<CardKey, number>();
+    for (const r of runs) if (r.index + 1 > last) last = r.index + 1;
+    const adj = new Map<CardKey, CardKey[]>();
     for (const r of runs) {
       if (!column.has(r.a)) column.set(r.a, r.a.startsWith("p:") ? r.index : 0);
       if (!column.has(r.b)) column.set(r.b, r.b.startsWith("p:") ? r.index + 1 : last);
+      let la = adj.get(r.a);
+      if (!la) adj.set(r.a, (la = []));
+      la.push(r.b);
+      if (r.b !== r.a) {
+        let lb = adj.get(r.b);
+        if (!lb) adj.set(r.b, (lb = []));
+        lb.push(r.a);
+      }
     }
-    const columns = Array.from({ length: last + 1 }, (_, i) => keys.filter((key) => (column.get(key) ?? 0) === i));
+    const columns: CardKey[][] = Array.from({ length: last + 1 }, () => []);
+    for (const key of keys) columns[column.get(key) ?? 0].push(key);
     // Next to what they join, so links cross as little as they can.
-    const rank = new Map(columns.flatMap((c) => c.map((key, i): [string, number] => [key, i])));
-    for (const order of [columns.slice(1), [...columns].reverse().slice(1)]) {
-      for (const c of order) {
-        const mean = new Map(c.map((key) => {
-          const far = runs.flatMap((r) => (r.a === key ? [r.b] : r.b === key ? [r.a] : [])).map((k) => rank.get(k)!);
-          return [key, far.length ? far.reduce((a, b) => a + b, 0) / far.length : rank.get(key)!];
-        }));
+    const rank = new Map<string, number>();
+    for (const c of columns) c.forEach((key, i) => rank.set(key, i));
+    for (const pass of [columns.slice(1), [...columns].reverse().slice(1)]) {
+      for (const c of pass) {
+        const mean = new Map<CardKey, number>();
+        for (const key of c) {
+          const far = adj.get(key);
+          if (far && far.length) {
+            let sum = 0;
+            for (const k of far) sum += rank.get(k)!;
+            mean.set(key, sum / far.length);
+          } else mean.set(key, rank.get(key)!);
+        }
         c.sort((p, q) => section(p) - section(q) || mean.get(p)! - mean.get(q)!);
         c.forEach((key, i) => rank.set(key, i));
       }
@@ -137,7 +203,8 @@ export function arranged(model: WiringModel, document?: SystemDocument): Map<Car
     return { out, size: Math.max((x + w) / 1.5, h) };
   };
   const all = blocks.reduce((sum, b) => sum + b.h + 100, 0);
-  return [1, 2, 3, 4, 5, 6, 8].map((n) => flow(Math.max(all / n, ...blocks.map((b) => b.h)))).reduce((best, x) => (x.size < best.size ? x : best)).out;
+  const maxBlock = Math.max(...blocks.map((b) => b.h));
+  return [1, 2, 3, 4, 5, 6, 8].map((n) => flow(Math.max(all / n, maxBlock))).reduce((best, x) => (x.size < best.size ? x : best)).out;
 }
 
 /** A place for every card: where it was put, else where `held` has it, else a tidy one clear of the rest. */
@@ -147,22 +214,37 @@ export function placesOf(document: SystemDocument, model: WiringModel, held?: Re
   if (out.size === model.cards.length) return out;
   if (!out.size) return arranged(model, document);
   const load = loads(model);
-  const box = (key: CardKey, at: Point) => ({ ...at, w: widthOf(key), h: heightOf(load.get(key)!) });
+  const box = (key: CardKey, at: Point) => ({ x: at.x, y: at.y, w: widthOf(key), h: heightOf(load.get(key)!) });
+  const taken = [...out].map(([k, p]) => box(k, p));
   const clear = (key: CardKey, at: Point) => {
-    const taken = [...out].map(([k, p]) => box(k, p));
     const own = box(key, at);
     for (let i = 0; i <= taken.length; i += 1) {
-      const hit = taken.find((b) => own.x < b.x + b.w + APART && own.x + own.w + APART > b.x && own.y < b.y + b.h + APART && own.y + own.h + APART > b.y);
+      let hit: Box | undefined;
+      for (const b of taken) {
+        if (own.x < b.x + b.w + APART && own.x + own.w + APART > b.x && own.y < b.y + b.h + APART && own.y + own.h + APART > b.y) { hit = b; break; }
+      }
       if (!hit) break;
       own.y = hit.y + hit.h + APART;
     }
     out.set(key, { x: own.x, y: own.y });
+    taken.push(own);
   };
+  const runsByCard = new Map<CardKey, Run[]>();
+  for (const r of model.runs) {
+    let la = runsByCard.get(r.a);
+    if (!la) runsByCard.set(r.a, (la = []));
+    la.push(r);
+    if (r.b !== r.a) {
+      let lb = runsByCard.get(r.b);
+      if (!lb) runsByCard.set(r.b, (lb = []));
+      lb.push(r);
+    }
+  }
   for (let before = -1; before !== out.size;) {
     before = out.size;
     for (const key of model.cards) {
       if (out.has(key)) continue;
-      const next = model.runs.find((r) => (r.a === key && out.has(r.b)) || (r.b === key && out.has(r.a)));
+      const next = runsByCard.get(key)?.find((r) => (r.a === key && out.has(r.b)) || (r.b === key && out.has(r.a)));
       if (!next) continue;
       const near = out.get(next.a === key ? next.b : next.a)!;
       clear(key, { x: near.x + (next.a === key ? -COLUMN : COLUMN), y: near.y });
@@ -170,8 +252,11 @@ export function placesOf(document: SystemDocument, model: WiringModel, held?: Re
   }
   const rest = model.cards.filter((key) => !out.has(key));
   if (rest.length) {
-    const below = Math.max(...[...out].map(([key, at]) => at.y + heightOf(load.get(key)!))) + 100;
-    const tidy = arranged({ runs: model.runs.filter((r) => rest.includes(r.a)), cards: rest });
+    const restSet = new Set(rest);
+    let below = -Infinity;
+    for (const [key, at] of out) { const end = at.y + heightOf(load.get(key)!); if (end > below) below = end; }
+    below += 100;
+    const tidy = arranged({ runs: model.runs.filter((r) => restSet.has(r.a)), cards: rest });
     for (const [key, at] of tidy) out.set(key, { x: at.x, y: at.y + below });
   }
   return out;
@@ -179,58 +264,107 @@ export function placesOf(document: SystemDocument, model: WiringModel, held?: Re
 
 /** Keeps every card where it is now with the edit that is being made, so nothing moves by itself after it. */
 export function holdPlaces(document: SystemDocument, model: WiringModel, after: SystemDocument, extra: [CardKey, Point][] = []): Op[] {
-  const loose = [...placesOf(document, model)].filter(([key]) => !storedPlace(document, key) && !extra.some(([k]) => k === key)
-    && (key.startsWith("c:") ? after.occurrences : key.startsWith("p:") ? after.patches : after.harnesses)?.some((x) => x.id === key.slice(2).split("/")[0]));
+  const extraSet = new Set(extra.map(([k]) => k));
+  const occIds = new Set(after.occurrences?.map((x) => x.id));
+  const patchIds = new Set(after.patches?.map((x) => x.id));
+  const harnessIds = new Set(after.harnesses?.map((x) => x.id));
+  const loose = [...placesOf(document, model)].filter(([key]) => {
+    if (storedPlace(document, key) || extraSet.has(key)) return false;
+    const id = key.slice(2).split("/")[0];
+    return key.startsWith("c:") ? occIds.has(id) : key.startsWith("p:") ? patchIds.has(id) : harnessIds.has(id);
+  });
   return placeCards(after, [...loose, ...extra]);
 }
 
 export function systemGeometry(model: WiringModel, places: ReadonlyMap<CardKey, Point>): SystemWiringGeometry {
   const load = loads(model);
-  const cards = new Map(model.cards.map((key): [CardKey, SystemCard] => [key, { key, ...places.get(key)!, w: widthOf(key), h: heightOf(load.get(key)!), ports: new Map() }]));
+  const cards = new Map<CardKey, SystemCard>();
+  for (const key of model.cards) {
+    const at = places.get(key)!;
+    cards.set(key, { key, x: at.x, y: at.y, w: widthOf(key), h: heightOf(load.get(key)!), ports: new Map() });
+  }
+  const runsByCard = new Map<CardKey, Run[]>();
+  for (const r of model.runs) {
+    let la = runsByCard.get(r.a);
+    if (!la) runsByCard.set(r.a, (la = []));
+    la.push(r);
+    if (r.b !== r.a) {
+      let lb = runsByCard.get(r.b);
+      if (!lb) runsByCard.set(r.b, (lb = []));
+      lb.push(r);
+    }
+  }
   const seat = (card: SystemCard, level: (far: SystemCard, link: string) => number) => {
     const links = load.get(card.key)!;
-    const at = new Map<string, number[]>();
-    for (const r of model.runs) {
-      if (r.a === card.key) at.set(r.link, [...(at.get(r.link) ?? []), level(cards.get(r.b)!, r.link)]);
-      if (r.b === card.key) at.set(r.link, [...(at.get(r.link) ?? []), level(cards.get(r.a)!, r.link)]);
+    const sum = new Map<string, number>();
+    const count = new Map<string, number>();
+    const add = (link: string, v: number) => {
+      sum.set(link, (sum.get(link) ?? 0) + v);
+      count.set(link, (count.get(link) ?? 0) + 1);
+    };
+    for (const r of runsByCard.get(card.key) ?? []) {
+      if (r.a === card.key) add(r.link, level(cards.get(r.b)!, r.link));
+      if (r.b === card.key) add(r.link, level(cards.get(r.a)!, r.link));
     }
-    const mean = (link: string) => { const all = at.get(link)!; return all.reduce((a, b) => a + b, 0) / all.length; };
+    const items = [...links].map(([link, n]) => ({ link, n, at: sum.get(link)! / count.get(link)! }));
+    items.sort((p, q) => p.at - q.at);
+    const ports = new Map<string, number>();
     let y = card.y + HEADER;
-    card.ports = new Map([...links].map(([link, n]) => ({ link, n, at: mean(link) })).sort((p, q) => p.at - q.at).map(({ link, n }): [string, number] => { const own = y; y += sizeOf(n) + GAP; return [link, own]; }));
+    for (const { link, n } of items) {
+      ports.set(link, y);
+      y += sizeOf(n) + GAP;
+    }
+    card.ports = ports;
   };
   for (const card of cards.values()) seat(card, (far) => far.y + far.h / 2);
   // Connectors again, now that the patch connectors have their order.
   for (const card of cards.values()) if (card.key.startsWith("c:")) seat(card, (far, link) => far.ports.get(link)!);
-  const lines = new Map(model.runs.map((r): [string, RunLine] => {
+  const lines = new Map<string, RunLine>();
+  for (const r of model.runs) {
     const [a, b] = [cards.get(r.a)!, cards.get(r.b)!];
     const d = a.x + a.w / 2 <= b.x + b.w / 2 ? 1 : -1;
     const half = sizeOf(r.strands.length) / 2;
-    return [r.key, { d, x1: d > 0 ? a.x + a.w : a.x, x2: d > 0 ? b.x : b.x + b.w, y1: a.ports.get(r.link)! + half, y2: b.ports.get(r.link)! + half }];
-  }));
-  const all = [...cards.values()];
-  const [x, y] = [Math.min(...all.map((c) => c.x)) - 50, Math.min(...all.map((c) => c.y)) - 70];
-  const bounds = all.length ? { x, y, w: Math.max(...all.map((c) => c.x + c.w)) + 50 - x, h: Math.max(...all.map((c) => c.y + c.h)) + 60 - y } : { x: 0, y: 0, w: 800, h: 500 };
+    lines.set(r.key, { d, x1: d > 0 ? a.x + a.w : a.x, x2: d > 0 ? b.x : b.x + b.w, y1: a.ports.get(r.link)! + half, y2: b.ports.get(r.link)! + half });
+  }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const c of cards.values()) {
+    if (c.x < minX) minX = c.x;
+    if (c.y < minY) minY = c.y;
+    if (c.x + c.w > maxX) maxX = c.x + c.w;
+    if (c.y + c.h > maxY) maxY = c.y + c.h;
+  }
+  const bounds = cards.size ? { x: minX - 50, y: minY - 70, w: maxX + 50 - (minX - 50), h: maxY + 60 - (minY - 70) } : { x: 0, y: 0, w: 800, h: 500 };
   return { cards, lines, bounds };
 }
 
 /** The path of a run, or of one wire in it, `off` from its middle. */
 export interface Box { x: number; y: number; w: number; h: number }
-const meets = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Where names go that would cover each other or a card: up, to the first free place. One that would end far from its
  *  own place stays on the cards and only clears the other names. */
 export function clearNames(names: readonly Box[], cards: readonly Box[]): number[] {
   const put: Box[] = [];
-  const rise = (name: Box, around: readonly Box[]) => {
-    let at = name;
-    for (let hit = around.find((b) => meets(at, b)); hit; hit = around.find((b) => meets(at, b))) at = { ...at, y: hit.y - at.h - 4 };
-    return at;
+  const rise = (y0: number, h: number, around: readonly Box[]) => {
+    let y = y0;
+    for (;;) {
+      let hit: Box | undefined;
+      for (const b of around) {
+        if (y < b.y + b.h && b.y < y + h) { hit = b; break; }
+      }
+      if (!hit) return y;
+      y = hit.y - h - 4;
+    }
   };
   return names.map((name) => {
-    const free = rise(name, [...cards, ...put]);
-    const at = name.y - free.y > name.h * 5 ? rise(name, put) : free;
-    put.push(at);
-    return at.y;
+    const xEnd = name.x + name.w;
+    const hitCards: Box[] = [];
+    for (const b of cards) if (name.x < b.x + b.w && b.x < xEnd) hitCards.push(b);
+    const hitPut: Box[] = [];
+    for (const b of put) if (name.x < b.x + b.w && b.x < xEnd) hitPut.push(b);
+    const freeY = rise(name.y, name.h, hitPut.length ? [...hitCards, ...hitPut] : hitCards);
+    const y = name.y - freeY > name.h * 5 ? rise(name.y, name.h, hitPut) : freeY;
+    put.push({ x: name.x, y, w: name.w, h: name.h });
+    return y;
   });
 }
 

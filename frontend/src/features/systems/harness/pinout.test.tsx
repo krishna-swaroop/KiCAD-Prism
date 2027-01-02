@@ -79,6 +79,20 @@ it("finds the part by its whole number, and only the last one chosen counts", as
   expect(onApply.mock.calls.map(([ops]) => ops[0].set)).toEqual([{ part: "PIGTAIL" }]);
 });
 
+it("drops a pending pinout lookup when the panel unmounts", async () => {
+  const onApply = vi.fn();
+  const { unmount } = render(<BoughtPart harness={harness([])} item={{ end: end() }} pinout={undefined} canEdit onApply={onApply} />);
+  let finish = () => {};
+  vi.mocked(client.listComponents).mockImplementationOnce(() => new Promise((done) => { finish = () => done({ items: [] } as never); }));
+  const field = screen.getByRole("textbox", { name: "Part" });
+  fireEvent.change(field, { target: { value: "LATE" } });
+  fireEvent.blur(field);
+  unmount();
+  finish();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(onApply).not.toHaveBeenCalled();
+});
+
 it("lists the wires nothing is joined to", () => {
   render(<UnusedWires harness={harness([wire("w1", ["c1", "1"], ["s1", "1"])])} end={end({ pinout: PIGTAIL })} />);
   expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["2red/white", "3"]);

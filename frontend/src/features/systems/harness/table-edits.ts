@@ -62,12 +62,14 @@ export interface Pasted { ops: Op[]; added: number; changed: number; refused: st
 
 /** A spreadsheet block pasted at a cell: rows on wires change them, rows past the last make new ones. */
 export function pasteRows(h: ViewHarness, wires: ViewWire[], text: string, row: number, column: Column): Pasted {
-  const lines = text.replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => l.split("\t"));
+  const lines = text.replace(/\r/g, "").split("\n");
   const first = COLUMNS.findIndex((c) => c.key === column);
   const out: Pasted = { ops: [], added: 0, changed: 0, refused: [] };
   const taken = new Set<string>();
   const fresh: Record<string, unknown>[] = [];
-  lines.forEach((cells, i) => {
+  lines.forEach((line, i) => {
+    if (!line.trim()) return;
+    const cells = line.split("\t");
     if (i === 0 && COLUMNS.slice(first).some((c, j) => cells[j]?.trim().toLowerCase() === c.title.toLowerCase())) { row -= 1; return; }
     const wire = wires[row + i] ?? null;
     const set: Record<string, unknown> = {};
@@ -80,6 +82,7 @@ export function pasteRows(h: ViewHarness, wires: ViewWire[], text: string, row: 
       Object.assign(set, parsed.set);
     }
     const ends = [set.a ?? wire?.a, set.b ?? wire?.b].filter(Boolean) as WireEnd[];
+    if (ends.length === 2 && samePoint(ends[0], ends[1])) return refuse("Same pin");
     const twice = ends.find((e) => pinOf(h, e) && taken.has(pointKey(e)));
     if (twice) return refuse(`${pointName(twice)} is used twice`);
     if (!wire) {
