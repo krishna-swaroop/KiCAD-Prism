@@ -9356,6 +9356,87 @@
         "title": "ComponentValidation",
         "type": "object"
       },
+      "ConfirmedWarning": {
+        "additionalProperties": false,
+        "description": "A confirmable warning that has been confirmed for its current values.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "confirm_key": {
+            "title": "Confirm Key",
+            "type": "string"
+          },
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "questions": {
+            "items": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "converter-layout",
+                "sign-off"
+              ],
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "datasheet",
+              "measurement",
+              "vendor-tool",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "code",
+          "node",
+          "fact_key",
+          "message",
+          "confirm_key",
+          "note"
+        ],
+        "title": "ConfirmedWarning",
+        "type": "object"
+      },
       "ConnectorCredentials": {
         "additionalProperties": false,
         "properties": {
@@ -39825,6 +39906,13 @@
       "SetupReadiness": {
         "additionalProperties": false,
         "properties": {
+          "confirmed_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/ConfirmedWarning"
+            },
+            "title": "Confirmed Warnings",
+            "type": "array"
+          },
           "etag": {
             "title": "Etag",
             "type": "string"
@@ -39878,6 +39966,13 @@
             },
             "title": "Unconfirmed",
             "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SetupWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -39891,6 +39986,109 @@
           "unconfirmed"
         ],
         "title": "SetupReadiness",
+        "type": "object"
+      },
+      "SetupWarning": {
+        "additionalProperties": false,
+        "description": "Something in the setup that looks wrong before a run.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "confirm_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Key"
+          },
+          "confirmable": {
+            "default": true,
+            "title": "Confirmable",
+            "type": "boolean"
+          },
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WarningFix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "enum": [
+                "dc-drop",
+                "impedance",
+                "decoupling",
+                "droop",
+                "thermal",
+                "converter-layout",
+                "sign-off"
+              ],
+              "type": "string"
+            },
+            "title": "Questions",
+            "type": "array"
+          },
+          "secondary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WarningLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "default": "warning",
+            "enum": [
+              "warning",
+              "error"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "code",
+          "node",
+          "fact_key",
+          "message"
+        ],
+        "title": "SetupWarning",
         "type": "object"
       },
       "SheetPdf": {
@@ -48644,6 +48842,13 @@
           "setup_id": {
             "title": "Setup Id",
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -50656,6 +50861,65 @@
           "state"
         ],
         "title": "WaiverProposed",
+        "type": "object"
+      },
+      "WarningFix": {
+        "additionalProperties": false,
+        "description": "A concrete fact edit offered by a warning; never applied without user action.",
+        "properties": {
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label",
+          "fact_key",
+          "value"
+        ],
+        "title": "WarningFix",
+        "type": "object"
+      },
+      "WarningLink": {
+        "additionalProperties": false,
+        "description": "A secondary jump target for a warning (e.g. a part's voltage rating).",
+        "properties": {
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "node",
+          "fact_key"
+        ],
+        "title": "WarningLink",
         "type": "object"
       },
       "WatchRequest": {

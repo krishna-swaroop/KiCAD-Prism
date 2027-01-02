@@ -5,24 +5,26 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 import { CheckChip } from "../signoff/check-state";
 import type { SignoffCheck } from "../signoff/signoff-model";
 import { RegulatorEditor } from "../pi/regulator-editor";
 import { joiningKind, withModelSource } from "../pi/site-models";
 import { TargetEditor } from "../pi/target-editor";
-import type { Converter, Efficiency, PiAcAnalysis, SimSetup, Source } from "../types";
+import type { ConfirmedWarning, Converter, Efficiency, PiAcAnalysis, SetupWarning, SimSetup, Source, WarningLink } from "../types";
 
 import { BOARD_ID, type BoardIndex, netLeaf } from "./board-index";
 import { partItems, pickItems, type Candidates, type PickItem } from "./candidates";
 import { EfficiencyFields } from "./efficiency-fields";
 import { useFactJump, useFacts } from "./fact-context";
 import { Choice, FactNumber, FactSection, MissingDot, MoreFacts, NumberInput, Row, SourceTag } from "./fact-fields";
-import { CurrentRating, HeatFields, SeriesFields, StepFields } from "./part-facts";
+import { CurrentRating, HeatFields, SeriesFields, StepFields, VoltageRating } from "./part-facts";
 import { filterItems, PickList, useListKeys } from "./pick-list";
 import { ModelSource, RailCapacitors } from "./rail-capacitors";
 import { dcAnalysis } from "./settings";
 import { factKey, NEED_LABELS, netOf, withSense, type ElementPatch, type TreeElement } from "./power-tree-model";
+import { ConfirmedWarningsSection, WarningRow } from "./WarningRow";
 
 type Props = {
     element: TreeElement;
@@ -31,6 +33,9 @@ type Props = {
     candidates: Candidates;
     canEdit: boolean;
     checks: SignoffCheck[];
+    warnings?: SetupWarning[];
+    confirmedWarnings?: ConfirmedWarning[];
+    onSecondary?: (link: WarningLink) => void;
     onCheck: (check: SignoffCheck) => void;
     onPatch: (patch: ElementPatch) => void;
     onSolved: (solved: boolean) => void;
@@ -39,9 +44,11 @@ type Props = {
 };
 
 const TITLES = { source: "Source", rail: "Rail", converter: "Converter", load: "Load" } as const;
+const NO_WARNINGS: SetupWarning[] = [];
+const NO_CONFIRMED: ConfirmedWarning[] = [];
 
 /** The selected element: its part, net and rails, then every fact that belongs to it. Floats over the canvas. */
-export function ElementInspector({ element, setup, board, candidates, canEdit, checks, onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
+export function ElementInspector({ element, setup, board, candidates, canEdit, checks, warnings = NO_WARNINGS, confirmedWarnings = NO_CONFIRMED, onSecondary, onCheck, onPatch, onSolved, onRemove, onClose }: Props) {
     const rails = setup.rails.map((rail) => ({ id: rail.id, label: `${netLeaf(rail.net.slice(rail.net.indexOf(":") + 1))} · ${rail.voltage_v} V` }));
     // The kind's candidates, those on the element's rail first, then every part or net.
     const partRows = useMemo(() => partItems(element.kind, candidates, board, setup, element), [element, candidates, board, setup]);
@@ -64,9 +71,11 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
     const container = useRef<HTMLDivElement>(null);
     useFactJump(container, useFacts().focus);
 
+    const hasError = warnings.some((item) => item.severity === "error");
+
     return (
         <div ref={container} aria-label={`${TITLES[element.kind]} inspector`}
-            className="nowheel pointer-events-auto flex min-h-0 w-96 flex-col rounded-lg border bg-card/95 text-card-foreground shadow-md backdrop-blur">
+            className="nowheel pointer-events-auto flex max-h-full min-h-0 w-96 flex-col overflow-hidden rounded-lg border bg-card/95 text-card-foreground shadow-md backdrop-blur">
             <header className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
                 <span className="text-sm font-semibold">{TITLES[element.kind]}</span>
                 {element.pending && <Badge variant="warning" className="h-5 px-1.5 text-[10px]">Incomplete</Badge>}
@@ -80,61 +89,80 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
                     <X className="size-4" aria-hidden />
                 </Button>
             </header>
-            {checks.length > 0 && (
-                <div className="flex shrink-0 flex-wrap gap-1 border-b px-3 py-2">
-                    {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check)} />)}
-                </div>
-            )}
-            {/* Outside the scrolling part, so an open pick list is not clipped. */}
-            <div className="relative z-10 shrink-0 space-y-2 p-3">
-                {element.needs.length > 0 && (
-                    <ul className="space-y-0.5 border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs text-warning">
-                        {element.needs.map((need) => <li key={need}>{NEED_LABELS[need]}</li>)}
+            <div className="themed-scrollbar min-h-0 flex-1 overflow-y-auto">
+                {checks.length > 0 && (
+                    <div className="flex flex-wrap gap-1 border-b px-3 py-2">
+                        {checks.map((check) => <CheckChip key={check.question} check={check} onOpen={() => onCheck(check)} />)}
+                    </div>
+                )}
+                {warnings.length > 0 && (
+                    <ul
+                        className={cn("space-y-2 border-b px-3 py-2 text-xs", hasError ? "bg-destructive/10" : "bg-warning/10")}
+                        aria-label="Element warnings"
+                    >
+                        {warnings.map((warning) => (
+                            <WarningRow
+                                key={warning.key}
+                                warning={warning}
+                                onSecondary={warning.secondary?.node === element.node ? undefined : onSecondary}
+                            />
+                        ))}
                     </ul>
                 )}
-                {element.kind === "rail" ? (
-                    <PickField label="Net" value={element.net} items={netRows} disabled={!canEdit}
-                        onText={(net) => onPatch({ net })}
-                        onPick={(item) => onPatch({ net: item.pick.net, ...(item.pick.voltage_v && element.values.voltage_v === undefined ? { values: { voltage_v: item.pick.voltage_v } } : {}) })} />
-                ) : (
-                    <PickField label="Part" value={element.component} items={partRows} disabled={!canEdit}
-                        onText={(component) => onPatch({ component })} onPick={pickPart} />
-                )}
-                {element.kind === "converter" && (
-                    <>
-                        <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
-                        <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
-                        <Row label="Type" wide>
-                            <Choice<"switching" | "linear"> label="Type" value={element.values.converter_kind ?? "switching"} disabled={!canEdit}
-                                options={[["switching", "Switching (efficiency)"], ["linear", "Linear (passes its current)"]]}
-                                onChange={(converter_kind) => onPatch({ values: { converter_kind } })} />
-                        </Row>
-                    </>
-                )}
-                {(element.kind === "source" || element.kind === "load") && (
-                    <RailField label="Rail" value={element.rail} rails={rails} disabled={!canEdit} onCommit={(rail) => onPatch({ rail })} />
-                )}
-                {element.pins.length > 0 && (
-                    <p className="text-xs text-muted-foreground" title={element.pins.join(", ")} data-fact={`terminals/${element.id}/reference`}>
-                        {element.pins.length} pad{element.pins.length === 1 ? "" : "s"}: {element.pins.slice(0, 6).map((pin) => pin.slice(pin.indexOf(":") + 1)).join(", ")}
-                        {element.pins.length > 6 ? ", …" : ""}
-                    </p>
-                )}
-                {element.pending && <PendingValues element={element} canEdit={canEdit} onPatch={onPatch} />}
-            </div>
-            {!element.pending && (
-                <div className="themed-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto border-t p-3">
-                    {element.kind === "rail" && <RailFacts element={element} onPatch={onPatch} onSolved={onSolved} />}
-                    {element.kind === "load" && <LoadFacts element={element} />}
-                    {element.kind === "converter" && <ConverterFacts element={element} board={board} />}
-                    {element.kind === "source" && element.component && (
+                <ConfirmedWarningsSection items={confirmedWarnings} compact />
+                <div className="relative z-10 space-y-2 p-3">
+                    {element.needs.length > 0 && (
+                        <ul className="space-y-0.5 border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs text-warning">
+                            {element.needs.map((need) => <li key={need}>{NEED_LABELS[need]}</li>)}
+                        </ul>
+                    )}
+                    {element.kind === "rail" ? (
+                        <PickField label="Net" value={element.net} items={netRows} disabled={!canEdit}
+                            onText={(net) => onPatch({ net })}
+                            onPick={(item) => onPatch({ net: item.pick.net, ...(item.pick.voltage_v && element.values.voltage_v === undefined ? { values: { voltage_v: item.pick.voltage_v } } : {}) })} />
+                    ) : (
+                        <PickField label="Part" value={element.component} items={partRows} disabled={!canEdit}
+                            onText={(component) => onPatch({ component })} onPick={pickPart} />
+                    )}
+                    {element.kind === "converter" && (
                         <>
-                            <OutputImpedance component={`${BOARD_ID}:${element.component}`} />
-                            <FactSection title="Rating"><CurrentRating component={`${BOARD_ID}:${element.component}`} /></FactSection>
+                            <RailField label="Input rail" value={element.input_rail} rails={rails} disabled={!canEdit} onCommit={(input_rail) => onPatch({ input_rail })} />
+                            <RailField label="Output rail" value={element.output_rail} rails={rails} disabled={!canEdit} onCommit={(output_rail) => onPatch({ output_rail })} />
+                            <Row label="Type" facts={[factKey("converter", element.id, "kind")]} wide>
+                                <Choice<"switching" | "linear"> label="Type" value={element.values.converter_kind ?? "switching"} disabled={!canEdit}
+                                    options={[["switching", "Switching (efficiency)"], ["linear", "Linear (passes its current)"]]}
+                                    onChange={(converter_kind) => onPatch({ values: { converter_kind } })} />
+                            </Row>
                         </>
                     )}
+                    {(element.kind === "source" || element.kind === "load") && (
+                        <RailField label="Rail" value={element.rail} rails={rails} disabled={!canEdit} onCommit={(rail) => onPatch({ rail })} />
+                    )}
+                    {element.pins.length > 0 && (
+                        <p className="text-xs text-muted-foreground" title={element.pins.join(", ")} data-fact={`terminals/${element.id}/reference`}>
+                            {element.pins.length} pad{element.pins.length === 1 ? "" : "s"}: {element.pins.slice(0, 6).map((pin) => pin.slice(pin.indexOf(":") + 1)).join(", ")}
+                            {element.pins.length > 6 ? ", …" : ""}
+                        </p>
+                    )}
+                    {element.pending && <PendingValues element={element} canEdit={canEdit} onPatch={onPatch} />}
                 </div>
-            )}
+                {!element.pending && (
+                    <div className="space-y-3 border-t p-3">
+                        {element.kind === "rail" && <RailFacts element={element} onPatch={onPatch} onSolved={onSolved} />}
+                        {element.kind === "load" && <LoadFacts element={element} />}
+                        {element.kind === "converter" && <ConverterFacts element={element} board={board} />}
+                        {element.kind === "source" && element.component && (
+                            <>
+                                <OutputImpedance component={`${BOARD_ID}:${element.component}`} />
+                                <FactSection title="Rating">
+                                    <CurrentRating component={`${BOARD_ID}:${element.component}`} />
+                                    <VoltageRating component={`${BOARD_ID}:${element.component}`} />
+                                </FactSection>
+                            </>
+                        )}
+                    </div>
+                )}
+            </div>
         </div>
     );
 }
@@ -194,7 +222,17 @@ function LoadFacts({ element }: { element: TreeElement }) {
     if (!load) return null;
     const component = load.component;
     const current = factKey("load", load.id, "current_a");
-    const volts = setup.rails.find((rail) => rail.id === load.rail)?.voltage_v;
+    let partWatts = 0;
+    let loadCount = 0;
+    if (component) {
+        const railVolts = new Map(setup.rails.map((rail) => [rail.id, rail.voltage_v]));
+        for (const item of setup.loads) {
+            if (item.component !== component) continue;
+            loadCount += 1;
+            if (item.current_a > 0) partWatts += item.current_a * (railVolts.get(item.rail) ?? 0);
+        }
+    }
+    const powerLabel = component && loadCount > 1 ? `Power, ${component.slice(component.indexOf(":") + 1)} total` : "Power";
     const analysis = setup.analyses.find((item): item is PiAcAnalysis => item.kind === "pi-ac" && item.loads.some((entry) => entry.id === load.id));
     const own = analysis?.loads.find((entry) => entry.id === load.id)?.target;
     const target = setup.targets?.find((item) => item.id === own) ?? null;
@@ -205,10 +243,13 @@ function LoadFacts({ element }: { element: TreeElement }) {
                 <FactNumber label="Steady" keys={[current]} unit="A" min={0} optional={false} unset={load.current_a === 0 && !setup.provenance?.[current]} />
                 <StepFields step={load.step} factKey={factKey("load", load.id, "step")} />
                 {component && (
-                    <MoreFacts title="Rating" facts={[`part_facts/${component}/max_current_a`]}><CurrentRating component={component} /></MoreFacts>
+                    <MoreFacts title="Rating" facts={[`part_facts/${component}/max_current_a`, `part_facts/${component}/max_voltage_v`]}>
+                        <CurrentRating component={component} />
+                        <VoltageRating component={component} />
+                    </MoreFacts>
                 )}
             </FactSection>
-            {component && <HeatFields component={component} computed={load.current_a > 0 && volts ? String(+(volts * load.current_a).toPrecision(3)) : "Not set"} />}
+            {component && <HeatFields component={component} computed={partWatts > 0 ? String(+partWatts.toPrecision(3)) : "Not set"} powerLabel={powerLabel} />}
             {analysis && (
                 <FactSection title="Impedance">
                     <MoreFacts title="Own target" facts={[]}>

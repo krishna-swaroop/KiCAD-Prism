@@ -44,6 +44,35 @@ export interface RailRow {
 /** A place to show on the board. */
 export interface Focus { component?: string; net?: string }
 
+/** Drop share above which a DC drop usually points to an overstated load current. */
+export const LARGE_DROP_SHARE = 0.2;
+
+export interface LargeDropHint {
+    load: LoadRow;
+    rail: RailRow;
+    share: number;
+}
+
+/** Whether `load` (or any load on the board) loses an implausible share of its rail's voltage. */
+export function largeDropHint(model: ResultsModel, selected: LoadRow | null): LargeDropHint | null {
+    const railOf = new Map(model.rails.map((rail) => [rail.id, rail]));
+    const check = (load: LoadRow | null): LargeDropHint | null => {
+        if (!load) return null;
+        const rail = railOf.get(load.rail);
+        if (!rail || rail.voltageV <= 0) return null;
+        const share = load.dropV / rail.voltageV;
+        return share >= LARGE_DROP_SHARE ? { load, rail, share } : null;
+    };
+    const own = check(selected);
+    if (own) return own;
+    let worst: LargeDropHint | null = null;
+    for (const rail of model.rails) {
+        const hit = check(rail.worst ?? null);
+        if (hit && (!worst || hit.share > worst.share)) worst = hit;
+    }
+    return worst;
+}
+
 export interface ConverterRow {
     id: string;
     component?: string;

@@ -8,9 +8,34 @@ export function loadNodes(setup: SimSetup, load: { id: string; part?: string; ra
     return [...own.map((item) => `load:${item.id}`), `rail:${load.rail}`];
 }
 
-/** A rail and the loads on it, as tree elements. */
+/** A rail, its supplies, its loads and any series links feeding it, as tree elements. */
 export function railNodes(setup: SimSetup, rail: string): string[] {
-    return [`rail:${rail}`, ...setup.loads.flatMap((item) => (item.rail === rail ? [`load:${item.id}`] : []))];
+    const nodes: string[] = [`rail:${rail}`];
+    const sourceIds = new Set<string>();
+    const railSources: string[] = [];
+    for (const source of setup.sources) {
+        if (source.rail !== rail) continue;
+        sourceIds.add(source.id);
+        railSources.push(source.id);
+    }
+    const madeSources = new Set<string>();
+    const converters: string[] = [];
+    for (const converter of setup.converters) {
+        if (sourceIds.has(converter.output_source)) {
+            madeSources.add(converter.output_source);
+            converters.push(`converter:${converter.id}`);
+        } else if (converter.input_rail === rail) {
+            converters.push(`converter:${converter.id}`);
+        }
+    }
+    for (const id of railSources) {
+        if (!madeSources.has(id)) nodes.push(`source:${id}`);
+    }
+    nodes.push(...converters);
+    for (const load of setup.loads) {
+        if (load.rail === rail) nodes.push(`load:${load.id}`);
+    }
+    return nodes;
 }
 
 /** The facts that keep `question` from answering or judging something on these tree elements, or about these parts. */

@@ -1654,6 +1654,20 @@ class ComponentValidation(TypedDict, total=True):
     summary: ValidationSummary
 
 
+class ConfirmedWarning(TypedDict, total=False):
+    """A confirmable warning that has been confirmed for its current values."""
+    code: str
+    confirm_key: str
+    fact_key: str
+    key: str
+    message: str
+    node: str
+    nodes: list[str]
+    note: str
+    questions: list[str]
+    source: str
+
+
 class ConnectorCredentials(TypedDict, total=False):
     accessToken: str
     appId: str
@@ -7049,6 +7063,7 @@ class SetupIssue(TypedDict, total=False):
 
 
 class SetupReadiness(TypedDict, total=False):
+    confirmed_warnings: list[ConfirmedWarning]
     etag: str
     missing: list[MissingFact]
     overloads: list[Overload]
@@ -7058,6 +7073,23 @@ class SetupReadiness(TypedDict, total=False):
     revision: int
     setup_id: str
     unconfirmed: list[str]
+    warnings: list[SetupWarning]
+
+
+class SetupWarning(TypedDict, total=False):
+    """Something in the setup that looks wrong before a run."""
+    code: str
+    confirm_key: str | None
+    confirmable: bool
+    fact_key: str
+    fix: WarningFix | None
+    key: str
+    message: str
+    node: str
+    nodes: list[str]
+    questions: list[str]
+    secondary: WarningLink | None
+    severity: str
 
 
 class SheetPdf(TypedDict, total=True):
@@ -8463,6 +8495,7 @@ class TreeUpdate(TypedDict, total=False):
     refused: dict[str, str]
     revision: int
     setup_id: str
+    warnings: list[str]
 
 
 class UnmatchedChanged(TypedDict, total=True):
@@ -8808,6 +8841,21 @@ class Wait(TypedDict, total=True):
 class WaiverProposed(TypedDict, total=True):
     id: str
     state: str
+
+
+class WarningFix(TypedDict, total=False):
+    """A concrete fact edit offered by a warning; never applied without user action."""
+    fact_key: str
+    label: str
+    source: str
+    value: Any
+
+
+class WarningLink(TypedDict, total=True):
+    """A secondary jump target for a warning (e.g. a part's voltage rating)."""
+    fact_key: str
+    label: str
+    node: str
 
 
 class WatchRequest(TypedDict, total=False):

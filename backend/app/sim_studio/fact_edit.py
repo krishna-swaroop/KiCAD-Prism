@@ -15,13 +15,14 @@ from typing import Annotated, Any, Iterable, Mapping, Optional
 
 from pydantic import Field
 
-from app.sim_studio import rail_links, stated_facts
+from app.sim_studio import rail_links, setup_warnings, stated_facts
 from app.sim_studio.board_facts import BoardFacts, split_ref
 from app.sim_studio.json_patch import apply_patch
 from app.sim_studio.model_base import Strict
 from app.sim_studio.models import FactSource
 from app.sim_studio.readiness import SetupReadiness
 from app.sim_studio.readiness_facts import MissingFact
+from app.sim_studio.setup_warnings import SetupWarning
 from app.sim_studio.tree_validation import escape
 
 _RLC = ("capacitance_f", "esr_ohm", "esl_h", "dissipation_factor", "dielectric")
@@ -35,7 +36,7 @@ _OPEN = {"library", "targets", "stimuli", "ports", "mounts", "attachments", "pha
 #: Elements whose fields are facts of their own.
 _ELEMENTS = {"rails": 2, "loads": 2, "converters": 2, "part_facts": 2, "limits": 1}
 #: What says where it came from.
-_STATED = {"rails", "sources", "loads", "converters", "part_facts", "limits", "library", "thermal_environment", "components"}
+_STATED = {"rails", "sources", "loads", "converters", "part_facts", "limits", "library", "thermal_environment", "components", "confirmed"}
 
 
 class FactEntry(Strict):
@@ -70,7 +71,7 @@ def apply(document: Mapping[str, Any], entries: Iterable[FactEntry], readiness: 
         if entry.key in done:
             continue
         try:
-            done += _enter(out, entry, _asked(entry, missing), board)
+            done += _enter(out, entry, _asked(entry, missing), board, readiness.warnings)
         except FactError as exc:
             raise FactError(f"{entry.key}: {exc}") from None
     return out, done
@@ -80,6 +81,8 @@ def _spread(entry: FactEntry, board: BoardFacts) -> list[FactEntry]:
     """An entry per id its key names, each with its key in full."""
 
     tokens = entry.key.split("/")
+    if tokens[0] == "confirmed":
+        return [entry]
     if tokens[:2] == ["thermal_environment", "both"]:
         return [entry.model_copy(update={"key": "/".join((tokens[0], face, *tokens[2:]))}) for face in ("top", "bottom")]
     place = 2 if tokens[:2] == ["thermal_environment", "attachments"] else 1
@@ -146,8 +149,46 @@ def _said(entry: FactEntry) -> dict[str, Any]:
 # --------------------------------------------------------------------- values
 
 
-def _enter(document: dict[str, Any], entry: FactEntry, fact: MissingFact | None, board: BoardFacts) -> list[str]:
+def _enter(
+    document: dict[str, Any],
+    entry: FactEntry,
+    fact: MissingFact | None,
+    board: BoardFacts,
+    warnings: Iterable[SetupWarning] = (),
+) -> list[str]:
     collection, *rest = entry.key.split("/")
+    if collection == "confirmed":
+        raw = "/".join(rest)
+        base, sep, given_digest = raw.partition("@")
+        if not base.strip():
+            raise FactError("name the warning to confirm, as confirmed/<warning-key>.")
+        base_key = f"confirmed/{base}"
+        if entry.value is None:
+            _clear_confirmed(document, base_key, entry.key)
+            return [entry.key]
+        code = base.split("/", 1)[0]
+        active = next((item for item in warnings if item.key == base), None)
+        if code in setup_warnings.NON_CONFIRMABLE_CODES or (active is not None and not active.confirmable):
+            raise FactError("this warning cannot be confirmed; fix the board or setup instead.")
+        if not (entry.note or "").strip():
+            raise FactError("confirming a warning requires a note explaining why it is right.")
+        if active is not None and active.confirm_key:
+            if sep and entry.key != active.confirm_key:
+                raise FactError("this warning's values have changed; check readiness and confirm the current key.")
+            target_key = active.confirm_key
+        elif sep and given_digest:
+            target_key = entry.key
+        else:
+            existing = [
+                name for name in (document.get("provenance") or {})
+                if name.startswith(f"{base_key}@")
+            ]
+            if not existing:
+                raise FactError("no active warning matches this key.")
+            target_key = existing[-1]
+        _clear_confirmed(document, base_key, target_key)
+        _record(document, target_key, _said(entry))
+        return [target_key]
     if collection in ("sources", "loads") and fact is not None and fact.path.endswith("/-"):
         raise FactError("add the element itself with an edit of the tree; its facts follow.")
     keys = [entry.key]
@@ -320,6 +361,16 @@ def _put(document: dict[str, Any], key: str, value: Any) -> None:
                     return
                 node[token] = [] if token in _OPEN else {}
             node = node[token]
+
+
+def _clear_confirmed(document: dict[str, Any], base_key: str, exact_key: str) -> None:
+    provenance = document.get("provenance")
+    if not provenance:
+        return
+    document["provenance"] = {
+        name: item for name, item in provenance.items()
+        if name != exact_key and name != base_key and not name.startswith(f"{base_key}@")
+    }
 
 
 def _record(document: dict[str, Any], key: str, said: dict[str, Any] | None) -> None:

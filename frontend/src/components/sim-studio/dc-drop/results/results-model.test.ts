@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RunResult } from "../../run-overlay";
 import type { SimSetup } from "../../types";
 
-import { buildResultsModel } from "./results-model";
+import { buildResultsModel, largeDropHint } from "./results-model";
 
 function setup(): SimSetup {
     return {
@@ -78,5 +78,17 @@ describe("results model", () => {
     it("has nothing to list for a run without a summary", () => {
         const empty = buildResultsModel({ ...result, summary: undefined }, setup(), "dc");
         expect([empty.checks.loads, empty.rails.flatMap((rail) => rail.loads)]).toEqual([[], []]);
+    });
+
+    it("hints to check currents when a load loses at least 20% of its rail voltage", () => {
+        expect(largeDropHint(model, model.rails[1].loads[0])).toBeNull();
+        const huge = structuredClone(result);
+        huge.summary!.checks!.loads[2].drop_v = 1.65; // 50% of 3.3 V
+        huge.summary!.checks!.loads[2].voltage_v = 1.65;
+        const bigModel = buildResultsModel(huge, setup(), "dc");
+        const hint = largeDropHint(bigModel, bigModel.rails[0].loads[0]);
+        expect(hint?.load.id).toBe("u1");
+        expect(hint?.rail.id).toBe("3v3");
+        expect(hint?.share).toBeCloseTo(0.5, 4);
     });
 });
