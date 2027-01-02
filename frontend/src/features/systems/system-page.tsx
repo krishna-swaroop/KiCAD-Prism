@@ -43,7 +43,7 @@ import { useScene } from "./scene/use-scene";
 import { recall, remember } from "./remembered";
 import { existing, goesOn, in3d as selectedIn3d, inHarness, onSheet as selectedOnSheet, subjectOf, type HarnessPlace } from "./selection";
 import { clearSpot } from "./sheet/rules";
-import { sheetGeometry, type Point } from "./sheet/geometry";
+import { sheetItems, type Point } from "./sheet/geometry";
 import { SheetManyPanel, sourceUrl, SystemRail } from "./system-rail";
 import { SystemSheet, type SheetTool } from "./system-sheet";
 import { findingTrace, harnessTrace, isWire, readTraceParams, sheetTrace, TRACE_KEYS, tracedWires, wireStart, withTrace, type TraceRequest } from "./trace";
@@ -55,6 +55,7 @@ import { preview } from "./working-copy";
 const UNDO_KEYS = shortcutKeys("mod+z").join(" ");
 const FIND_KEYS = shortcutKeys("mod+f").join(" ");
 const REDO_KEYS = shortcutKeys("mod+shift+z").join(" ");
+const EMPTY_IDS: string[] = [];
 
 /** The harness that holds on to what `ops` would take away. */
 function holder(document: SystemDocument, ops: Op[]): string | null {
@@ -236,8 +237,14 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
 
   // On the Sheet, blocks, mates and links can be selected together.
   const onSheet = !harness && !inAll && !in3d;
-  const several = onSheet && selected?.includes(",") ? selected.split(",") : [];
+  const several = useMemo(() => (onSheet && selected?.includes(",") ? selected.split(",") : EMPTY_IDS), [onSheet, selected]);
   const single = several.length ? null : selected;
+  const harnessFindings = useMemo(() => {
+    const all = view?.findings ?? [];
+    if (!harness) return all;
+    const nets = new Set(harness.wires.map((w) => w.net));
+    return all.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id) || joins(f, nets));
+  }, [view?.findings, harness]);
   /** Applies `ops`, and says what went that nobody asked to take. */
   const applySaying = (ops: Op[], chosen: string[] = []) => {
     if (!document || !ops.length) return;
@@ -362,7 +369,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   const inParts = harnessTab(params.get("hview")) === "parts";
   const place = (at: Point) => {
     if (!placing) return;
-    const taken = sheetGeometry(document, view).items;
+    const taken = sheetItems(document, view);
     const spot = clearSpot(at, { w: 30.48, h: 20.32 }, taken);
     const { id, op } = placeOp(document, placing);
     copy.apply([op, { op: "set-layout", items: { [id]: spot } }]);
@@ -512,13 +519,13 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
           {/* A key of its own: the sheet beside it has the system's, and React keeps both on screen when two match. */}
           <Kept key={`3d ${systemId}`} shown={in3d}>{() => (
             <System3d systemId={systemId} document={document} view={view} wires={allLit}
-              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.delete("on"); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; }, { replace: !wire })} state={scene} below={() => Math.max(0, ...sheetGeometry(document, view).items.map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
+              onItem={(id, wire) => setParams((now) => { const next = withTrace(now, wire ? { start: wireStart(id), through: [] } : null); next.delete("on"); next.set("select", id.split("/").length > 2 ? id.split("/")[0] : id); return next; }, { replace: !wire })} state={scene} below={() => Math.max(0, ...sheetItems(document, view).map((i) => i.y + i.h)) + 20.32} selected={selected} trace={trace} canEdit={canEdit}
               pointing={pointing} onPointing={setPointing} fitRequest={fit3d} onSelect={select}
               // Both at once: two changes of the address in one tick do not add up.
               onPick={(id, start) => setParams((now) => { const next = start === undefined ? new URLSearchParams(now) : withTrace(now, start && { start, through: [] }); next.delete("on"); if (id) next.set("select", id); else next.delete("select"); return next; }, { replace: start === undefined || (start === null && !request) })} onApply={copy.apply} />
           )}</Kept>
           </div>
-          <ProblemsPanel of={harness?.name} findings={harness ? view.findings.filter((f) => f.items.some((i) => i.split("/")[0] === harness.id) || joins(f, new Set(harness.wires.map((w) => w.net)))) : view.findings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
+          <ProblemsPanel of={harness?.name} findings={harnessFindings} canEdit={canEdit} onShow={showItems} onApply={copy.apply} />
         </div>
         <ResizablePanel side="right" storageKey="prism.system.rail" defaultWidth={340} minWidth={280} maxWidth={640} aria-label="Selection"
           // Under the drawing where there is no room beside it.
