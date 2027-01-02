@@ -843,6 +843,54 @@ def _pinout_in_revisions(conn: Any) -> None:
     )
 
 
+def _harness_and_device_search_indexes(conn: Any) -> None:
+    """Partial expression indexes for harness roles, contact families, and device interface search.
+
+    * ``idx_revisions_harness_role`` / ``idx_revisions_harness_family`` keep harness-part listings,
+      contact-family partner lookups (``harness_catalog.read``) and ``system_parts._contacts``
+      independent of total catalog size.
+    * ``idx_device_interfaces_devices`` / ``idx_device_interfaces_rev_ver`` let ``device_store.search``
+      read only parsed devices and check for unparsed revisions via index-only scans.
+    """
+    from app.services.catalog import harness_catalog
+
+    def present(table: str) -> bool:
+        row = conn.execute("SELECT to_regclass(%s) AS relation", (table,)).fetchone()
+        return bool(row and row["relation"])
+
+    if present("component_revisions"):
+        role = harness_catalog.role_expr("extra_fields")
+        fam = harness_catalog.family_expr("extra_fields")
+        has = harness_catalog.has_role("extra_fields")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_revisions_mpn_lower "
+            "ON component_revisions (lower(mpn))"
+        )
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_updated "
+            f"ON component_revisions (updated_at DESC, component_id) WHERE {has}"
+        )
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_role "
+            f"ON component_revisions (({role}), updated_at DESC) WHERE {has}"
+        )
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_revisions_harness_family "
+            f"ON component_revisions (({fam}), ({role})) WHERE {has} AND {fam} <> ''"
+        )
+        conn.execute("ANALYZE component_revisions")
+    if present("catalog_device_interfaces"):
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_device_interfaces_devices "
+            "ON catalog_device_interfaces (parser_version, revision_id) WHERE is_device"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_device_interfaces_rev_ver "
+            "ON catalog_device_interfaces (revision_id, parser_version)"
+        )
+        conn.execute("ANALYZE catalog_device_interfaces")
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -879,6 +927,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (32, "harness_bought_roles", _harness_bought_roles),
     (33, "pinout_in_revisions", _pinout_in_revisions),
     (34, "stack_through_mount", _stack_through_mount),
+    (35, "harness_and_device_search_indexes", _harness_and_device_search_indexes),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

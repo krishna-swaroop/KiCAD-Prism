@@ -166,7 +166,10 @@ def pinout_role(pinout: Mapping[str, Any]) -> str:
 
 def pinout_of(revision: Mapping[str, Any]) -> dict[str, Any] | None:
     """The pinout of a revision row."""
-    return json_loads(revision.get("interface_json"), {}).get("pinout")
+    raw = revision.get("interface_json")
+    if not raw or (isinstance(raw, str) and '"pinout"' not in raw):
+        return None
+    return json_loads(raw, {}).get("pinout")
 
 
 def with_role(revision: Mapping[str, Any], extra_fields: Mapping[str, str]) -> dict[str, str]:

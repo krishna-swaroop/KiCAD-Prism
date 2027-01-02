@@ -14,16 +14,27 @@ from app.services.catalog.harness_fields import ROLES, harness_facts, harness_ty
 from app.services.catalog.harness_parts import pinout_of
 from app.services.catalog.normalization import json_loads
 from app.services.catalog.revision_kernel import WORKFLOW_STAGES, normalize_workflow_stage
+from app.services.catalog.workflow_policy import LEGACY_WORKFLOW_STAGE_MAP
 
 #: How far outside a part's range a wire may be, in gauges, as the engine has it (``size.rs``).
 SLACK_AWG = 0.5
 
-_ROLE_PATTERN = rf'"harness_role"\s*:\s*" *({"|".join(ROLES)}) *"'
+_ROLES_SQL = ", ".join(f"'{role}'" for role in ROLES)
+
+
+def role_expr(extra_fields_ref: str) -> str:
+    """SQL expression: trimmed ``harness_role`` from ``extra_fields`` JSON, or empty string."""
+    return f"btrim(COALESCE(CASE WHEN left({extra_fields_ref}, 1) = '{{' THEN {extra_fields_ref}::jsonb ->> 'harness_role' END, ''))"
+
+
+def family_expr(extra_fields_ref: str) -> str:
+    """SQL expression: trimmed, lowercased ``harness_contact_family`` from ``extra_fields`` JSON."""
+    return f"lower(btrim(COALESCE(CASE WHEN left({extra_fields_ref}, 1) = '{{' THEN {extra_fields_ref}::jsonb ->> 'harness_contact_family' END, '')))"
 
 
 def has_role(extra_fields_ref: str) -> str:
     """SQL predicate: the revision says what the part is on a harness. The argument is a column reference."""
-    return f"{extra_fields_ref} ~ '{_ROLE_PATTERN}'"
+    return f"{role_expr(extra_fields_ref)} IN ({_ROLES_SQL})"
 
 
 def _gauge(text: Any) -> float | None:
@@ -80,23 +91,44 @@ _SELECT = """
 """
 
 
-def _items(conn: Any, where: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+def _row_to_item(row: Any, *, load_pinout: bool = True) -> dict[str, Any] | None:
+    extra = json_loads(row["extra_fields"], {})
+    kind = harness_type(extra)
+    if kind is None:
+        return None
+    facts = {k: v for k, v in (harness_facts(extra) or {}).items() if k != "role"}
+    return {
+        "componentId": str(row["id"]), "revisionId": str(row["revision_id"]), "revision": int(row["version"]),
+        "type": kind, "name": str(row["name"] or ""), "mpn": str(row["mpn"] or ""), "manufacturer": str(row["manufacturer"] or ""),
+        "description": str(row["description"] or ""), "facts": facts, "pinout": pinout_of(row) if load_pinout else None,
+        "workflowStage": normalize_workflow_stage(str(row["release_status"])),
+        "updatedAt": str(row["updated_at"]), "createdBy": str(row["created_by"] or ""),
+    }
+
+
+def _items(conn: Any, where: str, params: tuple[Any, ...] = (), *, tail: str = "", tail_params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    sql = _SELECT.format(where=f"{has_role('r.extra_fields')} AND {where}") + (f" {tail}" if tail else "")
     items = []
-    for row in conn.execute(_SELECT.format(where=f"{has_role('r.extra_fields')} AND {where}"), params).fetchall():
-        extra = json_loads(row["extra_fields"], {})
-        pinout = pinout_of(row)
-        kind = harness_type(extra)
-        if kind is None:
-            continue
-        facts = {k: v for k, v in (harness_facts(extra) or {}).items() if k != "role"}
-        items.append({
-            "componentId": str(row["id"]), "revisionId": str(row["revision_id"]), "revision": int(row["version"]),
-            "type": kind, "name": str(row["name"] or ""), "mpn": str(row["mpn"] or ""), "manufacturer": str(row["manufacturer"] or ""),
-            "description": str(row["description"] or ""), "facts": facts, "pinout": pinout,
-            "workflowStage": normalize_workflow_stage(str(row["release_status"])),
-            "updatedAt": str(row["updated_at"]), "createdBy": str(row["created_by"] or ""),
-        })
+    for row in conn.execute(sql, (*params, *tail_params)).fetchall():
+        item = _row_to_item(row)
+        if item is not None:
+            items.append(item)
     return items
+
+
+def _families(conn: Any) -> list[str]:
+    """Distinct contact families across active harness parts without reading ``interface_json``."""
+    fam = family_expr("r.extra_fields")
+    rows = conn.execute(
+        f"""
+        SELECT DISTINCT ON ({fam})
+               btrim(r.extra_fields::jsonb ->> 'harness_contact_family') AS family
+        FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
+        WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {fam} <> ''
+        ORDER BY {fam}, r.updated_at ASC, c.id DESC
+        """
+    ).fetchall()
+    return sorted({str(r["family"]).casefold(): str(r["family"]) for r in rows}.values(), key=str.casefold)
 
 
 def _summary(item: dict[str, Any]) -> dict[str, Any]:
@@ -109,6 +141,10 @@ def _summary(item: dict[str, Any]) -> dict[str, Any]:
             "wireSizes": [{"awg": awg, "mm2": mm2} for awg, mm2 in sizes]}
 
 
+def _stage_values(stage: str) -> list[str]:
+    return [stage, *(raw for raw, canonical in LEGACY_WORKFLOW_STAGE_MAP.items() if canonical == stage and raw != stage)]
+
+
 def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family: str = "", stage: str = "",
            page: int = 1, page_size: int = 50) -> dict[str, Any]:
     """One page of harness parts, the last changed first, and the families there are to filter by."""
@@ -117,17 +153,52 @@ def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family
     if stage and stage not in WORKFLOW_STAGES:
         raise ValueError("Unsupported workflow stage")
     gauge = read_size(size) if size.strip() else None
-    everything = _items(conn, "TRUE")
-    families = sorted({_family(i): i["facts"]["contactFamily"].strip() for i in everything if _family(i)}.values(), key=str.casefold)
+    families = _families(conn)
     text = query.strip().casefold()
     wanted = family.strip().casefold()
+    clauses: list[str] = ["TRUE"]
+    params: list[Any] = []
+    python_family = False
+    python_text = False
+    if kind:
+        clauses.append(f"{role_expr('r.extra_fields')} = %s")
+        params.append(kind)
+    if stage:
+        clauses.append("lower(btrim(r.release_status)) = ANY(%s)")
+        params.append(_stage_values(stage))
+    if wanted:
+        if family.strip().lower() == wanted:
+            clauses.append(f"{family_expr('r.extra_fields')} = %s")
+            params.append(wanted)
+        else:
+            python_family = True
+    if text:
+        if query.strip().lower() == text:
+            clauses.append(
+                "(strpos(lower(r.name), %s) > 0 OR strpos(lower(r.mpn), %s) > 0 "
+                "OR strpos(lower(r.manufacturer), %s) > 0 OR strpos(lower(coalesce(r.description, '')), %s) > 0)"
+            )
+            params.extend((text, text, text, text))
+        else:
+            python_text = True
+    where = " AND ".join(clauses)
+    first = (page - 1) * page_size
+    if gauge is None and not python_family and not python_text:
+        total = int(conn.execute(
+            f"SELECT COUNT(*) AS n FROM components c JOIN component_revisions r ON r.id = c.current_revision_id "
+            f"WHERE c.is_active = 1 AND c.kind = 'part' AND {has_role('r.extra_fields')} AND {where}",
+            tuple(params),
+        ).fetchone()["n"])
+        page_items = _items(conn, where, tuple(params), tail="LIMIT %s OFFSET %s", tail_params=(page_size, first)) if first < total else []
+        return {"items": [_summary(i) for i in page_items], "total": total, "page": page, "page_size": page_size,
+                "pages": max(1, -(-total // page_size)), "families": families}
+    candidates = _items(conn, where, tuple(params))
     found = [
-        i for i in everything
-        if (not kind or i["type"] == kind) and (not stage or i["workflowStage"] == stage) and (not wanted or _family(i) == wanted)
-        and (not text or any(text in i[k].casefold() for k in ("name", "mpn", "manufacturer", "description")))
+        i for i in candidates
+        if (not python_family or _family(i) == wanted)
+        and (not python_text or any(text in i[k].casefold() for k in ("name", "mpn", "manufacturer", "description")))
         and (gauge is None or _takes(_range(i["facts"], i["pinout"]), gauge))
     ]
-    first = (page - 1) * page_size
     return {"items": [_summary(i) for i in found[first:first + page_size]], "total": len(found), "page": page, "page_size": page_size,
             "pages": max(1, -(-len(found) // page_size)), "families": families}
 
@@ -142,12 +213,21 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
     if item is None:
         raise LookupError("Harness part not found")
     partners = _TOGETHER.get(item["type"], ())
-    family = _family(item)
-    # Most families are one word, so this leaves few to read.
-    others = _items(conn, "c.id <> %s AND strpos(lower(r.extra_fields), %s) > 0", (component_id, family)) if partners and family.isascii() and family.isalnum() else \
-        _items(conn, "c.id <> %s", (component_id,)) if partners and family else []
+    raw_family = str(item["facts"].get("contactFamily") or "").strip()
+    family = raw_family.casefold()
+    if partners and family:
+        if raw_family.lower() == family:
+            others = _items(
+                conn,
+                f"c.id <> %s AND {family_expr('r.extra_fields')} = %s AND {role_expr('r.extra_fields')} = ANY(%s)",
+                (component_id, family, list(partners)),
+            )
+        else:
+            others = _items(conn, f"c.id <> %s AND {role_expr('r.extra_fields')} = ANY(%s)", (component_id, list(partners)))
+    else:
+        others = []
     together = sorted((i for i in others if i["type"] in partners and _family(i) == family), key=lambda i: (partners.index(i["type"]), i["mpn"].casefold()))
     return {**_summary(item), "goesWith": [_summary(i) for i in together]}
 
 
-__all__ = ["has_role", "read", "read_size", "search"]
+__all__ = ["family_expr", "has_role", "read", "read_size", "role_expr", "search"]

@@ -249,6 +249,33 @@ class HarnessCatalogStoreTest(unittest.TestCase):
             counted = [{c["name"] for c in self.service._component_queries.list_categories(conn, hide_harness_parts=hide)} for hide in (False, True)]
         self.assertEqual([self.tag in names for names in counted], [True, False])
 
+    def test_search_and_read_skip_unrelated_pinouts_and_match_punctuated_families(self) -> None:
+        from unittest.mock import patch
+
+        family = f"Molex Micro-Fit 3.0 {self.tag}"
+        contact = self._part("CT", role="contact", contact_family=family)
+        housing = self._part("HS", role="housing", contact_family=family)
+        pigtail = self._part("PW", role="pre-wired-connector", contact_family=f"Other {self.tag}")
+        head = self.service.get_component(pigtail)
+        self.relations.write_pinout(
+            pigtail, {"lengthMm": 200, "wires": [{"pin": str(i), "awg": 24} for i in range(1, 21)]},
+            actor=AUTHOR, change_summary="Pinout", expected_revision_id=head["revision_id"],
+            expected_manifest_hash=head["manifest_hash"],
+        )
+        with patch.object(harness_catalog, "pinout_of", wraps=harness_catalog.pinout_of) as pinout_spy:
+            found = self.relations.search_harness_parts(query=self.tag, kind="contact", family=family)
+            self.assertEqual([i["componentId"] for i in found["items"]], [contact])
+            # Only the 1 returned contact row reached _row_to_item; the pre-wired connector was never loaded.
+            self.assertEqual(pinout_spy.call_count, 1)
+            pinout_spy.reset_mock()
+            detail = self.relations.harness_part(housing)
+            self.assertEqual([i["componentId"] for i in detail["goesWith"]], [contact])
+            # Only the housing and its matching contact were loaded (not the unrelated pre-wired connector).
+            self.assertEqual(pinout_spy.call_count, 2)
+        # Literal substring matching: '%' and '_' in query do not act as SQL wildcards.
+        self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}%")["items"], [])
+        self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}_")["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
