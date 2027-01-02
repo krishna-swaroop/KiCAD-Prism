@@ -523,12 +523,16 @@ class SystemScene(BaseModel):
 @router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
 def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
     """Everything in the system, packages opened down to their boards, and where each sits."""
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
-                               etag=system["etag"],
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = system_scene.scene(system["document"], system_id, engine=engine, models=_models, role=user.role,
+                               etag=system["etag"], reader=reader,
                                read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email),
                                read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email),
-                               read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email))
+                               read_devices=lambda pairs: system_scene.device_models(pairs, requested_by=user.email),
+                               read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email),
+                               read_mates=lambda mpns: system_scene.mating_models(mpns, requested_by=user.email))
     _retry(response, found)
     return JSONResponse({"systemId": system_id, "etag": system["etag"], **found}, status_code=response.status_code or 200,
                         headers=dict(response.headers))

@@ -8,8 +8,9 @@ connection and ``initialize`` makes sure the schema exists.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Any, Callable, ContextManager
+from typing import Any, Callable, ContextManager, Iterable
 
 from app.services.catalog import device_record, device_store, footprint_datums, harness_catalog, harness_parts, mates as catalog_mates, models as catalog_models, system_parts
 from app.services.catalog.component_writer import CatalogComponentWriter
@@ -245,6 +246,62 @@ class CatalogPartRelationsFacade:
             return None
         return next(iter(self.list_models(component_id, revision_id)), None)
 
+    def device_models(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any] | None]:
+        """Batched ``device_model`` over many ``(component_id, revision_id)`` pairs in one connection."""
+        wanted = sorted({(str(c), str(r)) for c, r in pairs})
+        if not wanted:
+            return {}
+        self._initialize()
+        converter = catalog_models.converter_id()
+        results: dict[tuple[str, str], dict[str, Any] | None] = {pair: None for pair in wanted}
+        with self._connect() as conn:
+            active_rows = conn.execute(
+                "SELECT id FROM components WHERE id = ANY(%s) AND kind = %s AND is_active = 1",
+                (sorted({c for c, _ in wanted}), device_record.KIND),
+            ).fetchall()
+            active = {str(r["id"]) for r in active_rows}
+            valid = [(c, r) for c, r in wanted if c in active]
+            if not valid:
+                return results
+            asset_rows = conn.execute(
+                """
+                SELECT t.component_id, t.revision_id, a.id, a.name, a.canonical_path, a.sha256
+                FROM unnest(%s::text[], %s::text[]) AS t(component_id, revision_id)
+                JOIN component_revisions cr ON cr.id = t.revision_id AND cr.component_id = t.component_id
+                JOIN revision_assets ra ON ra.revision_id = cr.id AND ra.asset_type = '3dmodel'
+                JOIN assets a ON a.id = ra.asset_id
+                ORDER BY t.component_id, t.revision_id, a.name, a.id
+                """,
+                ([c for c, _ in valid], [r for _, r in valid]),
+            ).fetchall()
+            first_asset: dict[tuple[str, str], dict[str, Any]] = {}
+            for row in asset_rows:
+                pair = (str(row["component_id"]), str(row["revision_id"]))
+                if pair not in first_asset and str(row["canonical_path"]).lower().endswith(catalog_models.STEP_SUFFIXES):
+                    first_asset[pair] = dict(row)
+            if not first_asset:
+                return results
+            keys = {pair: catalog_models.glb_key(str(a["sha256"]), converter) for pair, a in first_asset.items()}
+            glbs = catalog_models.cached(conn, keys.values())
+            align_rows = conn.execute(
+                "SELECT component_id, asset_id, alignment_json, updated_by, updated_at"
+                " FROM catalog_model_alignment WHERE component_id = ANY(%s)",
+                (sorted({c for c, _ in first_asset}),),
+            ).fetchall()
+            aligned = {
+                (str(r["component_id"]), str(r["asset_id"])): {
+                    **json.loads(r["alignment_json"]),
+                    "updatedBy": str(r["updated_by"]),
+                    "updatedAt": str(r["updated_at"]),
+                }
+                for r in align_rows
+            }
+        for pair, asset in first_asset.items():
+            results[pair] = catalog_models.model_doc(
+                asset, glbs.get(keys[pair]), aligned.get((pair[0], str(asset["id"])))
+            )
+        return results
+
     def mating_model(self, mpn: str) -> dict[str, Any] | None:
         """The 3D model of the one part with this number, as ``list_models`` gives it, once someone has aligned it:
         until then nothing says which way it mates."""
@@ -255,6 +312,71 @@ class CatalogPartRelationsFacade:
             return None
         aligned = [m for m in self.list_models(part["componentId"]) if m["alignment"]["updatedAt"]]
         return {**aligned[0], "componentId": part["componentId"]} if aligned else None
+
+    def mating_models(self, mpns: Iterable[str]) -> dict[str, dict[str, Any] | None]:
+        """Batched ``mating_model`` over many MPNs in one connection."""
+        requested = list(dict.fromkeys(mpns))
+        if not requested:
+            return {}
+        self._initialize()
+        converter = catalog_models.converter_id()
+        norm = {m: m.strip().lower() for m in requested}
+        results: dict[str, dict[str, Any] | None] = {m: None for m in requested}
+        with self._connect() as conn:
+            parts = catalog_mates.parts_by_mpn(conn, requested)
+            comp_ids = sorted({str(p["componentId"]) for p in parts.values()})
+            if not comp_ids:
+                return results
+            align_rows = conn.execute(
+                "SELECT component_id, asset_id, alignment_json, updated_by, updated_at"
+                " FROM catalog_model_alignment WHERE component_id = ANY(%s)",
+                (comp_ids,),
+            ).fetchall()
+            aligned: dict[tuple[str, str], dict[str, Any]] = {}
+            for row in align_rows:
+                updated_at = str(row["updated_at"])
+                if updated_at:
+                    aligned[(str(row["component_id"]), str(row["asset_id"]))] = {
+                        **json.loads(row["alignment_json"]),
+                        "updatedBy": str(row["updated_by"]),
+                        "updatedAt": updated_at,
+                    }
+            aligned_cids = sorted({cid for cid, _aid in aligned})
+            if not aligned_cids:
+                return results
+            asset_rows = conn.execute(
+                """
+                SELECT c.id AS component_id, a.id, a.name, a.canonical_path, a.sha256
+                FROM components c
+                JOIN revision_assets ra ON ra.revision_id = c.current_revision_id AND ra.asset_type = '3dmodel'
+                JOIN assets a ON a.id = ra.asset_id
+                WHERE c.id = ANY(%s)
+                ORDER BY c.id, a.name, a.id
+                """,
+                (aligned_cids,),
+            ).fetchall()
+            chosen: dict[str, dict[str, Any]] = {}
+            for row in asset_rows:
+                cid = str(row["component_id"])
+                aid = str(row["id"])
+                if cid not in chosen and (cid, aid) in aligned and str(row["canonical_path"]).lower().endswith(catalog_models.STEP_SUFFIXES):
+                    chosen[cid] = dict(row)
+            if not chosen:
+                return results
+            keys = {cid: catalog_models.glb_key(str(a["sha256"]), converter) for cid, a in chosen.items()}
+            glbs = catalog_models.cached(conn, keys.values())
+        by_comp = {
+            cid: {
+                **catalog_models.model_doc(asset, glbs.get(keys[cid]), aligned[(cid, str(asset["id"]))]),
+                "componentId": cid,
+            }
+            for cid, asset in chosen.items()
+        }
+        for mpn in requested:
+            part = parts.get(norm[mpn])
+            if part is not None:
+                results[mpn] = by_comp.get(str(part["componentId"]))
+        return results
 
     def convert_models(self, component_id: str, revision_id: str | None = None) -> list[dict[str, Any]]:
         """Convert every STEP model of the part at ``revision_id`` (default: the current revision) that has
