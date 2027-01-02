@@ -69,24 +69,33 @@ interface CachedWire {
   vias: readonly Via[] | undefined;
   held: boolean;
   routed: Routed | null;
-  /** World-grid vertices `[x0, y0, d0, ...]` to re-stamp `used` when reused from the prefix cache. */
+  /** World-grid vertices `[x0, y0, d0, ...]` to re-stamp `used` when new wires are appended at the end. */
   pathCoords: Int32Array;
 }
 
-interface PrefixCache {
+interface RouteCache {
   i0: number; j0: number; W: number; H: number;
-  /** Flattened world-grid wall coordinates `[loX, loY, hiX, hiY, ...]`. */
-  walls: Int32Array;
+  /** Flattened exact wall bounds `[x, y, w, h, ...]`. */
+  walls: Float64Array;
+  /** Initial active columns/rows before wire routing (so appended ports cannot alter compressed-grid tie order). */
+  initCols: Uint8Array;
+  initRows: Uint8Array;
   wires: CachedWire[];
   out: (Routed | null)[];
 }
 
 /**
- * Prefix cache of the previous `routeAll` call. Stale whenever grid bounds or walls change; when they
- * match and all via (Pass-1) wires match, any matching prefix of Pass-2 wires is reused and only the
- * remaining wires are routed (an unchanged call returns immediately without touching the grid).
+ * Exact/append-only cache of the previous `routeAll` call:
+ * - Unchanged call (same walls and exact wires in the same order): returns cloned results immediately.
+ * - Append-only call (same walls, bounds, and exact previous wires first, plus new non-via wires at the end
+ *   whose stubs do not lie on or beside any kept path): re-stamps the kept wires and routes only the new ones.
+ * - Any removal, edit, reorder, wall/bound change, or stub conflict routes everything afresh.
  */
-let lastRoute: PrefixCache | null = null;
+let lastRoute: RouteCache | null = null;
+
+function cloneRouted(r: Routed | null): Routed | null {
+  return r ? { ...r, points: r.points.map((p) => ({ x: p.x, y: p.y })) } : null;
+}
 
 /** Where a wire is free to turn: `reach` out of its end, on the grid. */
 function outward({ end, side }: Port, reach: number): Point {
@@ -104,19 +113,26 @@ function sameVias(a: readonly Via[] | undefined, b: readonly Via[] | undefined):
   return true;
 }
 
-function sameWalls(a: Int32Array, b: Int32Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
+function sameWalls(cached: Float64Array, walls: Box[]): boolean {
+  if (cached.length !== walls.length * 4) return false;
+  for (let i = 0; i < walls.length; i += 1) {
+    const b = walls[i];
+    if (cached[i * 4] !== b.x || cached[i * 4 + 1] !== b.y || cached[i * 4 + 2] !== b.w || cached[i * 4 + 3] !== b.h) return false;
+  }
   return true;
 }
 
-function sameWire(cw: CachedWire, a: Port, b: Port, ta: Point, tb: Point, given: readonly Via[] | undefined): boolean {
+function sameEnds(cw: CachedWire, a: Port, b: Port, given: readonly Via[] | undefined): boolean {
   return cw.aSide === a.side && cw.bSide === b.side
-    && cw.ax === cell(a.end.x) && cw.ay === cell(a.end.y)
-    && cw.bx === cell(b.end.x) && cw.by === cell(b.end.y)
-    && cw.tax === cell(ta.x) && cw.tay === cell(ta.y)
-    && cw.tbx === cell(tb.x) && cw.tby === cell(tb.y)
+    && cw.ax === a.end.x && cw.ay === a.end.y
+    && cw.bx === b.end.x && cw.by === b.end.y
     && sameVias(cw.vias, given);
+}
+
+function sameWireWithTurns(cw: CachedWire, a: Port, b: Port, ta: Point, tb: Point, given: readonly Via[] | undefined): boolean {
+  return sameEnds(cw, a, b, given)
+    && cw.tax === ta.x && cw.tay === ta.y
+    && cw.tbx === tb.x && cw.tby === tb.y;
 }
 
 /**
@@ -129,6 +145,16 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     lastRoute = null;
     return [];
   }
+
+  // Exact unchanged call: same walls and exact same wires in the same order -> return fresh copies immediately.
+  if (lastRoute && pairs.length === lastRoute.wires.length && sameWalls(lastRoute.walls, walls)) {
+    let allSame = true;
+    for (let i = 0; i < pairs.length; i += 1) {
+      if (!sameEnds(lastRoute.wires[i], pairs[i][0], pairs[i][1], vias[i])) { allSame = false; break; }
+    }
+    if (allSame) return lastRoute.out.map(cloneRouted);
+  }
+
   const ports = pairs.flat();
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
   const grow = (x: number, y: number) => {
@@ -169,38 +195,35 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     return full;
   });
 
+  const wallExact = new Float64Array(walls.length * 4);
   const wallBox = new Int32Array(walls.length * 4);
   for (let i = 0; i < walls.length; i += 1) {
     const b = walls[i];
+    wallExact[i * 4] = b.x; wallExact[i * 4 + 1] = b.y;
+    wallExact[i * 4 + 2] = b.w; wallExact[i * 4 + 3] = b.h;
     wallBox[i * 4] = Math.ceil((b.x - CLEAR) / GRID);
     wallBox[i * 4 + 1] = Math.ceil((b.y - CLEAR) / GRID);
     wallBox[i * 4 + 2] = Math.floor((b.x + b.w + CLEAR) / GRID);
     wallBox[i * 4 + 3] = Math.floor((b.y + b.h + CLEAR) / GRID);
   }
 
-  // Prefix cache: reuse matching Pass-1 vias and the longest matching Pass-2 prefix.
-  let reusePrefix = 0;
-  let reuseHeld = false;
-  const cache = lastRoute && lastRoute.i0 === i0 && lastRoute.j0 === j0
-    && lastRoute.W === W && lastRoute.H === H && sameWalls(lastRoute.walls, wallBox)
+  // Append-only reuse: ALL wires of the last call must appear first, identically, with same walls & bounds,
+  // and no added wire may carry vias (which run in Pass 1 ahead of Pass-2 wires).
+  const prevCache = lastRoute && pairs.length > lastRoute.wires.length
+    && lastRoute.i0 === i0 && lastRoute.j0 === j0 && lastRoute.W === W && lastRoute.H === H
+    && sameWalls(lastRoute.walls, walls)
     ? lastRoute : null;
-  if (cache) {
-    let heldSame = true;
-    const shared = Math.min(pairs.length, cache.wires.length);
-    for (let i = 0; i < cache.wires.length && heldSame; i += 1) {
-      if (cache.wires[i].vias?.length && (i >= pairs.length || !sameWire(cache.wires[i], ports[i * 2], ports[i * 2 + 1], turns[i * 2], turns[i * 2 + 1], vias[i]))) {
-        heldSame = false;
+  let canAppend = false;
+  if (prevCache) {
+    canAppend = true;
+    const prevLen = prevCache.wires.length;
+    for (let i = 0; i < prevLen; i += 1) {
+      if (!sameWireWithTurns(prevCache.wires[i], ports[i * 2], ports[i * 2 + 1], turns[i * 2], turns[i * 2 + 1], vias[i])) {
+        canAppend = false; break;
       }
     }
-    for (let i = 0; i < pairs.length && heldSame; i += 1) {
-      if (vias[i]?.length && (i >= cache.wires.length || !cache.wires[i].vias?.length)) heldSame = false;
-    }
-    if (heldSame) {
-      reuseHeld = true;
-      while (reusePrefix < shared && sameWire(cache.wires[reusePrefix], ports[reusePrefix * 2], ports[reusePrefix * 2 + 1], turns[reusePrefix * 2], turns[reusePrefix * 2 + 1], vias[reusePrefix])) {
-        reusePrefix += 1;
-      }
-      if (reusePrefix === pairs.length && pairs.length === cache.wires.length) return cache.out.slice();
+    for (let i = prevLen; i < pairs.length && canAppend; i += 1) {
+      if (vias[i]?.length) canAppend = false;
     }
   }
 
@@ -226,11 +249,23 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
 
   const ownerOf = ports.map((p) => at(p.end) + 1);
   const ownerCells: number[] = [];
+  const prevPorts = canAppend && prevCache ? prevCache.wires.length * 2 : ports.length;
+  const newStubZone = new Set<number>();
   for (let n = 0; n < ports.length; n += 1) {
     const p = ports[n], t = turns[n];
     const x0 = Math.min(gx(p.end), gx(t)), x1 = Math.max(gx(p.end), gx(t)), y = gy(p.end);
     for (let x = x0; x <= x1; x += 1) {
       const idx = y * W + x;
+      if (n >= prevPorts && canAppend) {
+        if (owner[idx] !== 0 && owner[idx] !== ownerOf[n]) {
+          // New wire's stub overwrote a different existing port's owner cell.
+          canAppend = false;
+        } else if (owner[idx] === 0) {
+          newStubZone.add(idx);
+          newStubZone.add(idx + 1); newStubZone.add(idx - 1);
+          newStubZone.add(idx + W); newStubZone.add(idx - W);
+        }
+      }
       owner[idx] = ownerOf[n];
       ownerCells.push(idx);
       flags[idx] |= F_OWNER;
@@ -310,6 +345,13 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
     markRow(gy(p.end), 2);
   }
   for (const list of vias) if (list) for (const v of list) { markCol(gx(v), 2); markRow(gy(v), 2); }
+
+  const initCols = colActive.slice();
+  const initRows = rowActive.slice();
+  if (canAppend && prevCache) {
+    for (let x = 0; x < W; x += 1) if (colActive[x] !== prevCache.initCols[x]) { canAppend = false; break; }
+    for (let y = 0; y < H && canAppend; y += 1) if (rowActive[y] !== prevCache.initRows[y]) { canAppend = false; break; }
+  }
 
   const xs = new Int32Array(W), ys = new Int32Array(H);
   const xToU = new Int32Array(W), yToV = new Int32Array(H);
@@ -619,49 +661,34 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
   const record = (pair: number, held: boolean, routed: Routed | null, pathCoords: Int32Array): CachedWire => {
     const n = pair * 2;
     return {
-      ax: cell(ports[n].end.x), ay: cell(ports[n].end.y), aSide: ports[n].side,
-      bx: cell(ports[n + 1].end.x), by: cell(ports[n + 1].end.y), bSide: ports[n + 1].side,
-      tax: cell(turns[n].x), tay: cell(turns[n].y),
-      tbx: cell(turns[n + 1].x), tby: cell(turns[n + 1].y),
+      ax: ports[n].end.x, ay: ports[n].end.y, aSide: ports[n].side,
+      bx: ports[n + 1].end.x, by: ports[n + 1].end.y, bSide: ports[n + 1].side,
+      tax: turns[n].x, tay: turns[n].y,
+      tbx: turns[n + 1].x, tby: turns[n + 1].y,
       vias: vias[pair]?.map((v) => ({ ...v })), held, routed, pathCoords,
     };
   };
 
-  /** True if a cached path still avoids every other wire's pin-stub `F_OWNER` cells. */
-  const cachedStillClear = (pair: number, coords: Int32Array): boolean => {
-    const mine = ownerOf[pair * 2], theirs = ownerOf[pair * 2 + 1];
-    const blocked = (c: number) => (flags[c] & F_OWNER) !== 0 && owner[c] !== mine && owner[c] !== theirs;
+  /** True if a kept path does not touch any newly added pin's stub or its immediate orthogonal neighbours. */
+  const pathClearOfNewStubs = (coords: Int32Array): boolean => {
     for (let i = 0; i < coords.length; i += 3) {
       const x = coords[i] - i0, y = coords[i + 1] - j0;
-      if (blocked(y * W + x)) return false;
+      if (newStubZone.has(y * W + x)) return false;
       if (i + 3 < coords.length) {
         const x2 = coords[i + 3] - i0, y2 = coords[i + 4] - j0;
         if (x === x2) {
-          for (let yy = Math.min(y, y2) + 1, hi = Math.max(y, y2); yy < hi; yy += 1) if (blocked(yy * W + x)) return false;
+          for (let yy = Math.min(y, y2) + 1, hi = Math.max(y, y2); yy < hi; yy += 1) if (newStubZone.has(yy * W + x)) return false;
         } else {
-          for (let xx = Math.min(x, x2) + 1, hi = Math.max(x, x2); xx < hi; xx += 1) if (blocked(y * W + xx)) return false;
+          for (let xx = Math.min(x, x2) + 1, hi = Math.max(x, x2); xx < hi; xx += 1) if (newStubZone.has(y * W + xx)) return false;
         }
       }
     }
     return true;
   };
 
-  // A new wire added after the prefix may claim a pin stub an earlier cached wire crossed; trim if so.
-  if (cache && reuseHeld) {
-    for (let pair = 0; pair < pairs.length; pair += 1) {
-      if (!vias[pair]?.length) continue;
-      if (cache.wires[pair].held && !cachedStillClear(pair, cache.wires[pair].pathCoords)) {
-        reuseHeld = false;
-        reusePrefix = 0;
-        break;
-      }
-    }
-    for (let pair = 0; pair < reusePrefix; pair += 1) {
-      if (cache.wires[pair].held) continue;
-      if (!cachedStillClear(pair, cache.wires[pair].pathCoords)) {
-        reusePrefix = pair;
-        break;
-      }
+  if (canAppend && prevCache && newStubZone.size > 0) {
+    for (let pair = 0; pair < prevCache.wires.length; pair += 1) {
+      if (!pathClearOfNewStubs(prevCache.wires[pair].pathCoords)) { canAppend = false; break; }
     }
   }
 
@@ -669,32 +696,30 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
   const nextWires: CachedWire[] = new Array(pairs.length);
 
   try {
-    for (let pair = 0; pair < pairs.length; pair += 1) {
-      const given = vias[pair];
-      if (!given?.length) continue;
-      if (reuseHeld && cache) {
-        const cw = cache.wires[pair];
-        if (cw.held) { stampCached(cw.pathCoords); out[pair] = cw.routed; nextWires[pair] = cw; }
-        continue;
-      }
-      const path = throughVias(pair * 2, given);
-      if (path) {
-        const laid = lay(pair * 2, path);
-        const routed: Routed = { points: laid.points, held: true };
-        out[pair] = routed;
-        nextWires[pair] = record(pair, true, routed, laid.pathCoords);
-      }
-    }
-
-    for (let pair = 0; pair < pairs.length; pair += 1) {
-      if (out[pair]) continue;
-      if (pair < reusePrefix && cache) {
-        const cw = cache.wires[pair];
+    const startPair = canAppend && prevCache ? prevCache.wires.length : 0;
+    if (canAppend && prevCache) {
+      for (let pair = 0; pair < startPair; pair += 1) {
+        const cw = prevCache.wires[pair];
         stampCached(cw.pathCoords);
         out[pair] = cw.routed;
         nextWires[pair] = cw;
-        continue;
       }
+    } else {
+      for (let pair = 0; pair < pairs.length; pair += 1) {
+        const given = vias[pair];
+        if (!given?.length) continue;
+        const path = throughVias(pair * 2, given);
+        if (path) {
+          const laid = lay(pair * 2, path);
+          const routed: Routed = { points: laid.points, held: true };
+          out[pair] = routed;
+          nextWires[pair] = record(pair, true, routed, laid.pathCoords);
+        }
+      }
+    }
+
+    for (let pair = startPair; pair < pairs.length; pair += 1) {
+      if (out[pair]) continue;
       const n = pair * 2;
       const start = at(turns[n]), goal = at(turns[n + 1]);
       const open = !shutIn(start, goal) && !shutIn(goal, start);
@@ -710,13 +735,13 @@ export function routeAll(pairs: [Port, Port][], walls: Box[], vias: (readonly Vi
       }
     }
 
-    lastRoute = { i0, j0, W, H, walls: wallBox, wires: nextWires, out: out.slice() };
+    lastRoute = { i0, j0, W, H, walls: wallExact, initCols, initRows, wires: nextWires, out: out.slice() };
   } finally {
     for (let r = 0; r < reachedLen; r += 1) pooledCDist[pooledReached[r]] = FAR;
     reachedLen = 0;
     for (let i = 0; i < ownerCells.length; i += 1) owner[ownerCells[i]] = 0;
   }
-  return out;
+  return out.map(cloneRouted);
 }
 
 /** Grid maths leaves float dust: make each turn share its neighbours' exact x or y, then drop repeats. */

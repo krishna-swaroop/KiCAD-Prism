@@ -416,5 +416,161 @@ describe("indexed rules, layout boxes, hit tests, and incremental routing", () =
     routeAll([], []);
     const coldWithP3 = routeAll([p1, p2, p3], walls);
     expect(cachedWithP3).toEqual(coldWithP3);
+
+    // Mutating returned Routed/Point objects must not corrupt the cached answer.
+    const a = routeAll([p1, p2], walls);
+    const snapshot = structuredClone(a);
+    a[0]!.points[0].x = -999;
+    a[0]!.points.push({ x: 999, y: 999 });
+    a[0] = null;
+    expect(routeAll([p1, p2], walls)).toEqual(snapshot);
+  });
+
+  it("restores starting wires when dragged back to origin and reflects mid-drag document updates", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const c4 = (name: string) => ({ name, mpn: null, part: null, mount: null, hasDatum: false, pinCount: 4, pins: [pin(1), pin(2), pin(3), pin(4)] }) as unknown as ViewConnector;
+    const boards = [
+      board("a", c4("J1"), c4("J2")),
+      board("b", c4("J1"), c4("J2")),
+      board("c", c4("J1")),
+    ];
+    const baseDoc = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+        { id: "l2", kind: "link", a: { occ: "b", conn: "J2", subport: "sp1" }, b: { occ: "c", conn: "J1" } },
+      ],
+      subports: [{ id: "sp1", occ: "b", conn: "J2", name: "OLD_SP", pins: ["1", "2"] }],
+      layout: { a: { x: 0, y: 0 }, b: { x: 76.2, y: 0 }, c: { x: 152.4, y: 0 }, l1: { route: [{ x: 38.1, y: 15.24, along: "x" as const }] } },
+    } as unknown as SystemDocument;
+    const findings = [
+      { key: "fa", code: "c", severity: "warning" as const, message: "on a", items: ["a"], accepted: null },
+      { key: "fc", code: "c", severity: "error" as const, message: "on c", items: ["c"], accepted: null },
+    ];
+    const baseView = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, baseDoc);
+    const base = sheetGeometry(baseDoc, baseView);
+    expect(base.wires.find((w) => w.id === "l1")?.held).toBe(true);
+
+    // Dragged back to origin (zero offset): attached wire returns to its exact base wire (including held state).
+    const backAtOrigin = dragSheetGeometry(base, baseDoc, baseView, new Set(["a"]));
+    expect(backAtOrigin.wires.find((w) => w.id === "l1")).toBe(base.wires.find((w) => w.id === "l1"));
+
+    // Mid-drag save by someone else: renames `b` and `sp1`, deletes `c` (and `l2`), and keeps `a` moving.
+    const nextBoards = [
+      board("a", c4("J1"), c4("J2")),
+      { ...board("b", c4("J1"), c4("J2")), name: "RENAMED_B" },
+    ];
+    const nextDoc = {
+      occurrences: nextBoards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } }],
+      subports: [{ id: "sp1", occ: "b", conn: "J2", name: "NEW_SP", pins: ["1", "2"] }],
+      layout: { a: { x: 12.7, y: 12.7 }, b: { x: 76.2, y: 0 } },
+    } as unknown as SystemDocument;
+    const nextView = fitView({ occurrences: nextBoards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, nextDoc);
+    const midDrag = dragSheetGeometry(base, nextDoc, nextView, new Set(["a"]));
+    expect(midDrag.items.find((i) => i.id === "b")?.name).toBe("RENAMED_B");
+    expect(midDrag.groups.find((g) => g.id === "sp1")?.name).toBe("NEW_SP");
+    expect(midDrag.items.find((i) => i.id === "c")).toBeUndefined();
+    expect(midDrag.markers.find((m) => m.item === "c")).toBeUndefined();
+    expect(midDrag.markers.find((m) => m.item === "a")).toBeDefined();
+  });
+
+  it("matches cold sheetGeometry across seeded random edit chains (add, remove, 0.1 mm move, rename, dismiss)", () => {
+    let seed = 0x51a7c0de;
+    const next = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const ri = (n: number) => Math.floor(next() * n);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+
+    const assertColdEqual = (d: SystemDocument, v: SystemView, label: string) => {
+      const warm = sheetGeometry(d, v);
+      sheetGeometry(emptyDoc, emptyView);
+      const cold = sheetGeometry(d, v);
+      expect(warm, label).toEqual(cold);
+    };
+
+    for (let s = 0; s < 200; s += 1) {
+      const nBoards = 3 + ri(3);
+      const boards: ViewOccurrence[] = [];
+      const layout: Record<string, { x: number; y: number }> = {};
+      for (let b = 0; b < nBoards; b += 1) {
+        const id = `b${b}`;
+        const nConns = 2 + ri(3);
+        boards.push(board(id, ...Array.from({ length: nConns }, (_, c) => connector(`J${c + 1}`))));
+        layout[id] = { x: (ri(10) * 6 + b * 2) * 1.27, y: (ri(8) * 5) * 1.27 };
+      }
+      const conns: { id: string; kind: "link"; a: { occ: string; conn: string }; b: { occ: string; conn: string } }[] = [];
+      const pickPair = () => {
+        const i = ri(nBoards);
+        const j = (i + 1 + ri(nBoards - 1)) % nBoards;
+        const a = { occ: boards[i].id, conn: boards[i].connectors[ri(boards[i].connectors.length)].name };
+        const b = { occ: boards[j].id, conn: boards[j].connectors[ri(boards[j].connectors.length)].name };
+        return { a, b };
+      };
+      const initCount = 2 + ri(4);
+      for (let k = 0; k < initCount; k += 1) conns.push({ id: `l${k}`, kind: "link", ...pickPair() });
+      const suggestions = [
+        { key: "sug:0", ...pickPair(), ambiguous: false },
+      ];
+
+      let curBoards = boards;
+      let curConns = conns;
+      let curSugs = suggestions;
+      let curLayout = layout;
+      let curExports: { id: string; name: string; end: { occ: string; conn: string } }[] = [
+        { id: "ex0", name: "OUT", end: { occ: boards[0].id, conn: boards[0].connectors[0].name } },
+      ];
+      const build = () => {
+        const d = {
+          occurrences: curBoards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+          connections: curConns,
+          exports: curExports,
+          layout: curLayout,
+        } as unknown as SystemDocument;
+        const v = fitView({ occurrences: curBoards, connections: [], suggestions: curSugs, subportSuggestions: [], findings: [] } as unknown as SystemView, d);
+        return { d, v };
+      };
+
+      // Prime cache with initial sheet
+      let { d, v } = build();
+      sheetGeometry(d, v);
+      // 1. Unchanged call
+      assertColdEqual(d, v, `s${s}:unchanged`);
+
+      // 2. Dismiss suggestions (shrinks pairs -> full reroute)
+      curSugs = [];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:dismiss`);
+
+      // 3. Append a new link at the end (no suggestions -> exercises append-only reuse)
+      curConns = [...curConns, { id: `l_add_${s}`, kind: "link", ...pickPair() }];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:add`);
+
+      // 4. Remove a link (alternate last vs interior)
+      if (curConns.length > 1) {
+        const drop = s % 2 === 0 ? curConns.length - 1 : ri(curConns.length);
+        curConns = curConns.filter((_, idx) => idx !== drop);
+        ({ d, v } = build());
+        assertColdEqual(d, v, `s${s}:remove`);
+      }
+
+      // 5. Sub-grid move by 0.1 mm (x or y)
+      const moveId = curBoards[ri(curBoards.length)].id;
+      curLayout = {
+        ...curLayout,
+        [moveId]: s % 2 === 0
+          ? { x: curLayout[moveId].x + 0.1, y: curLayout[moveId].y }
+          : { x: curLayout[moveId].x, y: curLayout[moveId].y + 0.1 },
+      };
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:move0.1`);
+
+      // 6. Rename a block and an export
+      curBoards = curBoards.map((b, idx) => (idx === 0 ? { ...b, name: `LONG_RENAMED_${s}` } : b));
+      curExports = [{ ...curExports[0], name: `RENAMED_EXPORT_${s}` }];
+      ({ d, v } = build());
+      assertColdEqual(d, v, `s${s}:rename`);
+    }
   });
 });

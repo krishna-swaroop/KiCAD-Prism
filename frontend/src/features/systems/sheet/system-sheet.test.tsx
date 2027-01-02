@@ -68,7 +68,7 @@ function makeSheetProps(document: SystemDocument, view: SystemView) {
 }
 
 describe("SystemSheet interactions", () => {
-  it("clears sub-port pin drag on Escape (cancelled) and pointercancel so later moves do not re-pick pins", () => {
+  it("clears sub-port pin drag on Escape (cancelled) so later moves do not re-pick pins", () => {
     const boards = [board("a", connector("J1", 6))];
     const document = {
       occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
@@ -90,22 +90,103 @@ describe("SystemSheet interactions", () => {
     const row1 = toScreen(24, 5.08);
     const row3 = toScreen(24, 10.16);
 
-    // Start dragging on row 1, then cancel via Escape (`cancelled` bump).
+    // Start dragging on row 1, cancel via Escape (`cancelled` bump), move over row 3, then release pointer.
+    // On the old code, `drag` stayed set so moving to row 3 re-picked pins 1..3 and releasing revealed "Group 3".
     sendPointer(host, "pointerDown", row1.x, row1.y, 0);
     rerender(<SystemSheet {...props} cancelled={1} />);
-    expect(screen.queryByRole("button", { name: /^Group/ })).toBeNull();
-
-    // Moving over row 3 after Escape must NOT re-pick pins.
     sendPointer(host, "pointerMove", row3.x, row3.y, 0);
+    sendPointer(host, "pointerUp", row3.x, row3.y, 0);
     expect(screen.queryByRole("button", { name: /^Group/ })).toBeNull();
+  });
 
-    // Start dragging again, then abort via pointercancel.
+  it("releases sub-port pin drag on pointercancel so later moves do not extend the picked pins", () => {
+    const boards = [board("a", connector("J1", 6))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [],
+      layout: { a: { x: 0, y: 0, unfolded: ["J1"] } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const props = makeSheetProps(document, view);
+    const { container } = render(<SystemSheet {...props} />);
+    const host = screen.getByTestId("system-sheet");
+    const svg = container.querySelector("svg")!;
+    const [vx, vy, vw, vh] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const toScreen = (wx: number, wy: number) => ({
+      x: ((wx - vx) / vw) * 800,
+      y: ((wy - vy) / vh) * 600,
+    });
+
+    const row1 = toScreen(24, 5.08);
+    const row3 = toScreen(24, 10.16);
+
     sendPointer(host, "pointerDown", row1.x, row1.y, 0);
     sendPointer(host, "pointerCancel", row1.x, row1.y, 0);
-    const groupAfterCancel = screen.queryByRole("button", { name: /^Group/ })?.textContent;
+    // Drag ended on pointercancel, so "Group 1" is visible and moving to row 3 + releasing must not grow it to "Group 3".
+    expect(screen.getByRole("button", { name: /^Group/ }).textContent).toBe("Group 1");
     sendPointer(host, "pointerMove", row3.x, row3.y, 0);
-    // Count must stay at 1 (not grow to 3) because drag ended on pointercancel.
-    expect(screen.queryByRole("button", { name: /^Group/ })?.textContent).toBe(groupAfterCancel);
+    sendPointer(host, "pointerUp", row3.x, row3.y, 0);
+    expect(screen.getByRole("button", { name: /^Group/ }).textContent).toBe("Group 1");
+  });
+
+  it("keeps a draft wire and placing ghost following the pointer during a right-button pan", () => {
+    const boards = [board("a", connector("J1", 2)), board("b", connector("J1", 2))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [],
+      layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+
+    // 1. Draft wire follows the pointer while panning with the right button.
+    const { rerender, container } = render(<SystemSheet {...makeSheetProps(document, view)} tool="link" />);
+    const host = screen.getByTestId("system-sheet");
+    const svg = container.querySelector("svg")!;
+    const [vx, vy, vw, vh] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const toScreen = (wx: number, wy: number) => ({
+      x: ((wx - vx) / vw) * 800,
+      y: ((wy - vy) / vh) * 600,
+    });
+
+    const pinA = toScreen(17.78, 2.54);
+    sendPointer(host, "pointerDown", pinA.x, pinA.y, 0);
+    sendPointer(host, "pointerUp", pinA.x, pinA.y, 0);
+    sendPointer(host, "pointerMove", 500, 300, 0);
+
+    // Right-button pan: camera shifts left-to-right by +120 px while pointer moves to (620, 360).
+    // The world point under the pointer stays anchored at the panned start, whereas stale `pointer` would drift by 120 px!
+    const draftEnd = () => {
+      const pts = container.querySelector('polyline[stroke-dasharray="0.8 0.5"]')?.getAttribute("points")?.trim().split(" ");
+      return pts?.[pts.length - 1];
+    };
+    const endAtPanStart = draftEnd();
+    expect(endAtPanStart).toBeTruthy();
+
+    sendPointer(host, "pointerDown", 500, 300, 2);
+    sendPointer(host, "pointerMove", 520, 310, 2); // crosses SLOP -> panning = true
+    sendPointer(host, "pointerMove", 620, 360, 2); // while panning = true
+    // Moving the pointer along with the pan keeps the same world spot under the mouse (not shifted by the pan delta).
+    const [ex0, ey0] = endAtPanStart!.split(",").map(Number);
+    const [ex1, ey1] = draftEnd()!.split(",").map(Number);
+    expect(ex1).toBeCloseTo(ex0, 1);
+    expect(ey1).toBeCloseTo(ey0, 1);
+    sendPointer(host, "pointerUp", 620, 360, 2);
+
+    // 2. Placing ghost follows the pointer during a pan too.
+    rerender(<SystemSheet {...makeSheetProps(document, view)} placing="Board" />);
+    sendPointer(host, "pointerMove", 400, 300, 0);
+    const ghostPos = () => {
+      const rect = container.querySelector('rect[stroke-dasharray="1 0.6"]');
+      return rect ? { x: Number(rect.getAttribute("x")), y: Number(rect.getAttribute("y")) } : null;
+    };
+    const beforePan = ghostPos()!;
+    sendPointer(host, "pointerDown", 400, 300, 2);
+    sendPointer(host, "pointerMove", 420, 310, 2);
+    sendPointer(host, "pointerMove", 520, 360, 2);
+    const duringPan = ghostPos()!;
+    expect(duringPan.x).toBeCloseTo(beforePan.x, 1);
+    expect(duringPan.y).toBeCloseTo(beforePan.y, 1);
+    sendPointer(host, "pointerUp", 520, 360, 2);
   });
 
   it("recomputes draft wire endpoint under the pointer after wheel zoom", () => {

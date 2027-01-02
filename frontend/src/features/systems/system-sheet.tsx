@@ -298,9 +298,9 @@ export function SystemSheet(props: SystemSheetProps) {
   };
 
   const move = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (panning) return;
     const nextPointer = pointerFrom(event);
     setPointer(nextPointer);
+    if (panning) return;
     const at = nextPointer && camera ? { x: camera.cx + nextPointer.dx / camera.zoom, y: camera.cy + nextPointer.dy / camera.zoom } : null;
     if (at && grouping.dragging) grouping.move(geometry, at);
     const g = gesture.current;
@@ -315,15 +315,20 @@ export function SystemSheet(props: SystemSheetProps) {
       setBox({ from: g.from, x: event.clientX - edge.left, y: event.clientY - edge.top, add: adds(event) });
     } else if (g.kind === "move") {
       g.moved = true;
-      const to: Moved = Object.fromEntries(Object.entries(g.origins).map(([id, from]) => [id, { x: snap(from.x + dx), y: snap(from.y + dy) }]));
-      // The sheet only changes when a block reaches the next grid point.
-      if (dragged && Object.entries(to).every(([id, p]) => dragged.to[id]?.x === p.x && dragged.to[id].y === p.y)) return;
+      const present = stored.occurrences ? new Set(stored.occurrences.map((o) => o.id)) : null;
+      const to: Moved = {};
+      for (const [id, from] of Object.entries(g.origins)) {
+        if (!present || present.has(id)) to[id] = { x: snap(from.x + dx), y: snap(from.y + dy) };
+      }
       // A line put somewhere goes along when both its blocks do.
-      const [one] = Object.keys(g.origins);
+      const [one] = Object.keys(to);
       for (const c of one ? stored.connections ?? [] : []) {
         const own = stored.layout?.[c.id]?.route;
         if (own && to[c.a.occ] && to[c.b.occ]) to[c.id] = { route: own.map((v) => ({ ...v, x: v.x + to[one].x! - g.origins[one].x, y: v.y + to[one].y! - g.origins[one].y })) };
       }
+      // The sheet only changes when a block reaches the next grid point or the moved set shrinks.
+      if (dragged && Object.keys(dragged.to).length === Object.keys(to).length
+        && Object.entries(to).every(([id, p]) => dragged.to[id]?.x === p.x && dragged.to[id].y === p.y)) return;
       setDragged({ to, base: g.base, movedIds: g.movedIds });
     } else if (g.kind === "run") {
       g.moved = true;
@@ -368,7 +373,12 @@ export function SystemSheet(props: SystemSheetProps) {
     setBox(null);
     if ((g?.kind === "move" || g?.kind === "run") && !g.moved && g.alone) onSelect(g.alone);
     if ((g?.kind === "move" || g?.kind === "run") && dragged) {
-      if (Object.keys(dragged.to).length) props.onMove(dragged.to);
+      let to = dragged.to;
+      if (g.kind === "move" && stored.occurrences) {
+        const liveIds = new Set([...stored.occurrences.map((o) => o.id), ...(stored.connections ?? []).map((c) => c.id)]);
+        to = Object.fromEntries(Object.entries(to).filter(([id]) => liveIds.has(id)));
+      }
+      if (Object.keys(to).length) props.onMove(to);
       setDragged(null);
     }
     if (g?.kind === "wire" && g.moved && at) {

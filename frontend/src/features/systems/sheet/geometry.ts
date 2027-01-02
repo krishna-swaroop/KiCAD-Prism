@@ -451,12 +451,52 @@ export function sheetItems(document: SystemDocument, view: SystemView | undefine
 }
 
 function sameItemLayout(a: SheetItem, b: SheetItem): boolean {
-  if (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.pins.length !== b.pins.length) return false;
+  if (a.kind !== b.kind || a.name !== b.name || a.value !== b.value
+    || a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.pins.length !== b.pins.length) return false;
   for (let i = 0; i < a.pins.length; i += 1) {
     const pa = a.pins[i], pb = b.pins[i];
-    if (pa.side !== pb.side || pa.end.x !== pb.end.x || pa.end.y !== pb.end.y || pa.name !== pb.name || pa.face !== pb.face) return false;
+    if (pa.side !== pb.side || pa.end.x !== pb.end.x || pa.end.y !== pb.end.y
+      || pa.name !== pb.name || pa.number !== pb.number || pa.mount !== pb.mount || pa.face !== pb.face) return false;
   }
   return true;
+}
+
+const geometryMeta = new WeakMap<SheetGeometry, {
+  findings: SystemView["findings"] | undefined;
+  subports: SystemDocument["subports"];
+}>();
+
+function buildMarkers(items: SheetItem[], wires: SheetWire[], findings: SystemView["findings"] | undefined): SheetMarker[] {
+  const markerTargets = new Set<string>();
+  for (const i of items) markerTargets.add(i.id);
+  for (const w of wires) markerTargets.add(w.id);
+
+  const worst = new Map<string, "error" | "warning">();
+  const said = new Map<string, string[]>();
+  for (const finding of findings ?? []) {
+    if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
+    let text: string | undefined;
+    for (const id of finding.items) {
+      if (!markerTargets.has(id)) continue;
+      if (worst.get(id) !== "error") worst.set(id, finding.severity);
+      if (text === undefined) text = readable(finding);
+      const list = said.get(id);
+      if (list) list.push(text);
+      else said.set(id, [text]);
+    }
+  }
+  const markers: SheetMarker[] = [];
+  for (const i of items) {
+    const severity = worst.get(i.id);
+    const about = severity ? said.get(i.id) : undefined;
+    if (severity && about) markers.push({ item: i.id, severity, about, at: { x: i.x + i.w, y: i.y } });
+  }
+  for (const wire of wires) {
+    const severity = worst.get(wire.id);
+    const about = severity ? said.get(wire.id) : undefined;
+    if (severity && about) markers.push({ item: wire.id, severity, about, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
+  }
+  return markers;
 }
 
 function markOnLine(points: Point[]): Point {
@@ -476,9 +516,10 @@ function samePoint(a: Point, b: Point): boolean {
 }
 
 /**
- * Live block drag geometry: keeps every wire not attached to a moved block exactly as it was when
- * the drag started (including its mark and object identity), translates wires whose both ends moved
- * together by the same delta, and draws newly stretched attached wires as simple orthogonal paths.
+ * Live block drag geometry: keeps every wire whose ends have not moved (including unattached wires and
+ * wires of a block dragged back to its start) exactly as it was in `base`, translates wires whose both
+ * ends moved together by the same delta, and draws newly stretched attached wires as simple orthogonal
+ * paths. Reflects any mid-drag updates to names, sub-ports, deleted blocks, or findings from `document`/`view`.
  * On drop, the caller switches back to exact `sheetGeometry`.
  */
 export function dragSheetGeometry(
@@ -487,6 +528,9 @@ export function dragSheetGeometry(
   view: SystemView | undefined,
   movedIds: ReadonlySet<string>,
 ): SheetGeometry {
+  const patched = patchedLinks(document);
+  const baseMeta = geometryMeta.get(base);
+  const subportsSame = baseMeta !== undefined && baseMeta.subports === document.subports;
   const { occurrences, connections, stacked, items: nextItems, subportsOf, isOpen, rowsByConn } = buildItems(document, view);
   const baseItemById = new Map(base.items.map((it) => [it.id, it]));
   const items = nextItems.map((it) => {
@@ -514,20 +558,21 @@ export function dragSheetGeometry(
       if (list) list.push(g); else baseGroupsByKey.set(k, [g]);
     }
     for (const o of occurrences) {
-      const unchangedItem = !movedIds.has(o.id) && baseItemById.get(o.id) === itemById.get(o.id);
+      const unchangedItem = subportsSame && baseItemById.get(o.id) === itemById.get(o.id);
       for (const c of o.connectors) {
         const key = connectorKey(o.id, c.name);
         const rows = rowsByConn.get(key);
         if (!rows?.length) continue;
+        const open = isOpen(o.id, c.name);
         const prevBus = unchangedItem ? baseBusByKey.get(key) : undefined;
-        if (prevBus) {
+        if (prevBus && prevBus.open === open) {
           buses.push(prevBus);
           const prevGroups = baseGroupsByKey.get(key);
           if (prevGroups) branches.push(...prevGroups);
           continue;
         }
         const pin = pins.get(key);
-        const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(key) ?? [], isOpen(o.id, c.name), rows);
+        const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(key) ?? [], open, rows);
         if (!drawn) continue;
         buses.push(drawn.bus);
         branches.push(...drawn.groups);
@@ -541,7 +586,7 @@ export function dragSheetGeometry(
   };
   const hierLabels = document.exports?.length
     ? labels(document, new Map([...pins].map(([key, pin]) => [key, freeRow(pin) ?? pin])), branches)
-    : base.labels;
+    : base.labels.length === 0 ? base.labels : [];
 
   const missing: SheetGeometry["missing"] = [];
   const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
@@ -565,6 +610,7 @@ export function dragSheetGeometry(
   };
 
   const baseWireById = new Map(base.wires.map((w) => [w.id, w]));
+  const wireById = new Map<string, SheetWire>();
   const updatedWireById = new Map<string, SheetWire>();
   const wires: SheetWire[] = [];
   for (const c of connections) {
@@ -572,9 +618,19 @@ export function dragSheetGeometry(
     const a = portOf(c.a, c.faces?.a);
     const b = portOf(c.b, c.faces?.b);
     if (!a || !b) continue;
-    if (prev && !movedIds.has(c.a.occ) && !movedIds.has(c.b.occ)
-      && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
-      wires.push(prev);
+    const isPatched = patched.has(c.id);
+    const metaSame = prev !== undefined
+      && prev.kind === c.kind
+      && prev.status === c.status
+      && prev.pinCount === c.pins.length
+      && Boolean(prev.patched) === isPatched;
+    if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+      const kept: SheetWire = metaSame
+        ? prev
+        : { ...prev, kind: c.kind, status: c.status, pinCount: c.pins.length, ...(isPatched ? { patched: true } : { patched: undefined }) };
+      wires.push(kept);
+      wireById.set(kept.id, kept);
+      if (!metaSame) updatedWireById.set(kept.id, kept);
       continue;
     }
     if (prev && movedIds.has(c.a.occ) && movedIds.has(c.b.occ)) {
@@ -584,19 +640,32 @@ export function dragSheetGeometry(
       if (Math.abs((b.end.x - last.x) - dx) < 1e-6 && Math.abs((b.end.y - last.y) - dy) < 1e-6) {
         const shifted: SheetWire = {
           ...prev,
+          kind: c.kind,
+          status: c.status,
+          pinCount: c.pins.length,
+          ...(isPatched ? { patched: true } : { patched: undefined }),
           points: prev.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
           mark: { x: prev.mark.x + dx, y: prev.mark.y + dy },
         };
         wires.push(shifted);
+        wireById.set(shifted.id, shifted);
         updatedWireById.set(shifted.id, shifted);
         continue;
       }
     }
     const points = route(a, b);
-    const next: SheetWire = prev
-      ? { ...prev, points, mark: markOnLine(points), blocked: undefined, held: false }
-      : { id: c.id, kind: c.kind, points, mark: markOnLine(points), status: c.status, pinCount: c.pins.length };
+    const next: SheetWire = {
+      id: c.id,
+      kind: c.kind,
+      points,
+      mark: markOnLine(points),
+      status: c.status,
+      pinCount: c.pins.length,
+      ...(isPatched ? { patched: true } : {}),
+      held: false,
+    };
     wires.push(next);
+    wireById.set(next.id, next);
     updatedWireById.set(next.id, next);
   }
 
@@ -609,9 +678,8 @@ export function dragSheetGeometry(
       const a = pins.get(connectorKey(s.a.occ, s.a.conn));
       const b = pins.get(connectorKey(s.b.occ, s.b.conn));
       if (!a || !b) continue;
-      if (prev && !movedIds.has(s.a.occ) && !movedIds.has(s.b.occ)
-        && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
-        ghosts.push(prev);
+      if (prev && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+        ghosts.push(prev.ambiguous === s.ambiguous ? prev : { ...prev, ambiguous: s.ambiguous });
         continue;
       }
       const points = route(a, b);
@@ -619,21 +687,34 @@ export function dragSheetGeometry(
     }
   }
 
-  let markersChanged = false;
-  const nextMarkers = base.markers.map((m) => {
-    const curItem = itemById.get(m.item);
-    if (curItem && curItem !== baseItemById.get(m.item)) {
+  let markers: SheetMarker[];
+  if (baseMeta !== undefined && baseMeta.findings === view?.findings) {
+    let markersChanged = false;
+    const nextMarkers: SheetMarker[] = [];
+    for (const m of base.markers) {
+      const curItem = itemById.get(m.item);
+      if (curItem) {
+        if (curItem !== baseItemById.get(m.item)) {
+          markersChanged = true;
+          nextMarkers.push({ ...m, at: { x: curItem.x + curItem.w, y: curItem.y } });
+        } else nextMarkers.push(m);
+        continue;
+      }
+      const curWire = wireById.get(m.item);
+      if (curWire) {
+        const updatedWire = updatedWireById.get(m.item);
+        if (updatedWire) {
+          markersChanged = true;
+          nextMarkers.push({ ...m, at: { x: updatedWire.mark.x + 3.81, y: updatedWire.mark.y - 1.27 } });
+        } else nextMarkers.push(m);
+        continue;
+      }
       markersChanged = true;
-      return { ...m, at: { x: curItem.x + curItem.w, y: curItem.y } };
     }
-    const updatedWire = updatedWireById.get(m.item);
-    if (updatedWire) {
-      markersChanged = true;
-      return { ...m, at: { x: updatedWire.mark.x + 3.81, y: updatedWire.mark.y - 1.27 } };
-    }
-    return m;
-  });
-  const markers = markersChanged ? nextMarkers : base.markers;
+    markers = markersChanged ? nextMarkers : base.markers;
+  } else {
+    markers = buildMarkers(items, wires, view?.findings);
+  }
 
   let maxX = base.page.w;
   let maxY = base.page.h;
@@ -655,10 +736,12 @@ export function dragSheetGeometry(
   const page = nextW === base.page.w && nextH === base.page.h ? base.page : { w: nextW, h: nextH };
   const nextMissing = missing.length === 0 && base.missing.length === 0 ? base.missing : missing;
 
-  return {
+  const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing: nextMissing,
     page,
   };
+  geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
+  return result;
 }
 
 export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
@@ -758,33 +841,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     } else ghosts.push({ key: p.c.key, points, mark: marks[i], ambiguous: p.c.ambiguous });
   });
 
-  const markerTargets = new Set<string>();
-  for (const i of items) markerTargets.add(i.id);
-  for (const w of wires) markerTargets.add(w.id);
-
-  const worst = new Map<string, "error" | "warning">();
-  const said = new Map<string, string[]>();
-  for (const finding of view?.findings ?? []) {
-    if (finding.accepted || (finding.severity !== "error" && finding.severity !== "warning")) continue;
-    let text: string | undefined;
-    for (const id of finding.items) {
-      if (!markerTargets.has(id)) continue;
-      if (worst.get(id) !== "error") worst.set(id, finding.severity);
-      if (text === undefined) text = readable(finding);
-      const list = said.get(id);
-      if (list) list.push(text);
-      else said.set(id, [text]);
-    }
-  }
-  const markers: SheetMarker[] = [];
-  for (const i of items) {
-    const severity = worst.get(i.id);
-    if (severity) markers.push({ item: i.id, severity, about: said.get(i.id)!, at: { x: i.x + i.w, y: i.y } });
-  }
-  for (const wire of wires) {
-    const severity = worst.get(wire.id);
-    if (severity) markers.push({ item: wire.id, severity, about: said.get(wire.id)!, at: { x: wire.mark.x + 3.81, y: wire.mark.y - 1.27 } });
-  }
+  const markers = buildMarkers(items, wires, view?.findings);
 
   let maxX = 0;
   let maxY = 0;
@@ -810,10 +867,12 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   for (const l of hierLabels) {
     if (l.at.x + l.w + 12.7 > maxX) maxX = l.at.x + l.w + 12.7;
   }
-  return {
+  const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
     page: { w: Math.max(420, up(maxX, 10)), h: Math.max(297, up(maxY, 10)) },
   };
+  geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
+  return result;
 }
 
 // --- Lazy spatial & id index per SheetGeometry (WeakMap keeps SheetGeometry pure and JSON-identical) ---
