@@ -80,6 +80,14 @@ it("adds and changes wires from a pasted block, and says which rows it did not u
   const next = after(result.ops);
   expect(lines(next)).toEqual(["w1 c1-1 c2-1", "w2 c1-2 c2-2", "w3 c1-3 c2-3"]);
   expect(next.wires[0]).toMatchObject({ awg: 24, color: "red", stripe: "white" });
+  // A blank line skips its row without shifting later lines onto earlier wires.
+  const three = shown(preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])]));
+  const gapped = pasteRows(three, three.wires, "24\n\t\n26", 0, "size");
+  expect(gapped).toMatchObject({ added: 0, changed: 2, refused: [] });
+  expect(after(gapped.ops, preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "3") }])])).wires.map((w) => w.awg)).toEqual([24, undefined, 26]);
+  // Pasting the same pin for both ends of an existing wire is refused.
+  const selfLoop = pasteRows(h, h.wires, "C1-3\tC1-3", 0, "from");
+  expect(selfLoop).toMatchObject({ added: 0, changed: 0, refused: ["Row 1: Same pin"] });
 });
 
 it("lists used pins first, and draws a wire between the facing sides", () => {

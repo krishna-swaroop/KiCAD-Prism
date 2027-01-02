@@ -89,6 +89,14 @@ it("does not write over a note someone else has changed meanwhile", () => {
   expect(onApply.mock.calls[0][0][0].notes).toEqual([{ text: "Theirs" }, { text: "B edited" }]);
 });
 
+it("edits the chosen occurrence when two notes are identical", () => {
+  const { onApply } = open({ notes: [{ text: "Check" }, { text: "Check" }] });
+  choose("Note 2", "Edit");
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Check torque" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(onApply.mock.calls[0][0][0].notes).toEqual([{ text: "Check" }, { text: "Check torque" }]);
+});
+
 it("says a picture is missing", () => {
   open({ pictures: [{ file: "a.png", caption: "Latch" }] });
   fireEvent.error(screen.getByRole("img", { name: "Latch" }));

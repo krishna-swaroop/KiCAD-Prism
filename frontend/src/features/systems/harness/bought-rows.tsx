@@ -13,10 +13,12 @@ export const colourText = ({ color, stripe }: PinoutWire) => [color, stripe].fil
 
 /** Its part, and the wires in it. */
 export function BoughtPart({ harness, item, pinout, canEdit, onApply }: { harness: ViewHarness; item: { end: ViewEnd } | { cable: ViewCable }; pinout: Pinout | undefined; canEdit: boolean; onApply: (ops: Op[]) => void }) {
-  const { part } = "end" in item ? item.end : item.cable;
+  const { id: itemId, part } = "end" in item ? item.end : item.cable;
   // The catalog takes a moment to answer. By then the harness may have changed, or another part been chosen.
   const now = useRef({ harness, item, onApply, choice: 0 });
   useEffect(() => { Object.assign(now.current, { harness, item, onApply }); });
+  // Cancel any pending lookup if this panel unmounts or moves to another item/harness.
+  useEffect(() => () => { now.current.choice += 1; }, [harness.id, itemId]);
   const choose = async (mpn: string | null) => {
     const choice = now.current.choice += 1;
     const pinout = mpn ? await findPinout(mpn).catch(() => null) : null;
