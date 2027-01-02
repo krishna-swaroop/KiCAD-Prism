@@ -121,7 +121,7 @@ export function MakerChoices({ choices, onDecided }: { choices: readonly SupplyC
   };
   if (choices.length === 0) return null;
   return (
-    <CollapsibleSection id="review-choices" title="Needs a choice" count={choices.length}>
+    <CollapsibleSection stickyHeader id="review-choices" title="Needs a choice" count={choices.length}>
       {choices.length > 1 ? <BulkBar choices={choices} selected={selected} onSelect={setPicked} onDecided={onDecided} /> : null}
       <ul className="divide-y">
         {choices.map((choice) => (

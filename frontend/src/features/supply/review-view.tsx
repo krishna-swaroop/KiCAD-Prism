@@ -23,8 +23,9 @@ export function ReviewView({ user, after, othersWaiting = false }: { user: User 
   const canDecide = canReviewSupply(user?.role);
 
   return (
-    <div className="themed-scrollbar relative h-full overflow-y-auto p-4">
-      <div className="space-y-6">
+    <div className="themed-scrollbar relative h-full overflow-y-auto">
+      {/* The padding is inside what scrolls, so a section's row sticks to the very top. */}
+      <div className="space-y-6 p-4">
         {status === "loading" ? <Skeleton className="h-40 w-full" aria-label="Loading the review queue" /> : null}
         {status === "error" ? (
           <LoadError error={error} onRetry={retry} />
@@ -46,7 +47,7 @@ export function ReviewView({ user, after, othersWaiting = false }: { user: User 
             <OtherNumberPins groups={queue.other_numbers ?? []} canDecide={canDecide} onDecided={refresh} />
 
             {queue.listings.length > 0 ? (
-              <CollapsibleSection id="review-listings" title="Listings waiting" count={queue.counts.unresolved + queue.counts.near}>
+              <CollapsibleSection stickyHeader id="review-listings" title="Listings waiting" count={queue.counts.unresolved + queue.counts.near}>
                 <div className="space-y-2 p-2">
                   {queue.listings.map((listing) => (
                     <ListingRow key={listing.id} listing={listing} canDecide={canDecide} onDecided={refresh} />

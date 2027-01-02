@@ -26,13 +26,13 @@ export function SeveralListings({ canDecide, user = null }: { canDecide: boolean
   const [openPart, setOpenPart] = useState<string | null>(null);
   const items = data?.items ?? [];
   if (status === "error" && !data) {
-    return <CollapsibleSection id="review-several" title="Several listings at a distributor" count={0} startOpen><ReadFailed error={error} onRetry={retry} /></CollapsibleSection>;
+    return <CollapsibleSection stickyHeader id="review-several" title="Several listings at a distributor" count={0} startOpen><ReadFailed error={error} onRetry={retry} /></CollapsibleSection>;
   }
   if (items.length === 0) return null;
   const shown = onlyOpen ? items.filter((item) => !item.picked_by) : items;
   const open = items.filter((item) => !item.picked_by).length;
   return (
-    <CollapsibleSection id="review-several" title="Several listings at a distributor" count={items.length} startOpen={false}>
+    <CollapsibleSection stickyHeader id="review-several" title="Several listings at a distributor" count={items.length} startOpen={false}>
       <div className="space-y-2 p-2">
         <button
           type="button" aria-pressed={onlyOpen} onClick={() => setOnlyOpen(!onlyOpen)}

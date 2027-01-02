@@ -33,7 +33,7 @@ export function WorkItemsSection({ email, canFollow, canDecide }: { email: strin
   const [open, setOpen] = useState<SupplyWorkItem | null>(null);
   const items = loaded.data ?? [];
   return (
-    <CollapsibleSection id="review-work-items" title="Work items" count={items.length} startOpen>
+    <CollapsibleSection stickyHeader id="review-work-items" title="Work items" count={items.length} startOpen>
       <div role="group" aria-label="Work item lists" className="flex flex-wrap gap-1 px-3 py-2">
         {LISTS.map((item) => (
           <Button key={item.key} size="sm" variant={list === item.key ? "secondary" : "ghost"} aria-pressed={list === item.key} onClick={() => setList(item.key)}>

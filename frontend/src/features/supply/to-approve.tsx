@@ -47,7 +47,7 @@ export function ToApprove({ items, canDecide, onDecided }: { items: SupplyToAppr
   const count = waivers.length + alternates.length + dismissals.length + mutes.length;
   if (count === 0) return null;
   return (
-    <CollapsibleSection id="review-to-approve" title="To approve" count={count}>
+    <CollapsibleSection stickyHeader id="review-to-approve" title="To approve" count={count}>
       <ul className="divide-y">
         {alternates.map((item) => (
           <Row

@@ -79,7 +79,7 @@ export function MatchedByPrism({ matched, canDecide, onDecided }: { matched: Sup
   const count = matched?.total ?? 0;
   if (!matched || count === 0) return null;
   return (
-    <CollapsibleSection id="review-matched" title="Matched by Prism" count={count} startOpen={false}>
+    <CollapsibleSection stickyHeader id="review-matched" title="Matched by Prism" count={count} startOpen={false}>
       {canDecide && count > 1 ? <AcceptAll count={count} onDecided={onDecided} /> : null}
       <ul className="divide-y">
         {matched.aliases.map((alias) => <LearnedRow key={alias.alias_key} alias={alias} canDecide={canDecide} onDecided={onDecided} />)}

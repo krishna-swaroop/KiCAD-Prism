@@ -142,7 +142,7 @@ export function UnmatchedStockSection({ canDecide, onDecided }: { canDecide: boo
   const state = loaded.data;
   if (loaded.status === "error" && !state) {
     return (
-      <CollapsibleSection id="review-unmatched-stock" title="Unmatched local stock" count={0} startOpen>
+      <CollapsibleSection stickyHeader id="review-unmatched-stock" title="Unmatched local stock" count={0} startOpen>
         <LoadError error={loaded.error} onRetry={loaded.retry} className="m-3 w-auto" />
       </CollapsibleSection>
     );
@@ -177,7 +177,7 @@ export function UnmatchedStockSection({ canDecide, onDecided }: { canDecide: boo
     }
   };
   return (
-    <CollapsibleSection id="review-unmatched-stock" title="Unmatched local stock" count={state.counts.waiting}>
+    <CollapsibleSection stickyHeader id="review-unmatched-stock" title="Unmatched local stock" count={state.counts.waiting}>
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
         <div role="group" aria-label="Unmatched stock groups" className="flex flex-wrap gap-1">
           {GROUPS.map((item) => (
