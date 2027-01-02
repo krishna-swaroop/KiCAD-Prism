@@ -185,7 +185,7 @@ function LinkPanel(props: RailProps & { id: string }) {
           }))} />
         {canEdit ? <div className="pt-1"><ThroughMenu choices={others} disabled={!own.length} onPick={(patch) => go(waysOnto(document, own, id, legs.length - 1, { patch })[0])} /></div> : null}
       </Figure>
-      <Issues findings={view.findings} about={(item) => item === id} />
+      <Issues findings={view.findings} match={{ exact: id }} />
       {own.length ? (
         <Section title="Pins" count={own.length} action={canEdit && carriers.every(Boolean) ? <WireMissing document={document} model={model} pins={pins} links={[id]} onApply={onApply} /> : null}>
           <NetList lines={lines} onPick={(ids) => onTrace({ at: link.a.occ, conn: link.a.conn, pin: ids[0] })}

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import type { Point3, Seat, ViewHarness } from "./api";
-import { faceOf, packed, sectionOf } from "./rail-geometry";
+import { faceOf, minPitch, packed, sectionOf } from "./rail-geometry";
 import { traceRows } from "./trace";
 
 const seat = (normal: Point3, key: Point3, pins: Record<string, Point3>) => ({ pointMm: [0, 0, 0], normal, source: "footprint", pins, housing: { atMm: [0, 0, 0], key, sizeMm: [1, 1, 1] } }) as unknown as Seat;
@@ -68,4 +68,29 @@ it("keeps a net's last way on in its lane and turns the others off it", () => {
   expect(rows.map((r) => [r.index, r.lane, r.past, r.turns, r.goesOn])).toEqual([
     [0, 0, [], false, true], [1, 1, [0], true, true], [2, 1, [0], false, false], [3, 0, [], false, false],
   ]);
+});
+
+it("detects cross-cell overlaps in faceOf and computes exact minPitch on 400 pins", () => {
+  // Two pins straddling the 0.2 mm grid boundary (0.19 and 0.21 -> distance 0.02 < 0.2).
+  const close = seat([0, 0, 1], [-1, 0, 0], { 1: [0, 0, 0], 2: [-0.19, 0, 0], 3: [-0.21, 0, 0] });
+  expect(faceOf(close, ["1", "2", "3"])).toBeNull();
+
+  // 400-pin 20x20 grid with 1.27 mm pitch plus one slightly closer pair at 0.8 mm.
+  const pins = Array.from({ length: 400 }, (_, i) => String(i + 1));
+  const map: Record<string, Point3> = Object.fromEntries(pins.map((n, i) => [n, [-(i % 20) * 1.27, Math.floor(i / 20) * 1.27, 0]]));
+  map["2"] = [-0.8, 0, 0];
+  const face = faceOf(seat([0, 0, 1], [-1, 0, 0], map), pins)!;
+  expect(face).toHaveLength(400);
+  expect(minPitch(face)).toBeCloseTo(0.8, 6);
+});
+
+it("packs 60 mixed-size wires tightly without overlap", () => {
+  const sizes = Array.from({ length: 60 }, (_, i) => ({ id: `w${i}`, d: 0.8 + (i % 5) * 0.3 }));
+  const discs = packed(sizes);
+  expect(discs).toHaveLength(60);
+  for (let i = 0; i < discs.length; i += 1) {
+    for (let j = i + 1; j < discs.length; j += 1) {
+      expect(Math.hypot(discs[i].x - discs[j].x, discs[i].y - discs[j].y)).toBeGreaterThan((discs[i].d + discs[j].d) / 2 - 1e-3);
+    }
+  }
 });

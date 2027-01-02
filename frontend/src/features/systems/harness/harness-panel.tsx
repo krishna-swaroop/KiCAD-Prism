@@ -111,6 +111,7 @@ export function HarnessPanel(props: Wired & {
   const [added, add] = useAdded();
   const own = document.harnesses!.find((h) => h.id === id)!;
   const harness = view.harnesses.find((h) => h.id === id);
+  const harnessNets = useMemo(() => new Set(harness?.wires.map((w) => w.net)), [harness?.wires]);
   const uncopied = notCopied(own);
   const defaults = own.defaults ?? {};
   const set = (patch: object) => onApply([{ op: "set-harness", id, defaults: patch }]);
@@ -150,7 +151,7 @@ export function HarnessPanel(props: Wired & {
           { label: "Lengths", ...(cuts.length ? { done: cuts.filter((w) => !doubtful(w)).length, of: cuts.length } : { done: bundles.length - guessed.size, of: bundles.length }), onNext: toMeasure && onBundle ? () => onBundle(toMeasure) : undefined },
         ]} />
       </Figure>
-      <Issues findings={view.findings} skip={SAID} about={(item) => item === id} nets={new Set(harness?.wires.map((w) => w.net))} />
+      <Issues findings={view.findings} skip={SAID} match={{ exact: id }} nets={harnessNets} />
       {canEdit || own.partNumber ? (
         <Section>
           <div data-fields>

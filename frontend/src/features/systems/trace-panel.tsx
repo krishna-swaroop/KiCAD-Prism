@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { CircuitBoard, FileText, Loader2, X } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -19,7 +19,12 @@ const STOPS: Record<TraceStop["reason"], string> = {
 
 function groupBy<T>(items: T[], key: (item: T) => string): [string, T[]][] {
   const groups = new Map<string, T[]>();
-  for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+  for (const item of items) {
+    const k = key(item);
+    let list = groups.get(k);
+    if (!list) groups.set(k, (list = []));
+    list.push(item);
+  }
   return [...groups];
 }
 
@@ -55,7 +60,7 @@ const HOP = 48;
 const laneAt = (lane: number) => 16 + Math.min(lane, 8) * LANE;
 const LINE = "absolute w-0.5 bg-kind-link/60";
 
-function SegmentView({ row, known, request, onSelect, onTrace }: {
+const SegmentView = memo(function SegmentView({ row, known, request, onSelect, onTrace }: {
   /** The name at the top of the panel; a board that calls the net so does not say it again. */
   known: string | undefined;
   row: TraceRow; request: TraceRequest; onSelect: (id: string) => void; onTrace: (request: TraceRequest) => void;
@@ -74,7 +79,11 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
     }),
   ].join(" · ") || null;
   const [sch, pcb] = [boardUrl(segment, "sch", landing), boardUrl(segment, "pcb", landing)];
-  const differs = segment.pins.filter((p) => p.schematicNet);
+  const lines = useMemo(() => pinLines(segment.pins), [segment.pins]);
+  const differsByNet = useMemo(() => {
+    const differs = segment.pins.filter((p) => p.schematicNet);
+    return differs.length ? groupBy(differs, (p) => p.schematicNet!) : [];
+  }, [segment.pins]);
   const net = (segment.net && spelt(segment.net)) ?? ([...new Set(segment.pins.flatMap((p) => (p.name && p.name !== p.number ? [p.name] : [])))].join(", ") || (segment.source.projectId ? "No net" : "No name"));
   return (
     <li className="relative pb-3 pr-4 text-xs" style={{ paddingLeft: x + 20 }}>
@@ -111,7 +120,7 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
       </div>
       {net.slice(net.lastIndexOf("/") + 1) === known ? null : <div className="font-mono [overflow-wrap:anywhere]">{net}</div>}
       <ul className="space-y-0.5" aria-label={`${segment.name} pins`}>
-        {pinLines(segment.pins).map((line) => (
+        {lines.map((line) => (
           <li key={`${line.conn}${line.pins[0]}`} className="flex items-baseline justify-between gap-2">
             <button type="button" className="min-w-0 truncate text-left font-mono enabled:hover:underline" title={`${line.conn} ${line.pins.join(", ")}`}
               onClick={() => onSelect(inner.length ? own : connectorKey(own, line.conn))}>
@@ -123,9 +132,9 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
           </li>
         ))}
       </ul>
-      {differs.length > 0 ? (
+      {differsByNet.length > 0 ? (
         <div className="mt-1 text-warning-text">
-          {groupBy(differs, (p) => p.schematicNet!).map(([net, pins]) => (
+          {differsByNet.map(([net, pins]) => (
             <div key={net}>{`Schematic: ${net} at ${pins.map((p) => `${p.conn}.${p.number}`).join(", ")}`}</div>
           ))}
         </div>
@@ -156,7 +165,7 @@ function SegmentView({ row, known, request, onSelect, onTrace }: {
       ))}
     </li>
   );
-}
+});
 
 /** A net's way through the system: each board it reaches, how it got there and where it stops. */
 export function TracePanel({ request, patches, trace, error, onSelect, onTrace, onClose }: {
