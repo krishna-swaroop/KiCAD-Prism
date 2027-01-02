@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 
@@ -37,8 +37,8 @@ export function ConnectorPick({ label, document, occurrences, value, without, on
       <span className={cn("truncate", !value && "text-muted-foreground")}>{value ? endName(document, endFrom(value)) : "Connector"}</span><ChevronDown />
     </Button>
   );
+  const options = useMemo(() => (open ? connectorOptions(document, occurrences, without) : []), [open, document, occurrences, without]);
   if (!open) return button;
-  const options = connectorOptions(document, occurrences, without);
   return (
     <PickList modal label={label} options={options} value={value ?? undefined} onClose={() => setOpen(false)} onPick={(key) => {
       const why = refusal("link", endFrom(key), null, { document, occurrences });

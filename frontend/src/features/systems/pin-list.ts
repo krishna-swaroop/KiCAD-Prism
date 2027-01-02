@@ -30,7 +30,7 @@ function cells(text: string): string[][] {
     else if (c === "\n") rows.push([""]);
     else if (c !== "\r") row[row.length - 1] += c;
   }
-  return rows.map((row) => row.map((c) => c.replace(/\s+/g, " ").trim())).filter((row) => row.some(Boolean));
+  return rows.map((row) => row.map((c) => c.replace(/^\u200b/, "").replace(/\s+/g, " ").trim())).filter((row) => row.some(Boolean));
 }
 
 /** The pins a pasted table lists. `known` are the unit's connectors, by which a first column of names is told apart. */
@@ -45,12 +45,25 @@ export function parsePinList(text: string, known: readonly string[] = []): Liste
   // One word may be a signal of that name; two of them, or a column of its own, is a heading.
   if ([at.conn, pin, name].filter((i) => i >= 0).length > 1 || (rows[0].length === 1 && name >= 0 && rows.length > 1)) rows = rows.slice(1);
   else {
-    const wide = Math.max(...rows.map((r) => r.length));
-    const first = rows.map((r) => r[0] ?? "");
-    const isKnown = first.some((c) => known.some((k) => k.toLowerCase() === c.toLowerCase()));
+    let wide = 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i].length > wide) wide = rows[i].length;
+      if (wide > 2) break;
+    }
     if (wide === 1) at = { conn: -1, pin: -1, name: 0 };
-    else if (wide > 2 && (isKnown || new Set(first).size < first.length)) at = { conn: 0, pin: 1, name: 2 };
-    else at = { conn: -1, pin: 0, name: 1 };
+    else if (wide > 2) {
+      const knownLower = known.length ? new Set(known.map((k) => k.toLowerCase())) : null;
+      const seenFirst = new Set<string>();
+      let isKnown = false;
+      let repeats = false;
+      for (let i = 0; i < rows.length; i += 1) {
+        const cell = rows[i][0] ?? "";
+        if (knownLower?.has(cell.toLowerCase())) { isKnown = true; break; }
+        if (seenFirst.has(cell)) { repeats = true; break; }
+        seenFirst.add(cell);
+      }
+      at = isKnown || repeats ? { conn: 0, pin: 1, name: 2 } : { conn: -1, pin: 0, name: 1 };
+    } else at = { conn: -1, pin: 0, name: 1 };
   }
   let conn: string | null = null;
   const pins: ListedPin[] = [];
@@ -69,6 +82,21 @@ const typed = (number: string, name: string, noConnect?: boolean): TypedPin => (
 
 /** Another pin of the unit. */
 export interface PinAt { conn: string; number: string }
+
+/** All pins grouped by internal join label, built once per connector list. */
+export function joinIndex(connectors: readonly TypedConnector[]): Map<string, PinAt[]> {
+  const byLabel = new Map<string, PinAt[]>();
+  for (const c of connectors) {
+    for (const p of c.pins ?? []) {
+      if (!p.joined) continue;
+      let list = byLabel.get(p.joined);
+      if (!list) byLabel.set(p.joined, (list = []));
+      list.push({ conn: c.name, number: p.number });
+    }
+  }
+  return byLabel;
+}
+
 /** The pins `at` is joined to inside the unit. */
 export function joinedTo(connectors: readonly TypedConnector[], at: PinAt): PinAt[] {
   const label = connectors.find((c) => c.name === at.conn)?.pins?.find((p) => p.number === at.number)?.joined;

@@ -68,3 +68,11 @@ it("names the harness and the wires that carry a hop", () => {
     trace={{ ...trace, segments: [first, { ...second, from }] }} onSelect={vi.fn()} onTrace={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
   expect(screen.getByText("· PC1 · Radio loom H1-W3, R1")).toBeTruthy();
 });
+
+it("keeps the boards in sight under a net of many names", () => {
+  const names = Array.from({ length: 300 }, (_, i) => `GND_${i}`);
+  render(<MemoryRouter><TracePanel request={{ start: { at: "a", net: "/GND_0" }, through: [] }} trace={{ ...trace, names }} error={null} onSelect={vi.fn()} onTrace={vi.fn()} onClose={vi.fn()} /></MemoryRouter>);
+  expect(screen.queryByText(/GND_20\b/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "291 more" }));
+  expect(screen.getByText(/GND_299/)).toBeTruthy();
+});

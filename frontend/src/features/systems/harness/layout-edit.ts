@@ -54,13 +54,17 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     const turn = document.layout?.[`${h.id}/${b.id}`]?.turn;
     return turn === undefined ? [] : [[b.id, turn]];
   }))));
-  const [added, gone, moved] = [new Set<string>(), new Set<string>(), new Set<string>()];
+  const [added, gone, moved, dirty] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
   let legs: Bundle[] = before.map((b) => ({ ...b }));
+  const endIds = new Set(h.ends.map((e) => e.id));
 
-  const isEnd = (id: string) => h.ends.some((e) => e.id === id);
+  const isEnd = (id: string) => endIds.has(id);
   const at = (id: string) => legs.filter((b) => b.a === id || b.b === id);
   // Between other points, or of another length, it no longer runs where it was shaped to.
-  const change = (id: string, patch: Partial<Bundle>) => { legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...("lengthMm" in patch ? { measured: undefined, estimated: undefined } : {}), ...patch } : b)); };
+  const change = (id: string, patch: Partial<Bundle>) => {
+    dirty.add(id);
+    legs = legs.map((b) => (b.id === id ? { ...b, ...("a" in patch || "b" in patch || "lengthMm" in patch ? { path: undefined } : {}), ...("lengthMm" in patch ? { measured: undefined, estimated: undefined } : {}), ...patch } : b));
+  };
   const turned = (id: string, patch: Partial<Bundle>) => { turns.delete(id); change(id, patch); };
   const branch = (p: Point) => {
     const id = next("nodes", "branch");
@@ -138,13 +142,14 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     const shift = middle ? { x: middle.x - (start.x + end.x) / 2, y: middle.y - (start.y + end.y) / 2 } : { x: 0, y: 0 };
     const spot = (t: number) => { const p = between(start, end, t); return { x: p.x + shift.x, y: p.y + shift.y }; };
     const [near, away] = [branch(spot(0.3)), branch(spot(0.7))];
-    const known = runs.every((b) => b.lengthMm !== undefined) ? Math.floor(Math.min(...runs.map((b) => b.lengthMm!)) * 0.4) : 0;
-    const trunk = add(near, away, known ? { lengthMm: known, estimated: true } : {});
+    const allKnown = runs.every((b) => b.lengthMm !== undefined);
+    const known = allKnown ? Math.floor(Math.min(...runs.map((b) => b.lengthMm!)) * 0.4) : 0;
+    const trunk = add(near, away, allKnown ? { lengthMm: known, estimated: true } : {});
     for (const { run, from, to } of ways) {
-      const left = known ? run.lengthMm! - known : undefined;
-      const half = left === undefined ? undefined : Math.round(left / 2);
-      turned(run.id, { a: from, b: near, lengthMm: half, ...guessed(!!known) });
-      add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...guessed(!!known), ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
+      const left = allKnown ? run.lengthMm! - known : undefined;
+      const half = left === undefined ? undefined : left < 2 ? left / 2 : Math.round(left / 2);
+      turned(run.id, { a: from, b: near, lengthMm: half, ...guessed(allKnown) });
+      add(away, to, { lengthMm: left === undefined ? undefined : left - half!, ...guessed(allKnown), ...(run.coverings ? { coverings: run.coverings.map((f) => ({ ...f, lengthMm: undefined })) } : {}) });
     }
     return { id: trunk };
   };
@@ -196,9 +201,10 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
       const middle = { x: others.reduce((n, p) => n + p.x, 0) / others.length, y: others.reduce((n, p) => n + p.y, 0) / others.length };
       const id = branch(between(start, middle, 0.45));
       const lengths = picked.map((b) => b.lengthMm);
-      const known = lengths.every((mm) => mm !== undefined) ? Math.floor(Math.min(...(lengths as number[])) * 0.45) : 0;
-      for (const b of picked) turned(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: known ? b.lengthMm! - known : undefined, ...guessed(!!known) });
-      add(shared, id, known ? { lengthMm: known, estimated: true } : {});
+      const allKnown = lengths.every((mm) => mm !== undefined);
+      const known = allKnown ? Math.floor(Math.min(...(lengths as number[])) * 0.45) : 0;
+      for (const b of picked) turned(b.id, { [b.a === shared ? "a" : "b"]: id, lengthMm: allKnown ? b.lengthMm! - known : undefined, ...guessed(allKnown) });
+      add(shared, id, allKnown ? { lengthMm: known, estimated: true } : {});
       // With every run gone from it, the old branch is only a join in the longer stretch.
       heal(shared);
       return { id: at(id).find((b) => !picked.some((p) => p.id === b.id))!.id };
@@ -256,6 +262,7 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
         const bundle = { a: name(s.a), b: name(s.b), ...carried, parts: allParts(...taken.get(s)!), ...(s.lengthMm === null ? {} : { lengthMm: s.lengthMm, measured, estimated: undefined, path: s.path ?? undefined }) };
         if (was) {
           if (was.a !== bundle.a || was.b !== bundle.b) turns.delete(was.id);
+          dirty.add(was.id);
           legs.push({ ...was, ...bundle });
         } else add(bundle.a, bundle.b, { lengthMm: bundle.lengthMm, coverings: bundle.coverings, parts: bundle.parts, measured: bundle.measured, estimated: bundle.estimated, path: bundle.path });
       }
@@ -285,14 +292,16 @@ export function layoutDraft(document: SystemDocument, h: ViewHarness, scaled: Sc
     /** The changes, in an order the engine takes one at a time: a run that moves is lifted before it is put back. */
     ops(): Op[] {
       const bare = (b: Bundle) => JSON.parse(JSON.stringify(b)) as Bundle;
-      const now = new Map(legs.map((b) => [b.id, bare(b)]));
       const was = new Map(before.map((b) => [b.id, b]));
+      const now = new Map<string, Bundle>();
+      for (const b of legs) now.set(b.id, dirty.has(b.id) || !was.has(b.id) ? bare(b) : b);
       const lifted = before.filter((b) => { const to = now.get(b.id); return !to || to.a !== b.a || to.b !== b.b; });
+      const liftedIds = new Set(lifted.map((b) => b.id));
       const nodes = [...added].filter((id) => !gone.has(id));
       const dropped = [...gone].filter((id) => !added.has(id));
       const back = lifted.flatMap((b) => now.get(b.id) ?? []);
       const fresh = [...now.values()].filter((b) => !was.has(b.id));
-      const edited = before.filter((b) => !lifted.includes(b) && JSON.stringify(bare(b)) !== JSON.stringify(now.get(b.id)));
+      const edited = before.filter((b) => dirty.has(b.id) && !liftedIds.has(b.id) && JSON.stringify(bare(b)) !== JSON.stringify(now.get(b.id)));
       const layout = Object.fromEntries([...moved].filter((id) => !gone.has(id)).map((id) => {
         const p = plain.get(id)!;
         return [`${h.id}/${id}`, { ...document.layout?.[`${h.id}/${id}`], lx: p.x, ly: p.y }];

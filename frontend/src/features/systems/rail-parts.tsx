@@ -1,6 +1,6 @@
 /** What the side panel is made of. Each panel opens with a `Head` that says what is shown and what it is part of, then draws
  *  it (`rail-figures.tsx`), then says what is wrong, what it joins, what can be set and what is in it. */
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   ArrowRightFromLine, Box, Boxes, Cable, Check, ChevronRight, CircleAlert, CircleDot, CircuitBoard, Component, Cpu, FileBox, GitFork, Group, Layers, Link2, Merge, Network, Plug, Plus, Spline, Trash2,
   TriangleAlert, Unplug, type LucideIcon,
@@ -99,7 +99,60 @@ export function shortly({ code, message }: Pick<ViewFinding, "code" | "message">
 
 /** Wrong because of what is joined to what, so said on the join too. Their keys end in the net. */
 const JOINING = ["electrical.ground", "electrical.voltage", "electrical.supply-on-signal", "electrical.outputs-joined", "electrical.pair-swapped"];
-export const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING.includes(code) && nets.has(`net:${key.slice(code.length + 1)}`);
+const JOINING_SET = new Set(JOINING);
+export const joins = ({ code, key }: ViewFinding, nets: ReadonlySet<string | null>) => JOINING_SET.has(code) && nets.has(`net:${key.slice(code.length + 1)}`);
+
+interface FindingsIndex {
+  /** Non-info, unaccepted findings, errors first. */
+  relevant: ViewFinding[];
+  byExact: Map<string, ViewFinding[]>;
+  byPrefix: Map<string, ViewFinding[]>;
+  byNet: Map<string, ViewFinding[]>;
+}
+
+/** Per-view findings lookup index; stale only when `findings` array reference changes. */
+const findingsCache = new WeakMap<readonly ViewFinding[], FindingsIndex>();
+
+function indexFindings(findings: readonly ViewFinding[]): FindingsIndex {
+  let cached = findingsCache.get(findings);
+  if (cached) return cached;
+  const errors: ViewFinding[] = [];
+  const warnings: ViewFinding[] = [];
+  for (let i = 0; i < findings.length; i += 1) {
+    const f = findings[i];
+    if (f.severity === "info" || f.accepted) continue;
+    if (f.severity === "error") errors.push(f); else warnings.push(f);
+  }
+  const relevant = [...errors, ...warnings];
+  const byExact = new Map<string, ViewFinding[]>();
+  const byPrefix = new Map<string, ViewFinding[]>();
+  const byNet = new Map<string, ViewFinding[]>();
+  const add = (map: Map<string, ViewFinding[]>, key: string, f: ViewFinding) => {
+    let list = map.get(key);
+    if (!list) map.set(key, (list = []));
+    if (list.at(-1) !== f) list.push(f);
+  };
+  for (let i = 0; i < relevant.length; i += 1) {
+    const f = relevant[i];
+    for (let j = 0; j < f.items.length; j += 1) {
+      const item = f.items[j];
+      add(byExact, item, f);
+      add(byPrefix, item, f);
+      for (let cut = item.indexOf("/"); cut >= 0; cut = item.indexOf("/", cut + 1)) {
+        add(byPrefix, item.slice(0, cut), f);
+      }
+    }
+    if (JOINING_SET.has(f.code)) add(byNet, `net:${f.key.slice(f.code.length + 1)}`, f);
+  }
+  cached = { relevant, byExact, byPrefix, byNet };
+  findingsCache.set(findings, cached);
+  return cached;
+}
+
+export interface IssueMatch {
+  exact?: string | readonly string[];
+  prefix?: string;
+}
 
 /** A finding whose pins open under it. */
 function PinsIssue({ finding, pins }: { finding: ViewFinding; pins: NonNullable<ViewFinding["pins"]> }) {
@@ -114,10 +167,49 @@ function PinsIssue({ finding, pins }: { finding: ViewFinding; pins: NonNullable<
   );
 }
 
+const EMPTY_SKIP: readonly string[] = [];
+
 /** What is wrong with what is shown, the worst first. Notes stay in the list at the bottom of the page. */
-export function Issues({ findings, about, nets, skip = [] }: { findings: readonly ViewFinding[]; /** Whether a finding's item is what the panel shows. */ about: (item: string) => boolean; /** The nets it joins. */ nets?: ReadonlySet<string | null>; /** Codes the panel says in another way. */ skip?: string[] }) {
+export function Issues({ findings, about, match, nets, skip = EMPTY_SKIP }: {
+  findings: readonly ViewFinding[];
+  /** Whether a finding's item is what the panel shows. Prefer `match` for indexed O(1) lookup. */
+  about?: (item: string) => boolean;
+  /** Indexed item/prefix lookup against `findings`. */
+  match?: IssueMatch;
+  /** The nets it joins. */
+  nets?: ReadonlySet<string | null>;
+  /** Codes the panel says in another way. */
+  skip?: readonly string[];
+}) {
   const [all, setAll] = useState(false);
-  const own = findings.filter((f) => f.severity !== "info" && !f.accepted && !skip.includes(f.code) && (f.items.some(about) || (nets && joins(f, nets)))).sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  const exactKey = match?.exact === undefined ? undefined : Array.isArray(match.exact) ? match.exact.join("\u0000") : match.exact;
+  const prefix = match?.prefix;
+  const own = useMemo(() => {
+    const idx = indexFindings(findings);
+    const skipSet = skip.length ? new Set(skip) : null;
+    if (about) {
+      return idx.relevant.filter((f) => (!skipSet || !skipSet.has(f.code)) && (f.items.some(about) || (nets && joins(f, nets))));
+    }
+    const found = new Set<ViewFinding>();
+    if (match?.exact !== undefined) {
+      if (typeof match.exact === "string") {
+        for (const f of idx.byExact.get(match.exact) ?? []) found.add(f);
+      } else {
+        for (const id of match.exact) for (const f of idx.byExact.get(id) ?? []) found.add(f);
+      }
+    }
+    if (prefix !== undefined) {
+      for (const f of idx.byPrefix.get(prefix) ?? []) found.add(f);
+    }
+    if (nets) {
+      for (const net of nets) {
+        if (net) for (const f of idx.byNet.get(net) ?? []) found.add(f);
+      }
+    }
+    if (!found.size) return [];
+    return idx.relevant.filter((f) => found.has(f) && !skipSet?.has(f.code));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [findings, about, exactKey, prefix, nets, skip]);
   if (!own.length) return null;
   const shown = all || own.length === 3 ? own : own.slice(0, 2);
   return (

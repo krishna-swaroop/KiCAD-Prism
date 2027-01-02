@@ -1,12 +1,12 @@
 /** The drawings of the side panel: the way from one connector to another, a connector's face, a bundle cut through, and how far
  *  something is from done. */
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Check } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
 import { WIRE_COLOURS } from "./harness/model";
-import type { Cavity, Disc } from "./rail-geometry";
+import { minPitch, type Cavity, type Disc } from "./rail-geometry";
 
 type Look = { color?: string | null; stripe?: string | null };
 const paint = (name: string | null | undefined) => (name ? WIRE_COLOURS[name.toLowerCase()] ?? name : null);
@@ -82,12 +82,19 @@ const CAVITY = 24;
 
 /** A harness's connector from the side its wires go in, each cavity where its contact is. */
 export function Face({ cavities, picked, onPick }: { cavities: (Cavity & { title: string; look: Look | null; /** A link asks for a wire here. */ asked?: boolean })[]; picked?: string | null; onPick?: (number: string) => void }) {
-  const pitch = Math.min(...cavities.flatMap((c, i) => cavities.slice(i + 1).map((d) => Math.hypot(c.x - d.x, c.y - d.y))), 5);
-  const [w, h] = [Math.max(...cavities.map((c) => c.x)), Math.max(...cavities.map((c) => c.y))];
-  const scale = Math.min(CAVITY / pitch, 272 / (w + 1.6 * pitch));
-  const [pad, r] = [0.8 * pitch * scale, 0.42 * pitch * scale];
-  const [width, height] = [w * scale + 2 * pad, h * scale + 2 * pad];
-  const text = r >= 8;
+  const { scale, pad, r, width, height, text } = useMemo(() => {
+    const pitch = minPitch(cavities, 5);
+    let w = 0;
+    let h = 0;
+    for (let i = 0; i < cavities.length; i += 1) {
+      if (cavities[i].x > w) w = cavities[i].x;
+      if (cavities[i].y > h) h = cavities[i].y;
+    }
+    const s = Math.min(CAVITY / pitch, 272 / (w + 1.6 * pitch));
+    const p = 0.8 * pitch * s;
+    const rad = 0.42 * pitch * s;
+    return { scale: s, pad: p, r: rad, width: w * s + 2 * p, height: h * s + 2 * p, text: rad >= 8 };
+  }, [cavities]);
   return (
     <div className="flex flex-col items-center gap-1.5">
       <svg width={width} height={height} role="group" aria-label="Wire side" className="overflow-visible">

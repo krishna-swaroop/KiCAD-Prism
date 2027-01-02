@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { GitFork, Unplug, MousePointer2, Spline } from "lucide-react";
 import { toast } from "sonner";
 
@@ -7,8 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
-import type { HarnessCad, Op, SystemDocument, ViewHarness } from "../api";
-import { fitHarness } from "../use-system";
+import type { HarnessCad, Op, SystemDocument, ViewBundle, ViewHarness } from "../api";
 import { BoxMark } from "../box-mark";
 import { adds, boxOf, takesBody, takesLine } from "../select-box";
 import { useSvgViewport } from "../use-svg-viewport";
@@ -20,9 +19,9 @@ import { cadProblem } from "./cad";
 import type { Point } from "./geometry";
 import { board, hinge, middlingOf, shifted, steady, swung, type Board, type Hinge, type Turns } from "./formboard";
 import { along, landing, planned, type Plan, type Spot } from "./layout-edit";
-import { everything, facings, places, unrouted, type Place } from "./layout-model";
+import { everything, facings, fitLayout, places, unrouted, type Place } from "./layout-model";
 import { Coverings, degrees, Fitted, LayoutDefs, Shape } from "./layout-symbols";
-import { girth, loom, STRAND } from "./loom";
+import { girth, loom, STRAND, type Join, type Run as LoomRun } from "./loom";
 import { designator, endTitle, mm, readNumber, unsure, WIRE_COLOURS } from "./model";
 import { patchOps } from "./patch";
 import { shortened } from "./system-wiring-geometry";
@@ -52,6 +51,127 @@ const SHADE = [0.95, 0.7, 0.82, 0.62];
 
 const about = (p: Point, at: Point) => (Math.atan2(at.y - p.y, at.x - p.x) * 180) / Math.PI;
 
+interface RunNote { bundle: ViewBundle; from: Point; to: Point; way: Point; clear: number; length: string; rest: string; routed: number | null; problem: string | null }
+
+/** Everything drawn on the layout board that does not depend on camera pan/zoom or cursor hover. */
+const LayoutDrawing = memo(function LayoutDrawing({
+  harness, all, at, facing, girths, runs, joins, strands, notes, seats, loose, markedSet, followed, lit, seeThrough, tool, canEdit, isLive, targetPlace,
+}: {
+  harness: ViewHarness; all: Place[]; at: ReadonlyMap<string, Place>; facing: ReadonlyMap<string, Point>; girths: ReadonlyMap<string, number>;
+  runs: LoomRun[]; joins: Join[]; strands: ReadonlyMap<string, string>; notes: RunNote[]; seats: ReturnType<typeof seatLabels>;
+  loose: ReturnType<typeof unrouted>; markedSet: ReadonlySet<string>; followed: ReadonlySet<string>; lit: ReadonlySet<string> | null;
+  seeThrough: boolean; tool: LayoutTool; canEdit: boolean; isLive: boolean; targetPlace: string | null;
+}) {
+  const dimmed = (carried: string[]) => (lit && !carried.some((x) => lit.has(x)) ? 0.2 : 1);
+  return (
+    <>
+      {loose.map(({ a, b, wires: carried }) => {
+        const [p, q] = [at.get(a), at.get(b)];
+        if (!p || !q) return null;
+        return (
+          <g key={`${a} ${b}`} pointerEvents="none" opacity={dimmed(carried)}>
+            <path d={line(p, q)} strokeWidth={1.5} strokeDasharray="6 5" className="stroke-warning" />
+            <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 6} fontSize={11} textAnchor="middle" style={HALO} className="select-none fill-warning-text stroke-background">{carried.length}</text>
+          </g>
+        );
+      })}
+      {runs.map(({ bundle: b, from, to, width }) => (
+        <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dimmed(b.wires)}>
+          <path d={line(from, to)} stroke="transparent" strokeWidth={width + 16} />
+          {markedSet.has(b.id) ? <path d={line(from, to)} strokeWidth={width + 16} strokeLinecap="round" className="stroke-primary/45" /> : null}
+          {b.wires.length ? null : <path d={line(from, to)} strokeWidth={width} strokeDasharray="10 6" className="stroke-muted-foreground/60" />}
+        </g>
+      ))}
+      {/* What wires lie on: all the edges, then all the fills, so that one bundle runs into the next. */}
+      {([["stroke-foreground/55", 5], ["stroke-background", 2]] as const).map(([look, more]) => (
+        <g key={look} pointerEvents="none" className={look} opacity={lit ? 0.35 : 1}>
+          {runs.map((r) => (r.bundle.wires.length ? <path key={r.bundle.id} d={line(r.from, r.to)} strokeWidth={r.width + more} /> : null))}
+          {joins.map((j, i) => <path key={i} d={j.d} fill="none" strokeWidth={j.width + more} />)}
+        </g>
+      ))}
+      <g pointerEvents="none" fill="none" strokeLinecap="round">
+        {harness.wires.map((w, i) => {
+          const d = strands.get(w.id);
+          if (!d) return null;
+          const colour = w.color ? WIRE_COLOURS[w.color] ?? w.color : null;
+          const faded = lit ? !lit.has(w.id) : followed.size > 0 && !followed.has(w.id);
+          return (
+            <g key={w.id} opacity={faded ? 0.22 : 1}>
+              <path d={d} strokeWidth={STRAND + 0.9} className="stroke-background" />
+              <path d={d} strokeWidth={STRAND} style={colour ? { stroke: colour } : { strokeOpacity: SHADE[i % SHADE.length] }} className={colour ? undefined : "stroke-muted-foreground"} />
+              {w.stripe ? <path d={d} strokeWidth={STRAND * 0.45} strokeDasharray="7 6" strokeLinecap="butt" style={{ stroke: WIRE_COLOURS[w.stripe] ?? w.stripe }} /> : null}
+            </g>
+          );
+        })}
+        {followed.size ? harness.wires.map((w) => (followed.has(w.id) && strands.has(w.id) ? (
+          <g key={w.id}>
+            <path d={strands.get(w.id)} strokeWidth={8} className="stroke-background" />
+            <path d={strands.get(w.id)} strokeWidth={5.5} className="stroke-primary" />
+            {w.color ? <path d={strands.get(w.id)} strokeWidth={STRAND} style={{ stroke: WIRE_COLOURS[w.color] ?? w.color }} /> : null}
+          </g>
+        ) : null)) : null}
+      </g>
+      <g pointerEvents="none">
+        {runs.map((r) => (r.bundle.coverings?.length ? <Coverings key={r.bundle.id} run={r} opacity={seeThrough ? 0.25 : 1} /> : null))}
+      </g>
+      {/* A covered branch is one moulded piece over all its ways out. */}
+      <g pointerEvents="none" fill="none" strokeLinecap="round" opacity={seeThrough ? 0.25 : 1}>
+        {([["stroke-foreground/60", 11], ["stroke-secondary", 8.5]] as const).map(([look, more]) => (
+          <g key={look} className={look}>
+            {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={j.width + more} /> : null))}
+          </g>
+        ))}
+        {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={Math.max(2, j.width * 0.3)} className="stroke-foreground/15" /> : null))}
+      </g>
+      {all.map((p) => {
+        const on = markedSet.has(p.id);
+        const target = targetPlace === p.id;
+        const way = facing.get(p.id)!;
+        const thick = girths.get(p.id)!;
+        const branch = p.node?.kind === "branch";
+        const lines = p.end ? [designator(p.id), shortened(endTitle(p.end), 30), ...(p.end.part ? [shortened(p.end.part, 30)] : [])] : [designator(p.id)];
+        // Clear of the housing, whichever way it is turned.
+        const reach = 54 + Math.abs(way.x) * (Math.max(...lines.map((l) => l.length)) * 3.1) + Math.abs(way.y) * lines.length * 7;
+        const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
+        const tone = target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70";
+        return (
+          <g key={p.id} data-item={p.id} className={cn("group", tool !== "select" ? "cursor-crosshair" : canEdit ? "cursor-grab" : "cursor-pointer")}>
+            {branch ? (
+              <circle cx={p.x} cy={p.y} r={thick / 2 + 9} strokeWidth={2} strokeDasharray="4 4"
+                className={cn("fill-transparent transition-opacity group-hover:opacity-100", target ? "stroke-success" : "stroke-primary", on || target ? "opacity-100" : "opacity-0")} />
+            ) : null}
+            <g transform={`translate(${p.x} ${p.y}) rotate(${degrees(way)})`} strokeWidth={on || target ? 2.4 : 1.4} className={cn("fill-secondary", tone)}>
+              <Shape place={p} />
+              {p.end ? <Fitted place={p} width={thick} /> : null}
+            </g>
+            {p.end ? <title>{[endTitle(p.end), p.end.part].filter(Boolean).join(" · ")}</title> : null}
+            {lines.map((l, i) => (
+              <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
+                className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
+            ))}
+            {canEdit && !isLive ? (
+              <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
+                className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on ? "opacity-100" : "opacity-0")} />
+            ) : null}
+          </g>
+        );
+      })}
+      {notes.map(({ bundle: b, way, clear, length, rest, routed, problem }, i) => {
+        // Along the run, and never upside down.
+        const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
+        const spot = seats[i];
+        return (
+          <text key={b.id} data-item={b.id} transform={`translate(${spot.x} ${spot.y}) rotate(${angle})`} y={spot.below ? clear + 10 : -clear} fontSize={12} textAnchor="middle" style={HALO}
+            opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
+            <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || unsure(b) ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
+            <tspan className="fill-muted-foreground">{rest}</tspan>
+          </text>
+        );
+      })}
+    </>
+  );
+});
+
 /** The harness as laid out. Runs are drawn from anything to anything; what they would make shows while they are drawn.
  *  To scale it has true lengths, and what is dragged turns about its joint. */
 export function LayoutCanvas({ document, harness, cad, proposal, reviewing, selected, lit, canEdit, toScale, fitRequest, reveal, place, cancelled, tool, actions, onTool, onSelect, onMove, onPlan, onLength, onSwing, onFit }: {
@@ -80,15 +200,25 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   }
   const flat = useMemo(() => laid && { ...laid, places: shifted(laid.places, { x: by.x, y: by.y }) }, [laid, by.x, by.y]);
   const settled = useMemo(() => flat?.places ?? places(document, harness), [flat, document, harness]);
-  const [xs, ys] = [settled.map((p) => p.x), settled.map((p) => p.y)];
-  const bounds = settled.length ? {
-    // Room for the names beside the outermost connectors.
-    x: Math.min(...xs) - 190, y: Math.min(...ys) - 110, w: Math.max(...xs) - Math.min(...xs) + 380, h: Math.max(...ys) - Math.min(...ys) + 200,
-  } : null;
+  const { bounds, origin } = useMemo(() => {
+    if (!settled.length) return { bounds: null, origin: null };
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of settled) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return {
+      // Room for the names beside the outermost connectors.
+      bounds: { x: minX - 190, y: minY - 110, w: maxX - minX + 380, h: maxY - minY + 200 },
+      origin: { x: minX, y: minY },
+    };
+  }, [settled]);
   const { host, size, camera, setCamera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(bounds, { fitRequest, minZoom: flat ? 0.02 : 0.1, maxZoom: 4, fitPadding: 0.92, maxFitZoom: 1.5,
     place: `${place} layout${toScale ? " to scale" : ""}`, reveal: { request: reveal, at: selected.flatMap((id) => [id, ...(harness.wires.find((w) => w.id === id)?.route ?? [])]).map((id) => `[data-item="${id}"]`).join() || "none" } });
   // Zero is where the 1:1 print has it: the leftmost and topmost points a length is measured to.
-  const grid = flat && camera && xs.length ? { scale: flat.scale, origin: { x: Math.min(...xs), y: Math.min(...ys) }, camera, size } : null;
+  const grid = flat && camera && origin ? { scale: flat.scale, origin, camera, size } : null;
   const slack = 10 / (camera?.zoom ?? 1);
   const under = (at: Point) => landing(settled, harness, at, slack);
 
@@ -96,63 +226,101 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const lone = live?.kind === "item" && live.moved && live.ids.length === 1 && !harness.bundles.some((b) => b.a === live.ids[0] || b.b === live.ids[0])
     ? harness.nodes.find((n) => n.id === live.ids[0]) : undefined;
   const seatAt: Spot | null = lone && live?.kind === "item" ? landing(settled.filter((p) => p.id !== lone.id), harness, live.at, slack) : null;
-  const plan: Plan | null = useMemo(() => {
-    if (seatAt && "bundle" in seatAt) return planned(document, harness, (d) => d.seat(lone!.id, seatAt.bundle, seatAt.at), flat);
-    if (live?.kind === "run" && live.moved) return planned(document, harness, (d) => d.connect(live.from, landing(settled, harness, live.at, slack), live.via), flat);
-    return null;
-  }, [document, harness, flat, settled, live, seatAt, lone, slack]);
-  const error = plan && "error" in plan ? plan.error : null;
   // On the empty board a run is still on its way: it shows as a line until it lands.
   const onto: Spot | null = live?.kind === "run" && live.moved ? under(live.at) : null;
+  const seatBundle = seatAt && "bundle" in seatAt ? seatAt.bundle : null;
+  const seatX = seatAt && "bundle" in seatAt ? seatAt.at.x : 0;
+  const seatY = seatAt && "bundle" in seatAt ? seatAt.at.y : 0;
+  const runFrom = live?.kind === "run" && live.moved ? live.from : null;
+  const runVia = live?.kind === "run" && live.moved ? live.via : null;
+  const ontoPlace = onto && "place" in onto ? onto.place : null;
+  const ontoBundle = onto && "bundle" in onto ? onto.bundle : null;
+  const ontoX = onto && "bundle" in onto ? onto.at.x : 0;
+  const ontoY = onto && "bundle" in onto ? onto.at.y : 0;
+  const plan: Plan | null = useMemo(() => {
+    if (seatBundle && lone) return planned(document, harness, (d) => d.seat(lone.id, seatBundle, { x: seatX, y: seatY }), flat);
+    if (runFrom && runVia) {
+      if (ontoPlace) return planned(document, harness, (d) => d.connect(runFrom, { place: ontoPlace }, runVia), flat);
+      if (ontoBundle) return planned(document, harness, (d) => d.connect(runFrom, { bundle: ontoBundle, at: { x: ontoX, y: ontoY } }, runVia), flat);
+    }
+    return null;
+  }, [document, harness, flat, lone, seatBundle, seatX, seatY, runFrom, runVia, ontoPlace, ontoBundle, ontoX, ontoY]);
+  const error = plan && "error" in plan ? plan.error : null;
   const lands = !!plan && !error && !(onto && "board" in onto);
   const seen = useCallback((ops: Op[]) => {
     const next = preview(document, ops);
-    const after = fitHarness(harness, next.harnesses!.find((h) => h.id === harness.id)!);
+    const after = fitLayout(harness, next.harnesses!.find((h) => h.id === harness.id)!);
     if (!flat) return { harness: after, places: places(next, after) };
     const then = board(next, after, undefined, middling).places;
     return { harness: after, places: shifted(then, steady(settled, then)) };
   }, [document, harness, flat, settled, middling]);
   const offered = useMemo(() => (proposal && "ops" in proposal ? seen(proposal.ops) : null), [proposal, seen]);
   const landed = useMemo(() => (lands && plan && !("error" in plan) ? seen(plan.ops) : null), [lands, plan, seen]);
-  const shown = landed ?? (reviewing && !live ? offered : null) ?? { harness, places: settled };
+  const shown = useMemo(() => landed ?? (reviewing && !live ? offered : null) ?? { harness, places: settled }, [landed, reviewing, live, offered, harness, settled]);
   // What the design does otherwise, drawn over the harness as it is.
-  const other = offered && shown.harness === harness ? (() => {
+  const other = useMemo(() => {
+    if (!offered || shown.harness !== harness) return null;
     const spots = new Map(offered.places.map((p) => [p.id, p]));
     const now = new Set(harness.bundles.map((b) => [b.a, b.b].sort().join(" ")));
+    const settledIds = new Set(settled.map((s) => s.id));
     return {
       runs: offered.harness.bundles.filter((b) => !now.has([b.a, b.b].sort().join(" "))).flatMap((b) => { const [p, q] = [spots.get(b.a), spots.get(b.b)]; return p && q ? [{ id: b.id, d: line(p, q) }] : []; }),
-      branches: offered.places.filter((p) => !settled.some((s) => s.id === p.id)),
+      branches: offered.places.filter((p) => !settledIds.has(p.id)),
     };
-  })() : null;
+  }, [offered, shown.harness, harness, settled]);
   // The joint stays where it is while everything past it turns.
-  const turning = flat && live?.kind === "swing" && live.moved ? (() => {
-    const next = board(document, harness, swung(flat.turns, live.hinge, live.by), middling);
-    return { turns: next.turns, places: shifted(next.places, steady(flat.places, next.places, live.hinge.pivot)) };
-  })() : null;
-  const all = turning?.places ?? shown.places.map((p): Place => (
-    live?.kind === "item" && live.moved && live.ids.includes(p.id) && !lands ? { ...p, x: p.x + live.by.x, y: p.y + live.by.y } : p));
-  const at = new Map(all.map((p) => [p.id, p]));
-  const facing = facings(all, shown.harness.bundles);
-  const girths = new Map(all.map((p) => [p.id, Math.max(10, ...shown.harness.bundles.filter((b) => b.a === p.id || b.b === p.id).map(girth))]));
-  const { runs, joins, strands } = loom(all, shown.harness);
-  const notes = runs.map(({ bundle: b, from, to, way, width }) => {
-    // A short run says less, so that its label keeps clear of what is at its ends.
-    const own = b.lengthMm === undefined ? "No length" : `${b.estimated ? "~" : ""}${mm(b.lengthMm)} mm`;
-    const inCad = cad?.bundles.find((c) => c.bundle === b.id);
-    const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
-    const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
-    const length = problem ? `${own} · ${problem}` : routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
-    const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
-    const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
-    return { bundle: b, from, to, way, clear: width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0), length, rest, routed, problem };
-  });
+  const swing = flat && live?.kind === "swing" && live.moved ? live : null;
+  const turning = useMemo(() => {
+    if (!flat || !swing) return null;
+    const next = board(document, harness, swung(flat.turns, swing.hinge, swing.by), middling);
+    return { turns: next.turns, places: shifted(next.places, steady(flat.places, next.places, swing.hinge.pivot)) };
+  }, [flat, swing, document, harness, middling]);
+  const itemDrag = live?.kind === "item" && live.moved && !lands ? live : null;
+  const all = useMemo(() => {
+    if (turning) return turning.places;
+    if (!itemDrag) return shown.places;
+    const movedIds = new Set(itemDrag.ids);
+    return shown.places.map((p): Place => (movedIds.has(p.id) ? { ...p, x: p.x + itemDrag.by.x, y: p.y + itemDrag.by.y } : p));
+  }, [turning, itemDrag, shown.places]);
+  const at = useMemo(() => new Map(all.map((p) => [p.id, p])), [all]);
+  const facing = useMemo(() => facings(all, shown.harness.bundles), [all, shown.harness.bundles]);
+  const girths = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const p of all) out.set(p.id, 10);
+    for (const b of shown.harness.bundles) {
+      const g = girth(b);
+      const ga = out.get(b.a);
+      if (ga !== undefined && g > ga) out.set(b.a, g);
+      const gb = out.get(b.b);
+      if (gb !== undefined && g > gb) out.set(b.b, g);
+    }
+    return out;
+  }, [all, shown.harness.bundles]);
+  const { runs, joins, strands } = useMemo(() => loom(all, shown.harness), [all, shown.harness]);
+  const notes = useMemo<RunNote[]>(() => {
+    const cadByBundle = cad ? new Map(cad.bundles.map((c) => [c.bundle, c])) : null;
+    return runs.map(({ bundle: b, from, to, way, width }) => {
+      // A short run says less, so that its label keeps clear of what is at its ends.
+      const own = b.lengthMm === undefined ? "No length" : `${b.estimated ? "~" : ""}${mm(b.lengthMm)} mm`;
+      const inCad = cadByBundle?.get(b.id);
+      const routed = inCad?.state === "changed" ? inCad.lengthMm : null;
+      const problem = inCad && (inCad.state === "broken" || inCad.state === "ambiguous") ? cadProblem(inCad) : null;
+      const length = problem ? `${own} · ${problem}` : routed === null ? own : b.lengthMm === undefined ? `${mm(routed)} mm` : `${mm(b.lengthMm)} → ${mm(routed)} mm`;
+      const room = Math.hypot(to.x - from.x, to.y - from.y) - 70;
+      const rest = [`  ${b.designator} · ${b.wires.length} ${b.wires.length === 1 ? "wire" : "wires"}`, `  ${b.designator}`].find((t) => (length.length + t.length) * 6.2 <= room) ?? "";
+      return { bundle: b, from, to, way, clear: width / 2 + 9 + (b.coverings?.length ? 2 + b.coverings.length * 2 : 0), length, rest, routed, problem };
+    });
+  }, [runs, cad]);
   // Off each other, the housings and the branches' names.
-  const seats = seatLabels(notes.map((n) => ({ from: n.from, to: n.to, clear: n.clear, length: (n.length.length + n.rest.length) * 6.2 })),
-    all.map((p) => (p.end ? { x: p.x, y: p.y, r: 40 } : { x: p.x, y: p.y + Math.max(p.node?.kind === "branch" ? 0 : 12, girths.get(p.id)! / 2) + 16, r: 14 })));
-  const loose = unrouted(shown.harness);
-  const wires = harness.wires.filter((w) => selected.includes(w.id));
-  const followed = new Set(wires.map((w) => w.id));
-  const dimmed = (carried: string[]) => (lit && !carried.some((x) => lit.has(x)) ? 0.2 : 1);
+  const seats = useMemo(() => seatLabels(notes.map((n) => ({ from: n.from, to: n.to, clear: n.clear, length: (n.length.length + n.rest.length) * 6.2 })),
+    all.map((p) => (p.end ? { x: p.x, y: p.y, r: 40 } : { x: p.x, y: p.y + Math.max(p.node?.kind === "branch" ? 0 : 12, girths.get(p.id)! / 2) + 16, r: 14 }))), [notes, all, girths]);
+  const loose = useMemo(() => unrouted(shown.harness), [shown.harness]);
+  const followed = useMemo(() => {
+    const picked = new Set(selected);
+    const out = new Set<string>();
+    for (const w of harness.wires) if (picked.has(w.id)) out.add(w.id);
+    return out;
+  }, [harness.wires, selected]);
   // Coverings clear when a wire under them is being looked at.
   const seeThrough = lit !== null || followed.size > 0;
   // Where a click would start a run or put a branch.
@@ -167,7 +335,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
   const box = live?.kind === "box" && live.moved && tool === "select" && camera
     ? boxOf(live.start, { x: camera.cx + (live.x - size.w / 2) / camera.zoom, y: camera.cy + (live.y - size.h / 2) / camera.zoom }) : null;
   const boxed = box ? within(box) : null;
-  const marked = boxed ? [...(live?.kind === "box" && live.add ? selected : []), ...boxed] : selected;
+  const markedSet = useMemo(() => new Set(boxed ? [...(live?.kind === "box" && live.add ? selected : []), ...boxed] : selected), [boxed, live, selected]);
+  const targetPlace = onto && "place" in onto && !error ? onto.place : null;
   const itemOf = (event: { clientX: number; clientY: number }) => window.document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-item]")?.getAttribute("data-item") ?? null;
   const finish = (to: Point) => {
     if (live?.kind !== "run") return;
@@ -231,8 +400,10 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
     // A view that still fits itself would jump when the part lands.
     if (!live.moved) setCamera(camera);
     if (live.kind === "swing") set({ ...live, moved: true, by: about(settled.find((p) => p.id === live.hinge.pivot)!, point) - live.from });
-    else if (live.kind === "item") set({ ...live, moved: true, at: point, by: { x: Math.round(dx / 10) * 10, y: Math.round(dy / 10) * 10 } });
-    else set({ ...live, moved: true, at: point });
+    else if (live.kind === "item") {
+      const nextBy = { x: Math.round(dx / 10) * 10, y: Math.round(dy / 10) * 10 };
+      if (!live.moved || lone || nextBy.x !== live.by.x || nextBy.y !== live.by.y) set({ ...live, moved: true, at: point, by: nextBy });
+    } else set({ ...live, moved: true, at: point });
   };
   const up = (event: ReactPointerEvent) => {
     const point = world(event);
@@ -324,109 +495,8 @@ export function LayoutCanvas({ document, harness, cad, proposal, reviewing, sele
         <svg className="absolute inset-0 size-full" viewBox={viewBox}>
           <LayoutDefs />
           {grid ? <ScaleGrid {...grid} /> : <rect x={-1e5} y={-1e5} width={2e5} height={2e5} fill="url(#hl-board)" />}
-          {loose.map(({ a, b, wires: carried }) => {
-            const [p, q] = [at.get(a), at.get(b)];
-            if (!p || !q) return null;
-            return (
-              <g key={`${a} ${b}`} pointerEvents="none" opacity={dimmed(carried)}>
-                <path d={line(p, q)} strokeWidth={1.5} strokeDasharray="6 5" className="stroke-warning" />
-                <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 6} fontSize={11} textAnchor="middle" style={HALO} className="select-none fill-warning-text stroke-background">{carried.length}</text>
-              </g>
-            );
-          })}
-          {runs.map(({ bundle: b, from, to, width }) => (
-            <g key={b.id} data-item={b.id} className="cursor-pointer" opacity={dimmed(b.wires)}>
-              <path d={line(from, to)} stroke="transparent" strokeWidth={width + 16} />
-              {marked.includes(b.id) ? <path d={line(from, to)} strokeWidth={width + 16} strokeLinecap="round" className="stroke-primary/45" /> : null}
-              {b.wires.length ? null : <path d={line(from, to)} strokeWidth={width} strokeDasharray="10 6" className="stroke-muted-foreground/60" />}
-            </g>
-          ))}
-          {/* What wires lie on: all the edges, then all the fills, so that one bundle runs into the next. */}
-          {([["stroke-foreground/55", 5], ["stroke-background", 2]] as const).map(([look, more]) => (
-            <g key={look} pointerEvents="none" className={look} opacity={lit ? 0.35 : 1}>
-              {runs.map((r) => (r.bundle.wires.length ? <path key={r.bundle.id} d={line(r.from, r.to)} strokeWidth={r.width + more} /> : null))}
-              {joins.map((j, i) => <path key={i} d={j.d} fill="none" strokeWidth={j.width + more} />)}
-            </g>
-          ))}
-          <g pointerEvents="none" fill="none" strokeLinecap="round">
-            {shown.harness.wires.map((w, i) => {
-              const d = strands.get(w.id);
-              if (!d) return null;
-              const colour = w.color ? WIRE_COLOURS[w.color] ?? w.color : null;
-              const faded = lit ? !lit.has(w.id) : followed.size > 0 && !followed.has(w.id);
-              return (
-                <g key={w.id} opacity={faded ? 0.22 : 1}>
-                  <path d={d} strokeWidth={STRAND + 0.9} className="stroke-background" />
-                  <path d={d} strokeWidth={STRAND} style={colour ? { stroke: colour } : { strokeOpacity: SHADE[i % SHADE.length] }} className={colour ? undefined : "stroke-muted-foreground"} />
-                  {w.stripe ? <path d={d} strokeWidth={STRAND * 0.45} strokeDasharray="7 6" strokeLinecap="butt" style={{ stroke: WIRE_COLOURS[w.stripe] ?? w.stripe }} /> : null}
-                </g>
-              );
-            })}
-            {shown.harness.wires.map((w) => (followed.has(w.id) && strands.has(w.id) ? (
-              <g key={w.id}>
-                <path d={strands.get(w.id)} strokeWidth={8} className="stroke-background" />
-                <path d={strands.get(w.id)} strokeWidth={5.5} className="stroke-primary" />
-                {w.color ? <path d={strands.get(w.id)} strokeWidth={STRAND} style={{ stroke: WIRE_COLOURS[w.color] ?? w.color }} /> : null}
-              </g>
-            ) : null))}
-          </g>
-          <g pointerEvents="none">
-            {runs.map((r) => (r.bundle.coverings?.length ? <Coverings key={r.bundle.id} run={r} opacity={seeThrough ? 0.25 : 1} /> : null))}
-          </g>
-          {/* A covered branch is one moulded piece over all its ways out. */}
-          <g pointerEvents="none" fill="none" strokeLinecap="round" opacity={seeThrough ? 0.25 : 1}>
-            {([["stroke-foreground/60", 11], ["stroke-secondary", 8.5]] as const).map(([look, more]) => (
-              <g key={look} className={look}>
-                {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={j.width + more} /> : null))}
-              </g>
-            ))}
-            {joins.map((j, i) => (at.get(j.node)?.node?.coverings?.length ? <path key={i} d={j.d} strokeWidth={Math.max(2, j.width * 0.3)} className="stroke-foreground/15" /> : null))}
-          </g>
-          {all.map((p) => {
-            const on = marked.includes(p.id);
-            const target = !!onto && "place" in onto && onto.place === p.id && !error;
-            const way = facing.get(p.id)!;
-            const thick = girths.get(p.id)!;
-            const branch = p.node?.kind === "branch";
-            const lines = p.end ? [designator(p.id), shortened(endTitle(p.end), 30), ...(p.end.part ? [shortened(p.end.part, 30)] : [])] : [designator(p.id)];
-            // Clear of the housing, whichever way it is turned.
-            const reach = 54 + Math.abs(way.x) * (Math.max(...lines.map((l) => l.length)) * 3.1) + Math.abs(way.y) * lines.length * 7;
-            const text = p.end ? { x: p.x - way.x * reach, y: p.y - way.y * reach - lines.length * 7 + 11 } : { x: p.x, y: p.y + (branch ? thick / 2 : Math.max(12, thick / 2)) + 20 };
-            const tone = target ? "stroke-success" : on ? "stroke-primary" : "stroke-foreground/70";
-            return (
-              <g key={p.id} data-item={p.id} className={cn("group", tool !== "select" ? "cursor-crosshair" : canEdit ? "cursor-grab" : "cursor-pointer")}>
-                {branch ? (
-                  <circle cx={p.x} cy={p.y} r={thick / 2 + 9} strokeWidth={2} strokeDasharray="4 4"
-                    className={cn("fill-transparent transition-opacity group-hover:opacity-100", target ? "stroke-success" : "stroke-primary", on || target ? "opacity-100" : "opacity-0")} />
-                ) : null}
-                <g transform={`translate(${p.x} ${p.y}) rotate(${degrees(way)})`} strokeWidth={on || target ? 2.4 : 1.4} className={cn("fill-secondary", tone)}>
-                  <Shape place={p} />
-                  {p.end ? <Fitted place={p} width={thick} /> : null}
-                </g>
-                {p.end ? <title>{[endTitle(p.end), p.end.part].filter(Boolean).join(" · ")}</title> : null}
-                {lines.map((l, i) => (
-                  <text key={i} x={text.x} y={text.y + i * 14} fontSize={i ? 11 : 13} textAnchor="middle" style={HALO}
-                    className={cn("select-none stroke-background", i ? "fill-muted-foreground" : "fill-foreground font-semibold")}>{l}</text>
-                ))}
-                {canEdit && !live ? (
-                  <circle data-dot={p.id} cx={p.end ? p.x + way.x * 8 : p.x} cy={p.end ? p.y + way.y * 8 : p.y - (branch ? thick / 2 + 9 : 16)} r={target ? 8 : 6} strokeWidth={1.5}
-                    className={cn("cursor-crosshair transition-opacity group-hover:opacity-100", target ? "fill-success stroke-background" : "fill-background stroke-primary", target || on ? "opacity-100" : "opacity-0")} />
-                ) : null}
-              </g>
-            );
-          })}
-          {notes.map(({ bundle: b, way, clear, length, rest, routed, problem }, i) => {
-            // Along the run, and never upside down.
-            const angle = degrees(way.x < 0 ? { x: -way.x, y: -way.y } : way);
-            const at = seats[i];
-            return (
-              <text key={b.id} data-item={b.id} transform={`translate(${at.x} ${at.y}) rotate(${angle})`} y={at.below ? clear + 10 : -clear} fontSize={12} textAnchor="middle" style={HALO}
-                opacity={dimmed(b.wires)} className="cursor-pointer select-none stroke-background tabular-nums">
-                <tspan className={cn("font-medium", routed !== null ? "fill-primary" : problem || unsure(b) ? "fill-warning-text" : "fill-foreground")}>{length}</tspan>
-                <tspan className="fill-muted-foreground">{rest}</tspan>
-              </text>
-            );
-          })}
+          <LayoutDrawing harness={shown.harness} all={all} at={at} facing={facing} girths={girths} runs={runs} joins={joins} strands={strands} notes={notes} seats={seats}
+            loose={loose} markedSet={markedSet} followed={followed} lit={lit} seeThrough={seeThrough} tool={tool} canEdit={canEdit} isLive={live !== null} targetPlace={targetPlace} />
           {other ? (
             <g pointerEvents="none" data-proposal>
               {other.runs.map((r) => <path key={r.id} d={r.d} strokeWidth={4} strokeDasharray="10 7" strokeLinecap="round" className="stroke-primary" />)}

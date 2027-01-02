@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Cable, ExternalLink, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 
@@ -204,7 +205,7 @@ function BlockPanel({ board, ...props }: RailProps & { board: ViewOccurrence }) 
         of={{ word: "in", name: record.name, onSelect: () => onSelect(null) }}
         action={url ? <Button asChild variant="ghost" size="icon-sm" title="Open" aria-label="Open"><Link to={url}><ExternalLink /></Link></Button> : null} onDelete={canEdit ? () => onDelete(board.id) : undefined} />
       {board.status !== "ready" ? <Section><Fact label="Status"><Badge variant="outline">{board.status}</Badge></Fact></Section> : null}
-      <Issues findings={view.findings} about={(item) => item === board.id || item.startsWith(`${board.id}/`)} />
+      <Issues findings={view.findings} match={{ prefix: board.id }} />
       {used.length + missing.length ? (
         <Section title="In use" count={used.length + missing.length}>
           {missing.map((m) => <Item key={`${m.id}/${m.conn}`} code={m.conn} onClick={() => onSelect(m.id)} detail={<span className="font-mono">{connectionName(m.id)}</span>}><span className="text-destructive-text">Missing</span></Item>)}
@@ -253,7 +254,7 @@ function ConnectorPanel({ record: { document }, view, board, connector, canEdit,
         <Progress rows={[{ label: "Pins joined", done: taken.size, of: connector.pinCount }]} />
         <Fact label="Part"><span className="font-mono">{connector.mpn ?? "—"}</span></Fact>
       </Figure>
-      <Issues findings={view.findings} about={(item) => item === key || item.startsWith(`${key}/`)} />
+      <Issues findings={view.findings} match={{ prefix: key }} />
       {connections.length > 0 ? (
         <Section title="Goes to" count={connections.length}>
           {connections.map((c) => (
@@ -349,6 +350,7 @@ function MateSettings({ connection: { id, a, b, faces, gapMm }, names, view, can
 function ConnectionPanel(props: RailProps & { id: string }) {
   const { record: { document }, view, id, canEdit, onSelect, onTrace, onApply, onDelete, onOpenHarness, onNewHarness } = props;
   const connection = view.connections.find((c) => c.id === id)!;
+  const connectionNets = useMemo(() => new Set(connection.pins.map((p) => p.net)), [connection.pins]);
   const { record } = props;
   const names = { a: endName(document, connection.a), b: endName(document, connection.b) };
   const mate = connection.kind === "mate";
@@ -382,7 +384,7 @@ function ConnectionPanel(props: RailProps & { id: string }) {
     <>
       <Head type={mate ? "mate" : "link"} name={connectionName(id)} of={{ word: "in", name: record.name, onSelect: () => onSelect(null) }} note={connection.testOnly ? "Test only" : undefined} onDelete={canEdit ? () => onDelete(id) : undefined} />
       <Figure><Way stops={stops} legs={legs} /></Figure>
-      <Issues findings={view.findings} about={(item) => item === id} nets={new Set(connection.pins.map((p) => p.net))} />
+      <Issues findings={view.findings} match={{ exact: id }} nets={connectionNets} />
       {connection.status === "pending" && !connection.pins.length && !connection.unpaired.length ? null : (
         <Section title="Pins">
           <PinMap connection={connection} names={names} canEdit={canEdit} onMap={(mapping) => onApply([{ op: "set-mapping", id, mapping }])}
@@ -429,7 +431,7 @@ function NamedPanel({ record, view, id, canEdit, onSelect, onTrace, onApply, onD
     <>
       <Head name={<Title label="Name" name={(subport ?? exported)!.name} canEdit={canEdit}
         onRename={(name) => onApply([{ op: subport ? "rename-subport" : "rename-export", id, name }])} />} type={type} of={{ word: subport ? "on" : "in", name: subport ? endName(document, { occ: end.occ, conn: end.conn }) : record.name, onSelect: () => onSelect(subport ? connectorKey(end.occ, end.conn) : null) }} onDelete={canEdit ? () => onDelete(id) : undefined} />
-      <Issues findings={view.findings} about={(item) => item === id} />
+      <Issues findings={view.findings} match={{ exact: id }} />
       {subport ? null : <Section title="Port for"><Item type={inner ? "subport" : "connector"} onClick={() => onSelect(endKey(end))}><span className="text-foreground">{endName(document, end)}</span></Item></Section>}
       {on.length ? <Section title="Goes to" count={on.length}>{on.map((c) => <Item key={c.id} code={connectionName(c.id)} detail={c.pins.length ? count(c.pins.length, "pin") : "No pins"} onClick={() => onSelect(c.id)}><span className="text-foreground">{endName(document, endKey(c.a) === endKey(end) ? c.b : c.a)}</span></Item>)}</Section> : null}
       {pins.length ? <Section title="Pins" count={pins.length}><ConnectorPins pins={pins} unit={board?.kind === "device"} takenBy={joined(view, end.occ, end.conn)} onTrace={(pin) => onTrace({ at: end.occ, conn: end.conn, pin })} /></Section> : subport ? <Section><Fact label="Pins">{[...new Set(subport.pins.map(pinText))].join(", ")}</Fact></Section> : null}

@@ -87,7 +87,12 @@ export function TypedConnectors({ id, document, connectors, canEdit, pointing, o
   /** The connector the pin list is open on; an empty name when there is none yet. */
   const [listing, setListing] = useState<string | null>(null);
   const save = (next: TypedConnector[]) => onApply([{ op: "set-connectors", id, connectors: next }]);
-  const put = (i: number, patch: Partial<TypedConnector>) => save(connectors.map((c, j) => (j === i ? JSON.parse(JSON.stringify({ ...c, ...patch })) as TypedConnector : c)));
+  const put = (i: number, patch: Partial<TypedConnector>) => save(connectors.map((c, j) => {
+    if (j !== i) return c;
+    const next: TypedConnector = { ...c, ...patch };
+    for (const k of Object.keys(next) as (keyof TypedConnector)[]) if (next[k] === undefined) delete next[k];
+    return next;
+  }));
   const add = () => {
     const names = new Set(connectors.map((c) => c.name));
     save([...connectors, { name: newConnector(names), pinCount: 1 }]);

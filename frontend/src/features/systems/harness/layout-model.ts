@@ -1,5 +1,5 @@
 /** The harness as it is laid out: its ends, branches and inner parts as places, and the bundles between them. */
-import type { Op, SystemDocument, ViewBundle, ViewEnd, ViewHarness, ViewNode } from "../api";
+import type { DocumentHarness, Op, SystemDocument, ViewBundle, ViewEnd, ViewHarness, ViewNode } from "../api";
 import { numberer } from "./edits";
 import { items } from "./model";
 import type { Point } from "./geometry";
@@ -28,12 +28,24 @@ export function facings(all: Place[], bundles: Pick<ViewBundle, "a" | "b">[]): M
   const at = new Map(all.map((p) => [p.id, p]));
   const middle = { x: all.reduce((n, p) => n + p.x, 0) / (all.length || 1), y: all.reduce((n, p) => n + p.y, 0) / (all.length || 1) };
   const unit = (dx: number, dy: number): Point | null => { const n = Math.hypot(dx, dy); return n < 1 ? null : { x: dx / n, y: dy / n }; };
+  const byPlace = new Map<string, string[]>();
+  for (const b of bundles) {
+    let la = byPlace.get(b.a);
+    if (!la) byPlace.set(b.a, (la = []));
+    la.push(b.b);
+    if (b.b !== b.a) {
+      let lb = byPlace.get(b.b);
+      if (!lb) byPlace.set(b.b, (lb = []));
+      lb.push(b.a);
+    }
+  }
   return new Map(all.map((p) => {
-    const ways = bundles.flatMap((b) => {
-      const far = at.get(b.a === p.id ? b.b : b.b === p.id ? b.a : "");
+    const ways: Point[] = [];
+    for (const farId of byPlace.get(p.id) ?? []) {
+      const far = at.get(farId);
       const way = far && unit(far.x - p.x, far.y - p.y);
-      return way ? [way] : [];
-    });
+      if (way) ways.push(way);
+    }
     const along = p.node ? ways[0] : unit(ways.reduce((n, w) => n + w.x, 0) * 10, ways.reduce((n, w) => n + w.y, 0) * 10);
     return [p.id, along ?? unit(middle.x - p.x, middle.y - p.y) ?? { x: 1, y: 0 }];
   }));
@@ -56,8 +68,12 @@ export function unrouted(h: ViewHarness): { a: string; b: string; wires: string[
 export function routes(bundles: Pick<ViewBundle, "id" | "a" | "b">[]): (a: string, b: string) => string[] {
   const from = new Map<string, { to: string; id: string }[]>();
   for (const { id, a, b } of bundles) {
-    from.set(a, [...(from.get(a) ?? []), { to: b, id }]);
-    from.set(b, [...(from.get(b) ?? []), { to: a, id }]);
+    let la = from.get(a);
+    if (!la) from.set(a, (la = []));
+    la.push({ to: b, id });
+    let lb = from.get(b);
+    if (!lb) from.set(b, (lb = []));
+    lb.push({ to: a, id });
   }
   const trees = new Map<string, Map<string, { back: string; id: string }>>();
   return (a, b) => {
@@ -76,6 +92,33 @@ export function routes(bundles: Pick<ViewBundle, "id" | "a" | "b">[]): (a: strin
     }
     return out;
   };
+}
+
+/** Lightweight layout preview of `own`: updates nodes, bundles and wire routes without rebuilding connector pin lists. */
+export function fitLayout(derived: ViewHarness, own: DocumentHarness): ViewHarness {
+  const nodeById = new Map(derived.nodes.map((n) => [n.id, n]));
+  const bundleById = new Map(derived.bundles.map((b) => [b.id, b]));
+  const route = routes(own.bundles ?? []);
+  const wiresByBundle = new Map<string, string[]>();
+  const wires = derived.wires.map((w) => {
+    const r = route(w.a.at, w.b.at);
+    for (const bId of r) {
+      let list = wiresByBundle.get(bId);
+      if (!list) wiresByBundle.set(bId, (list = []));
+      list.push(w.id);
+    }
+    return r.length === w.route.length && r.every((id, i) => id === w.route[i]) ? w : { ...w, route: r };
+  });
+  const nodes = (own.nodes ?? []).map((n): ViewNode => {
+    const prev = nodeById.get(n.id);
+    // What the author cleared is gone from `own` but still in the view.
+    return { ...n, designator: n.id.toUpperCase(), assembly: prev?.assembly ?? 0 };
+  });
+  const bundles = (own.bundles ?? []).map((b): ViewBundle => {
+    const prev = bundleById.get(b.id);
+    return { ...b, designator: b.id.toUpperCase(), wires: wiresByBundle.get(b.id) ?? [], diameterMm: prev?.diameterMm ?? null, minBendMm: prev?.minBendMm ?? null, run: prev?.run ?? null };
+  });
+  return { ...derived, nodes, bundles, wires };
 }
 
 /** Whether bundles already lead from `a` to `b`. */

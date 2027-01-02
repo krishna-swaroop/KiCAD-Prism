@@ -123,4 +123,19 @@ it("knows which pins of a harness its links still want joined, and makes just th
   expect(left(all, "h1")).toEqual([]);
   const ids = all.harnesses!.find((h) => h.id === "h1")!.wires!.map((w) => w.id);
   expect(new Set(ids).size).toBe(3);
+  // Shared pins across two links in one harness still mark the second wire shared in a batched wireEach.
+  const sharedDoc = done(waysOnto(done(waysOnto(START, PINS, "l1", 0, "new")[0]), PINS, "l3", 0, { harness: "h1" })[0]);
+  const batched = wireEach(sharedDoc, pins, [{ link: "l1", pin: "1" }, { link: "l3", pin: "1" }], "h1");
+  expect(batched.refused).toEqual([]);
+  expect(preview(sharedDoc, batched.ops).harnesses![0].wires!.map((w) => w.shared ?? false)).toEqual([false, true]);
+});
+
+it("makes no wire that the ones before it already make up for", () => {
+  const pair = (a: string, b: string): LinkPin => ({ a, b, net: "GND" });
+  const own = new Map([["l1", [pair("1", "1"), pair("2", "2")]], ["l4", [pair("1", "2"), pair("2", "1")]]]);
+  const both = preview({}, [...BOARDS, link("l1", "a", "b"), link("l4", "a", "b"), { op: "add-harness", id: "h1", name: "H", links: ["l1", "l4"] }]);
+  const wanted = ["l1", "l4"].flatMap((id) => ["1", "2"].map((pin) => ({ link: id, pin })));
+  const made = wireEach(both, own, wanted, "h1");
+  expect(made.refused).toEqual([]);
+  expect(preview(both, made.ops).harnesses![0].wires).toHaveLength(3);
 });

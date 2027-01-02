@@ -21,3 +21,24 @@ it("shows two voltages joined on whatever joins them, and only there", () => {
   rerender(<Issues findings={findings} about={() => false} nets={new Set(["net:u1#GND", null])} />);
   expect(screen.queryByText("Different voltages joined")).toBeNull();
 });
+
+it("indexes exact, prefix, and net findings identically to the predicate matcher, errors first", () => {
+  const findings: ViewFinding[] = [
+    { ...finding("conn.warn", "u1/J1", "Warning on J1", ["u1/J1"]), severity: "warning" },
+    { ...finding("conn.err", "u1/J1/1", "Error on J1 pin 1", ["u1/J1/1"]), severity: "error" },
+    { ...finding("conn.other", "u10/J1", "Other board", ["u10/J1"]), severity: "error" },
+    { ...finding("electrical.voltage", "u1#+5V0", "Voltage clash", []), severity: "error" },
+    { ...finding("harness.note", "u1", "Info only", ["u1"]), severity: "info" },
+  ];
+  const { rerender } = render(<Issues findings={findings} match={{ prefix: "u1" }} />);
+  // Errors appear before warnings; u10/J1 must not match prefix u1; info is excluded.
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Error on J1 pin 1", "Warning on J1"]);
+  rerender(<Issues findings={findings} match={{ exact: ["u1/J1"] }} nets={new Set(["net:u1#+5V0"])} skip={["conn.warn"]} />);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Voltage clash"]);
+});
+
+it("shows the problems of several things in the order they are listed, whichever is selected first", () => {
+  const findings = [finding("a.one", "w2", "First", ["h1/w2"]), finding("a.two", "w1", "Second", ["h1/w1"]), finding("a.three", "w1", "Third", ["h1/w1"])];
+  render(<Issues findings={findings} match={{ exact: ["h1/w1", "h1/w2"] }} />);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["First", "Second", "Third"]);
+});

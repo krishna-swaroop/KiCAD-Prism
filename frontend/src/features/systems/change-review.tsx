@@ -147,11 +147,15 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
   const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
   const waiting = changes.filter((c) => !taken.has(versionOf(c)));
   const shown = waiting.filter((c) => !kept.has(c.occurrence));
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      setKept(new Set());
+      setTaken(new Set());
+    }
+    onOpenChange(next);
+  };
   return (
-    <Sheet open={open} onOpenChange={(next) => {
-      if (!next) setKept(new Set());
-      onOpenChange(next);
-    }}>
+    <Sheet open={open} onOpenChange={handleOpenChange}>
       <SheetContent side="right" className="w-full gap-0 overflow-y-auto sm:max-w-lg" aria-describedby={undefined}>
         <SheetHeader className="border-b">
           <SheetTitle>{`Updates · ${waiting.length}`}</SheetTitle>
@@ -166,12 +170,12 @@ export function ChangeReview({ open, onOpenChange, changes, canEdit, onAccept, o
               onAccept={() => {
                 setTaken(new Set([...taken, versionOf(change)]));
                 onAccept(change);
-                if (shown.length === 1) onOpenChange(false);
+                if (shown.length === 1) handleOpenChange(false);
               }}
               onKeep={() => setKept(new Set([...kept, change.occurrence]))}
               onSelect={(id) => {
                 onSelect(id);
-                onOpenChange(false);
+                handleOpenChange(false);
               }}
             />
           ))}

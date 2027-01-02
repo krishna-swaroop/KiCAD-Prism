@@ -7,7 +7,29 @@ import { pointKey } from "./model";
 import { sizeOf, type RunLine, type WiringModel } from "./system-wiring-geometry";
 
 const STEPS = 32;
-const takes = (box: SelectBox, line: [Point, Point, Point, Point]) => takesLine(box, Array.from({ length: STEPS + 1 }, (_, i) => along(line, i / STEPS)));
+const sampleCurve = (line: [Point, Point, Point, Point]): Point[] => Array.from({ length: STEPS + 1 }, (_, i) => along(line, i / STEPS));
+
+// Cached per geometry/line identity; any layout move creates new geometry and line objects.
+const wirePointsCache = new WeakMap<WiringGeometry, Map<string, Point[]>>();
+const runPointsCache = new WeakMap<RunLine, Point[]>();
+
+function wirePoints(g: WiringGeometry, id: string, a: Point & { dir: number }, b: Point & { dir: number }): Point[] {
+  let map = wirePointsCache.get(g);
+  if (!map) wirePointsCache.set(g, (map = new Map()));
+  let pts = map.get(id);
+  if (!pts) map.set(id, (pts = sampleCurve(curve(a, b))));
+  return pts;
+}
+
+function runPoints(line: RunLine): Point[] {
+  let pts = runPointsCache.get(line);
+  if (!pts) {
+    const reach = Math.max(50, Math.abs(line.x2 - line.x1) / 2) * line.d;
+    pts = sampleCurve([{ x: line.x1, y: line.y1 }, { x: line.x1 + reach, y: line.y1 }, { x: line.x2 - reach, y: line.y2 }, { x: line.x2, y: line.y2 }]);
+    runPointsCache.set(line, pts);
+  }
+  return pts;
+}
 
 /** The wires the box takes. It touches one by its line or by the row of a pin it is on. */
 export function wiresIn(harness: ViewHarness, g: WiringGeometry, strands: ReadonlyMap<string, Strand>, box: SelectBox): string[] {
@@ -17,7 +39,7 @@ export function wiresIn(harness: ViewHarness, g: WiringGeometry, strands: Readon
     const strand = strands.get(w.id);
     if (strand) return takesLine(box, strand.points);
     const [a, b] = [g.ports.get(pointKey(w.a)), g.ports.get(pointKey(w.b))];
-    return !!a && !!b && takes(box, curve(a, b));
+    return !!a && !!b && takesLine(box, wirePoints(g, w.id, a, b));
   }).map((w) => w.id);
 }
 
@@ -26,10 +48,9 @@ export function linksIn(model: WiringModel, lines: ReadonlyMap<string, RunLine>,
   // A run counts by its middle line, so the box shrinks or grows by half its width.
   const by = box.touching ? 1 : -1;
   const inside = (run: WiringModel["runs"][number]) => {
-    const { x1, y1, x2, y2, d } = lines.get(run.key)!;
-    const reach = Math.max(50, Math.abs(x2 - x1) / 2) * d;
+    const line = lines.get(run.key)!;
     const half = sizeOf(run.strands.length) / 2;
-    return takes({ ...box, y: box.y - by * half, h: box.h + 2 * by * half }, [{ x: x1, y: y1 }, { x: x1 + reach, y: y1 }, { x: x2 - reach, y: y2 }, { x: x2, y: y2 }]);
+    return takesLine({ ...box, y: box.y - by * half, h: box.h + 2 * by * half }, runPoints(line));
   };
   const [some, left] = [new Set<string>(), new Set<string>()];
   for (const run of model.runs) (inside(run) ? some : left).add(run.link);

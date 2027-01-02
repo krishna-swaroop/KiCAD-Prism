@@ -53,15 +53,17 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** What is selected in the harness; the harness itself when nothing is. */
 export function HarnessRail(props: RailProps) {
   const { document, harness, selected, pin } = props;
-  const wires = harness.wires.filter((w) => selected.includes(w.id));
-  const key = selected.join();
+  const chosen = new Set(selected);
+  const wires = harness.wires.filter((w) => chosen.has(w.id));
+  // Two harnesses number their things alike, and a panel keeps what is being typed.
+  const key = `${harness.id}/${selected.join()}`;
   if (wires.length && wires.length === selected.length) return <WiresPanel key={key} {...props} wires={wires} />;
   if (selected.length > 1) return <ManyPanel {...props} />;
   const [id] = selected;
   const [end, node, bundle, cable] = [endOf(harness, id), nodeOf(harness, id), harness.bundles.find((b) => b.id === id), harness.cables.find((c) => c.id === id)];
   if (end) {
     const number = pin?.startsWith(`${end.id}/`) ? pin.slice(end.id.length + 1) : null;
-    if (end.pins.some((p) => p.number === number)) return <PinPanel key={pin} {...props} end={end} number={number!} />;
+    if (end.pins.some((p) => p.number === number)) return <PinPanel key={`${harness.id}/${pin}`} {...props} end={end} number={number!} />;
     const patch = document.patches?.find((p) => p.id === end.patch);
     return patch ? <PatchPanel key={key} {...props} patch={patch} onDelete={() => props.onDelete([end.id])} onHarness={props.onOpenHarness} onLink={props.onOpenLink} /> : <EndPanel key={key} {...props} end={end} />;
   }
@@ -100,6 +102,8 @@ const called = (x: { designator: string; label?: string }) => [x.designator, x.l
 function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace, onDelete }: RailProps & { wires: ViewWire[] }) {
   const [added, add] = useAdded();
   const ids = wires.map((w) => w.id);
+  const issueItems = useMemo(() => wires.map((w) => `${harness.id}/${w.id}`), [harness.id, wires]);
+  const wireNets = useMemo(() => new Set(wires.map((w) => w.net)), [wires]);
   const set = (patch: object) => onApply([setItems(harness, "wires", ids, patch)]);
   const one = wires.length === 1 ? wires[0] : null;
   const field = <K extends keyof ViewWire>(key: K) => common(wires.map((w) => w[key]));
@@ -147,7 +151,7 @@ function WiresPanel({ view, harness, wires, canEdit, onSelect, onApply, onTrace,
           }]} />
         </Figure>
       ) : null}
-      <Issues findings={view.findings} about={(item) => ids.some((id) => item === `${harness.id}/${id}`)} nets={new Set(wires.map((w) => w.net))} />
+      <Issues findings={view.findings} match={{ exact: issueItems }} nets={wireNets} />
       <Section title={one ? "Wire" : "All of them"} action={canEdit ? <AddMenu label="Add to the wire" choices={Object.keys(EXTRA).filter((key) => !has(key) && ((key !== "note" && key !== "label") || one)).map((key) => ({ key, name: EXTRA[key] }))} onAdd={add} /> : null}>
         <SizeField missing="No size" awg={field("awg").value} mm2={field("mm2").value} mixed={ownSize.mixed || (size.mixed && ownSize.value === undefined)} inherited={size.value} disabled={!canEdit} onSave={set} />
         <ColourField label="Color" {...field("color")} disabled={!canEdit} onSave={(color) => set({ color })} />
@@ -263,24 +267,27 @@ const SAID = ["harness.no-housing", "harness.no-contact", "harness.no-terminal",
 
 /** A connector as its wires see it, where every contact's place is known, and how much of it is wired. */
 function EndFace({ harness, end, missing, picked, title, onPin }: Pick<RailProps, "harness" | "missing" | "onPin"> & { end: ViewEnd; picked?: string; title?: string }) {
+  const face = useMemo(() => (end.pins.length ? faceOf(end.at, end.pins.map((p) => p.number)) : null), [end.at, end.pins]);
+  const asked = useMemo(() => new Set(missing.flatMap((m) => [m.a, m.b].filter((e) => e.at === end.id).map((e) => e.cavity))), [missing, end.id]);
+  const cavities = useMemo(() => {
+    if (!face) return null;
+    const wires = new Map(harness.wires.map((w) => [w.id, w]));
+    const pinByNumber = new Map(end.pins.map((p) => [p.number, p]));
+    return face.map((c) => {
+      const pin = pinByNumber.get(c.number)!;
+      const wire = pin.wires.length ? wires.get(pin.wires[0]) ?? null : null;
+      return { ...c, title: [pinText(c.number), pinTitle(pin)].filter(Boolean).join(" "), look: wire, asked: asked.has(c.number) };
+    });
+  }, [face, end.pins, harness.wires, asked]);
   if (!end.pins.length) return null;
-  const face = faceOf(end.at, end.pins.map((p) => p.number));
-  const wires = new Map(harness.wires.map((w) => [w.id, w]));
-  const asked = new Set(missing.flatMap((m) => [m.a, m.b].filter((e) => e.at === end.id).map((e) => e.cavity)));
   // What is to be wired: a pin no link asks for is not work left over.
   const wired = end.pins.filter((p) => p.wires.length).length;
   const open = end.pins.filter((p) => !p.wires.length && asked.has(p.number)).length;
-  if (picked === undefined ? !face && !wired && !open : !face) return null;
+  if (picked === undefined ? !cavities && !wired && !open : !cavities) return null;
   return (
     <Figure className="space-y-2">
       {title ? <div className="text-xs font-medium [overflow-wrap:anywhere]">{title}</div> : null}
-      {face ? (
-        <Face picked={picked} onPick={(number) => onPin({ at: end.id, cavity: number })} cavities={face.map((c) => {
-          const pin = end.pins.find((p) => p.number === c.number)!;
-          const wire = pin.wires.length ? wires.get(pin.wires[0]) ?? null : null;
-          return { ...c, title: [pinText(c.number), pinTitle(pin)].filter(Boolean).join(" "), look: wire, asked: asked.has(c.number) };
-        })} />
-      ) : null}
+      {cavities ? <Face picked={picked} onPick={(number) => onPin({ at: end.id, cavity: number })} cavities={cavities} /> : null}
       {picked === undefined && wired + open ? <Progress rows={[{ label: "Pins wired", done: wired, of: wired + open }]} /> : null}
     </Figure>
   );
@@ -305,7 +312,7 @@ function EndPanel(props: RailProps & { end: ViewEnd }) {
         action={canEdit && !labelled ? <AddMenu label="Add a label" choices={[{ key: "label", name: "Label" }]} onAdd={add} /> : null}
         onDelete={canEdit && end.kind !== "connector" ? () => onDelete([end.id]) : undefined} onTakeOut={canEdit && end.kind === "connector" ? takeOut : undefined} />
       <EndFace harness={harness} end={end} missing={props.missing} onPin={props.onPin} title={endTitle(end)} />
-      <Issues findings={view.findings} skip={SAID} about={(item) => item === `${harness.id}/${end.id}`} />
+      <Issues findings={view.findings} skip={SAID} match={{ exact: `${harness.id}/${end.id}` }} />
       {!labelled ? null : (
         <Section><TextField label="Label" value={end.label} disabled={!canEdit} onSave={(label) => onApply([setItems(harness, "ends", [end.id], { label })])} /></Section>
       )}
@@ -341,7 +348,7 @@ function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }
           {labelled ? <TextField label="Label" value={node.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         </Section>
       )}
-      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${node.id}`} />
+      <Issues findings={view.findings} match={{ exact: `${harness.id}/${node.id}` }} />
       {bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={bundles} from={node.id} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
       <Coverings kinds={COVERINGS} cut="Unknown" values={node.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
       {wires.length ? (
@@ -357,8 +364,21 @@ function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }
 
 /** What runs in a bundle, cable or twist. A click on a wire goes to it. */
 function CutThrough({ harness, wires, laid, covers, children, onSelect }: Pick<RailProps, "harness" | "onSelect"> & { wires: string[]; laid?: { id: string; x: number; y: number; d: number }[]; covers?: string[]; children: ReactNode }) {
-  const cut = useMemo(() => sectionOf(harness, wires, laid), [harness, wires, laid]);
-  const byId = new Map(harness.wires.map((w) => [w.id, w]));
+  const byId = useMemo(() => new Map(harness.wires.map((w) => [w.id, w])), [harness.wires]);
+  // Key packing on the wire ids, diameters, cores, and cables that actually affect this cross-section,
+  // so editing an unrelated wire in the same harness does not re-run sectionOf.
+  const signature = useMemo(() => {
+    const inside = new Set(wires);
+    const wirePart = wires.map((id) => { const w = byId.get(id); return `${id}:${w?.diameterMm ?? ""}:${w?.core ?? ""}`; }).join(",");
+    const cableParts: string[] = [];
+    for (const c of harness.cables) {
+      const ownWires = c.wires.filter((id) => inside.has(id));
+      if (ownWires.length) cableParts.push(`${c.id}:${c.kind}:${c.odMm ?? ""}:${ownWires.join(".")}`);
+    }
+    return `${wirePart}|${cableParts.join(";")}`;
+  }, [wires, byId, harness.cables]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const cut = useMemo(() => sectionOf(harness, wires, laid), [signature, laid]);
   if (!cut) return null;
   return (
     <Figure>
@@ -382,7 +402,7 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
         {bundle.diameterMm === null ? null : <Reading label="Diameter">{mm(bundle.diameterMm)} mm</Reading>}
         {bundle.minBendMm === null ? null : <Reading label="Min. bend">{mm(bundle.minBendMm)} mm</Reading>}
       </CutThrough>
-      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${bundle.id}`} />
+      <Issues findings={view.findings} match={{ exact: `${harness.id}/${bundle.id}` }} />
       <Section title="Bundle">
         {canEdit || bundle.label ? <TextField label="Label" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} after={bundle.estimated ? <Estimate harness={harness} bundle={bundle} canEdit={canEdit} onApply={onApply} /> : undefined} />
@@ -425,7 +445,7 @@ function CablePanel({ view, harness, cable, canEdit, onSelect, onApply, onDelete
         <Reading label={isCable ? "Cores" : "Wires"}>{cores.filter((w) => w.core !== "S").length}</Reading>
         {cable.cutMm === null ? null : <Reading label="Length">{mm(cable.cutMm)} mm</Reading>}
       </CutThrough>
-      <Issues findings={view.findings} about={(item) => item === `${harness.id}/${cable.id}`} />
+      <Issues findings={view.findings} match={{ exact: `${harness.id}/${cable.id}` }} />
       {isCable ? (
         <Section title="Cable" action={canEdit ? <AddMenu label="Add to the cable" choices={[...(cable.odMm === undefined && !added("odMm") ? [{ key: "odMm", name: "Diameter" }] : []), ...(cable.label === undefined && !added("label") ? [{ key: "label", name: "Label" }] : [])]} onAdd={add} /> : null}>
           <ChoiceField label="Made" value={cable.bought ? "bought" : "cut"} choices={{ cut: "Cut from a reel", bought: "Bought finished" }} disabled={!canEdit} onSave={(made) => set({ bought: made === "bought" || null, part: null })} />

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Input } from "@/components/ui/input";
 import { useServerState } from "@/lib/server-state";
@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 
 import { listParts, type ViewConnector } from "./api";
 import { focusSoon } from "./focus";
+import { useRetry } from "./use-system";
 
 const SHOWN = 50;
 
@@ -14,15 +15,21 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
   systemId: string; occ: string; connectors: ViewConnector[]; at: { left: number; top: number }; size: { w: number; h: number };
   onPick: (reference: string) => void; onClose: () => void;
 }) {
-  const parts = useServerState(["systems", "parts", systemId, occ], (signal) => listParts(systemId, occ, signal));
+  // Include whether connectors have arrived so a picker opened while the board was reading refreshes as soon as it becomes ready.
+  const parts = useServerState(["systems", "parts", systemId, occ, connectors.length > 0 ? "r" : "p"], (signal) => listParts(systemId, occ, signal), {
+    keepPrevious: true,
+  });
+  const pending = parts.data?.status === "pending";
+  const retryable = useMemo(() => (pending ? { status: "pending", retryAfterSeconds: null } : undefined), [pending]);
+  useRetry(retryable, parts.refresh);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const needle = query.trim().toLowerCase();
-  const known = new Set(connectors.map((c) => c.name));
-  const all = [
+  const known = useMemo(() => new Set(connectors.map((c) => c.name)), [connectors]);
+  const all = useMemo(() => [
     ...connectors.map((c) => ({ reference: c.name, label: c.mpn ?? "", pins: c.pinCount })),
     ...(parts.data?.items ?? []).filter((p) => !known.has(p.reference)).map((p) => ({ reference: p.reference, label: p.mpn || p.value, pins: p.pins })),
-  ].filter((p) => !needle || `${p.reference} ${p.label}`.toLowerCase().includes(needle));
+  ].filter((p) => !needle || `${p.reference} ${p.label}`.toLowerCase().includes(needle)), [connectors, parts.data?.items, known, needle]);
   const hits = all.slice(0, SHOWN);
   const index = Math.min(active, Math.max(0, hits.length - 1));
   const row = useRef<HTMLLIElement>(null);
@@ -51,7 +58,7 @@ export function PartPicker({ systemId, occ, connectors, at, size, onPick, onClos
         ))}
         {all.length > SHOWN ? <li className="px-2 py-1 text-xs text-muted-foreground">{`${all.length - SHOWN} more`}</li> : null}
         {hits.length && parts.error ? <li className="px-2 py-1 text-xs text-destructive-text">{parts.error.message}</li> : null}
-        {hits.length === 0 ? <li className="px-2 py-1 text-xs text-muted-foreground">{parts.loading ? "Loading…" : parts.error?.message ?? "No matches"}</li> : null}
+        {hits.length === 0 ? <li className="px-2 py-1 text-xs text-muted-foreground">{parts.loading ? "Loading…" : pending ? "Reading board…" : parts.error?.message ?? "No matches"}</li> : null}
       </ul>
     </div>
   );

@@ -9,20 +9,20 @@ const MAPS = { poses: "set-poses", inSection: "put-in-section", assemblyParts: "
 type MapName = keyof typeof MAPS;
 const NAMES = Object.keys(MAPS) as MapName[];
 
-export function placingParts(document: SystemDocument): { list: PlacingList; id: string; value: unknown }[] {
-  return [
-    ...(document.sections ?? []).map((x) => ({ list: "sections" as const, id: x.id, value: x })),
-    ...(document.bodies ?? []).map((x) => ({ list: "bodies" as const, id: x.id, value: x })),
-    ...NAMES.flatMap((list) => Object.entries(document[list] ?? {}).map(([id, value]) => ({ list, id, value }))),
-    ...(document.assembly ? [{ list: "assembly" as const, id: "", value: document.assembly }] : []),
-  ];
-}
+const without = <T,>(map: Record<string, T> | undefined, gone: (key: string) => boolean): Record<string, T> => {
+  if (!map) return {};
+  let removed = false;
+  for (const key in map) if (Object.prototype.hasOwnProperty.call(map, key) && gone(key)) { removed = true; break; }
+  if (!removed) return map;
+  const out: Record<string, T> = {};
+  for (const key in map) if (Object.prototype.hasOwnProperty.call(map, key) && !gone(key)) out[key] = map[key];
+  return out;
+};
 
-const without = <T,>(map: Record<string, T> | undefined, id: string) => Object.fromEntries(Object.entries(map ?? {}).filter(([key]) => key !== id));
-
-/** The document once `id` is gone: nothing says where it was. */
-export function unplaced(document: SystemDocument, id: string): SystemDocument {
-  return { ...document, poses: without(document.poses, id), inSection: without(document.inSection, id), assemblyParts: without(document.assemblyParts, id) };
+/** The document once `id` (or every id in the set) is gone: nothing says where it was. */
+export function unplaced(document: SystemDocument, id: string | ReadonlySet<string>): SystemDocument {
+  const gone = typeof id === "string" ? (key: string) => key === id : (key: string) => id.has(key);
+  return { ...document, poses: without(document.poses, gone), inSection: without(document.inSection, gone), assemblyParts: without(document.assemblyParts, gone) };
 }
 
 /** The document with a placing op applied, or null when the op is another kind. */

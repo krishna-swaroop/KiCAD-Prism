@@ -6,7 +6,39 @@ interface RunLabel { from: Point; to: Point; length: number; clear: number }
 interface LabelSpot extends Point { below: boolean }
 
 const HEIGHT = 12;
+const HALF = HEIGHT / 2;
 const ALONG = [0.5, 0.36, 0.64, 0.24, 0.76];
+const CELL = 48;
+
+interface Circle { x: number; y: number; r: number; owner: number }
+
+const cellKey = (cx: number, cy: number) => (cx + 0x80000) * 0x100000 + (cy + 0x80000);
+
+function insertCircle(grid: Map<number, Circle[]>, c: Circle) {
+  const reach = c.r + HALF;
+  const x0 = Math.floor((c.x - reach) / CELL);
+  const x1 = Math.floor((c.x + reach) / CELL);
+  const y0 = Math.floor((c.y - reach) / CELL);
+  const y1 = Math.floor((c.y + reach) / CELL);
+  for (let cx = x0; cx <= x1; cx += 1) {
+    for (let cy = y0; cy <= y1; cy += 1) {
+      const k = cellKey(cx, cy);
+      let list = grid.get(k);
+      if (!list) grid.set(k, (list = []));
+      list.push(c);
+    }
+  }
+}
+
+function hitsGrid(grid: Map<number, Circle[]>, p: Point, ignoreOwner: number): boolean {
+  const list = grid.get(cellKey(Math.floor(p.x / CELL), Math.floor(p.y / CELL)));
+  if (!list) return false;
+  for (let k = 0; k < list.length; k += 1) {
+    const o = list[k];
+    if (o.owner !== ignoreOwner && Math.hypot(o.x - p.x, o.y - p.y) < o.r + HALF) return true;
+  }
+  return false;
+}
 
 /** Points a label covers, close enough together that nothing it would touch falls between them. */
 function covers(at: Point, way: Point, length: number): Point[] {
@@ -14,42 +46,54 @@ function covers(at: Point, way: Point, length: number): Point[] {
   return Array.from({ length: steps + 1 }, (_, i) => { const off = (i / steps - 0.5) * length; return { x: at.x + way.x * off, y: at.y + way.y * off }; });
 }
 
-/** The other runs a label could lie on, as points along them. */
-const bodies = (labels: readonly RunLabel[], own: number) => labels.flatMap((l, i) => {
-  if (i === own) return [];
-  const steps = Math.max(1, Math.ceil(Math.hypot(l.to.x - l.from.x, l.to.y - l.from.y) / HEIGHT));
-  return Array.from({ length: steps + 1 }, (_, n) => ({ x: l.from.x + ((l.to.x - l.from.x) * n) / steps, y: l.from.y + ((l.to.y - l.from.y) * n) / steps, r: Math.max(2, l.clear - 9) }));
-});
-
 /** Another name under a label makes both unreadable; a run under it only makes it busy. */
 const NAME = 4;
 
 /** A place for every label off the others, the other runs and `taken`, or where it touches least. The shortest runs, with the least choice, go first. */
 export function seatLabels(labels: readonly RunLabel[], taken: readonly { x: number; y: number; r: number }[]): LabelSpot[] {
-  const full: { x: number; y: number; r: number }[] = [...taken];
+  const fullGrid = new Map<number, Circle[]>();
+  for (const o of taken) insertCircle(fullGrid, { x: o.x, y: o.y, r: o.r, owner: -1 });
+  const bodyGrid = new Map<number, Circle[]>();
+  for (let i = 0; i < labels.length; i += 1) {
+    const l = labels[i];
+    const { from, to } = l;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / HEIGHT));
+    const r = Math.max(2, l.clear - 9);
+    for (let n = 0; n <= steps; n += 1) {
+      insertCircle(bodyGrid, { x: from.x + (dx * n) / steps, y: from.y + (dy * n) / steps, r, owner: i });
+    }
+  }
   const spots = new Array<LabelSpot>(labels.length);
   const order = labels.map((l, i) => ({ l, i, size: Math.hypot(l.to.x - l.from.x, l.to.y - l.from.y) })).sort((p, q) => p.size - q.size);
   for (const { l, i, size } of order) {
-    const sign = l.to.x < l.from.x ? -1 : 1;
-    const way = size ? { x: (sign * (l.to.x - l.from.x)) / size, y: (sign * (l.to.y - l.from.y)) / size } : { x: 1, y: 0 };
-    const others = bodies(labels, i);
-    const on = (p: Point, list: readonly { x: number; y: number; r: number }[]) => list.some((o) => Math.hypot(o.x - p.x, o.y - p.y) < o.r + HEIGHT / 2);
+    const { from, to } = l;
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const sign = to.x < from.x ? -1 : 1;
+    const way = size ? { x: (sign * dx) / size, y: (sign * dy) / size } : { x: 1, y: 0 };
     let best: { spot: LabelSpot; points: Point[]; hits: number } | null = null;
     for (const below of [false, true]) {
       for (const t of ALONG) {
         // Off the middle only where the label still lies along its own run.
         if (t !== 0.5 && Math.min(t, 1 - t) * size < l.length / 2) continue;
-        const spot = { x: l.from.x + (l.to.x - l.from.x) * t, y: l.from.y + (l.to.y - l.from.y) * t, below };
-        const off = (l.clear + HEIGHT / 2) * (below ? -1 : 1);
+        const spot = { x: from.x + dx * t, y: from.y + dy * t, below };
+        const off = (l.clear + HALF) * (below ? -1 : 1);
         const points = covers({ x: spot.x + way.y * off, y: spot.y - way.x * off }, way, l.length);
-        const hits = points.reduce((sum, p) => sum + (on(p, full) ? NAME : on(p, others) ? 1 : 0), 0);
+        let hits = 0;
+        for (let k = 0; k < points.length; k += 1) {
+          const p = points[k];
+          if (hitsGrid(fullGrid, p, -2)) hits += NAME;
+          else if (hitsGrid(bodyGrid, p, i)) hits += 1;
+        }
         if (!best || hits < best.hits) best = { spot, points, hits };
         if (!hits) break;
       }
       if (best && !best.hits) break;
     }
     spots[i] = best!.spot;
-    full.push(...best!.points.map((p) => ({ ...p, r: HEIGHT / 2 })));
+    for (const p of best!.points) insertCircle(fullGrid, { x: p.x, y: p.y, r: HALF, owner: -1 });
   }
   return spots;
 }

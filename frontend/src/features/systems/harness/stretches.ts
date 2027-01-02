@@ -24,15 +24,38 @@ export function stopsOf(link: Pick<DocumentConnection, "a" | "b" | "through">, s
   ];
 }
 
-export const linkOf = (document: SystemDocument, id: string) => document.connections?.find((c) => c.id === id);
+// Indexed by immutable array identity; any edit produces a new array.
+const connectionsById = new WeakMap<readonly DocumentConnection[], Map<string, DocumentConnection>>();
+export function linkOf(document: SystemDocument, id: string): DocumentConnection | undefined {
+  const list = document.connections;
+  if (!list) return undefined;
+  let map = connectionsById.get(list);
+  if (!map) {
+    map = new Map();
+    for (const c of list) if (!map.has(c.id)) map.set(c.id, c);
+    connectionsById.set(list, map);
+  }
+  return map.get(id);
+}
 export const isCarried = (document: SystemDocument, link: string) => !!document.harnesses?.some((h) => h.links.some((s) => s.link === link));
 
+const endsByStop = new WeakMap<readonly HarnessEnd[], Map<string, HarnessEnd>>();
 /** The ends a stretch has in a harness, from the link's `a`. */
 export function endsOf<E extends HarnessEnd>(document: SystemDocument, h: { ends: E[] }, s: Stretch): [E | undefined, E | undefined] {
   const link = linkOf(document, s.link);
   const stops = link && stopsOf(link, s);
-  const at = (stop: Stop) => h.ends.find((e) => (e.kind === "connector" || e.kind === "patch") && stopKey(e) === stopKey(stop));
-  return stops ? [at(stops[0]), at(stops[1])] : [undefined, undefined];
+  if (!stops) return [undefined, undefined];
+  let map = endsByStop.get(h.ends);
+  if (!map) {
+    map = new Map();
+    for (const e of h.ends) {
+      if (e.kind !== "connector" && e.kind !== "patch") continue;
+      const k = stopKey(e);
+      if (!map.has(k)) map.set(k, e);
+    }
+    endsByStop.set(h.ends, map);
+  }
+  return [map.get(stopKey(stops[0])) as E | undefined, map.get(stopKey(stops[1])) as E | undefined];
 }
 
 /** The parts of links that no harness carries. */

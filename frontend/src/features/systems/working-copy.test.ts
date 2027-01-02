@@ -5,7 +5,7 @@ import { ApiHttpError } from "@/lib/api";
 import { forgetModuleCaches } from "@/lib/module-caches";
 
 import type { Op, SystemDocument, SystemRecord } from "./api";
-import { preview, rebase, workingCopy, WorkingCopy } from "./working-copy";
+import { changesBetween, preview, rebase, undoOps, workingCopy, WorkingCopy } from "./working-copy";
 
 const link = (id: string, conn = "J1") => ({ id, kind: "link" as const, a: { occ: "a", conn }, b: { occ: "b", conn } });
 const connect = (id: string, conn?: string): Op => ({ op: "connect", ...link(id, conn) });
@@ -395,4 +395,156 @@ it("keeps nothing for whoever signs in next", () => {
   forgetModuleCaches();
   expect(before.snapshot().record).toBeNull();
   expect(workingCopy("s1")).not.toBe(before);
+});
+
+describe("F2 working-copy regression tests", () => {
+  it("previews, lands and undoes accept-change, finding acceptances, and suggestion ops after a lost answer", async () => {
+    const start = {
+      occurrences: [
+        { id: "a", kind: "board", name: "A", source: { projectId: "p1", commit: "1111111" } },
+        { id: "b", kind: "board", name: "B", source: { projectId: "p2", commit: "2222222" } },
+      ],
+      connections: [],
+      acceptedFindings: [],
+      dismissedSuggestions: [],
+      dismissedSubportSuggestions: [],
+    } as unknown as SystemDocument;
+    const cases: [string, Op[], (doc: SystemDocument) => unknown][] = [
+      ["accept-change", [{ op: "accept-change", id: "a", to: "3333333" }], (d) => d.occurrences![0].source.commit],
+      ["accept-finding", [{ op: "accept-finding", key: "f:1", note: "ok", fingerprint: "fp1" }], (d) => d.acceptedFindings?.map((f) => [f.key, f.note])],
+      ["dismiss-subport-suggestion", [{ op: "dismiss-subport-suggestion", key: "sps:a/J1/bus" }], (d) => d.dismissedSubportSuggestions],
+      ["accept-suggestions", [{ op: "accept-suggestions", keys: ["sug:a/J1~b/J1"], ids: ["m1"] }], (d) => d.connections?.map((c) => c.id)],
+    ];
+    for (const [, ops, read] of cases) {
+      const { at, api, lose, other, copy } = server(start);
+      const initial = read(at.document);
+      lose.next = 1;
+      copy.apply(ops);
+      await settled(copy);
+      other([{ op: "rename-occurrence", id: "b", name: "Theirs" }]);
+      copy.retry();
+      await settled(copy);
+      expect(copy.snapshot().failure).toBeNull();
+      expect(copy.snapshot().canUndo).toBe(true);
+      // Sent once (lost), answered with 412 on retry, and not re-sent after read saw it had landed.
+      expect(api.apply).toHaveBeenCalledTimes(2);
+      copy.undo();
+      await settled(copy);
+      expect(read(at.document)).toEqual(initial);
+    }
+  });
+
+  it("restores a lifted bundle's layout entry when undoing an endpoint edit", () => {
+    const before = {
+      ...START,
+      connections: [link("l1")],
+      harnesses: [{
+        id: "h1", name: "H", links: [{ link: "l1" }],
+        ends: [{ id: "c1", kind: "connector", occ: "a", conn: "J1" }, { id: "c2", kind: "connector", occ: "b", conn: "J1" }],
+        nodes: [{ id: "s1", kind: "splice" }],
+        bundles: [{ id: "b1", a: "c1", b: "s1" }, { id: "b2", a: "s1", b: "c2" }],
+        wires: [],
+      }],
+      layout: { "h1/b1": { turn: 45 } },
+    } as unknown as SystemDocument;
+    const after = preview(before, [
+      { op: "remove-harness-items", harness: "h1", list: "bundles", ids: ["b2"] },
+      { op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { a: "c1", b: "c2" } },
+      { op: "remove-harness-items", harness: "h1", list: "nodes", ids: ["s1"] },
+    ]);
+    expect(after.layout?.["h1/b1"]).toEqual({ turn: 45 });
+    const changes = changesBetween(before, after);
+    const ops = undoOps(after, changes)!;
+    const restored = preview(after, ops);
+    expect(restored.layout?.["h1/b1"]).toEqual({ turn: 45 });
+  });
+
+  it("applies a polled collaborator save that arrived while a local save was in flight", async () => {
+    let resolveApply!: (r: SystemRecord) => void;
+    const v1 = record(START, 1);
+    const v2Doc = preview(START, [{ op: "set-layout", items: { a: { x: 10, y: 20 } } }]);
+    const v3Doc = preview(v2Doc, [{ op: "rename-occurrence", id: "b", name: "From Poll" }]);
+    const api = {
+      apply: vi.fn(() => new Promise<SystemRecord>((r) => { resolveApply = r; })),
+      read: vi.fn(async () => record(v3Doc, 3)),
+    };
+    const copy = new WorkingCopy("s", api);
+    copy.load(v1);
+    copy.apply([{ op: "set-layout", items: { a: { x: 10, y: 20 } } }]);
+    expect(copy.snapshot().saving).toBe(true);
+    // Poll arrives with a newer collaborator save while the local layout save is in flight.
+    copy.load(record(v3Doc, 3));
+    // Local save resolves with v2; the deferred v3 must be applied once busy clears.
+    resolveApply(record(v2Doc, 2));
+    await settled(copy);
+    expect(copy.snapshot().record!.etag).toBe("v3");
+    expect(copy.snapshot().record!.document.occurrences![1].name).toBe("From Poll");
+  });
+
+  it("ignores a poll held back while saving when it is older than where the save ended", async () => {
+    const { at, api, other, copy } = server();
+    other([{ op: "rename-occurrence", id: "b", name: "X" }]);
+    const late = record(at.document, at.version);
+    other([{ op: "rename-occurrence", id: "b", name: "Y" }]);
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "Mine" }]);
+    copy.load(late);
+    await settled(copy);
+    expect(api.read).toHaveBeenCalled();
+    expect(copy.snapshot().record!.document.occurrences!.map((o) => o.name)).toEqual(["Mine", "Y"]);
+    expect(copy.snapshot().canUndo).toBe(true);
+  });
+
+  it("shows no mate for a suggestion whose connector its key does not spell out", () => {
+    const made = preview(START, [{ op: "accept-suggestions", keys: ["sug:a/J_1~b/J1", "sug:a/J2~b/J2"], ids: ["m1", "m2"] }]);
+    expect(made.connections!.filter((c) => c.kind === "mate").map((c) => c.id)).toEqual(["m2"]);
+    const stored = { ...START, connections: [{ id: "m1", kind: "mate", a: { occ: "a", conn: "J 1" }, b: { occ: "b", conn: "J1" } }] } as unknown as SystemDocument;
+    expect(rebase([[{ op: "accept-suggestions", keys: ["sug:a/J_1~b/J1"], ids: ["m1"] }]], stored)).toEqual([[]]);
+  });
+
+  it("rebases conflicting ids created by accept-subport-suggestion and accept-suggestions", () => {
+    const stored = {
+      ...START,
+      subports: [{ id: "sp1", occ: "a", conn: "J1", name: "Theirs", pins: ["1"] }],
+      connections: [{ id: "m1", kind: "mate", a: { occ: "a", conn: "J9" }, b: { occ: "b", conn: "J9" } }],
+    } as unknown as SystemDocument;
+    const names = new Map<string, string>();
+    const rebased = rebase([
+      [{ op: "accept-subport-suggestion", key: "sps:a/J1/mine", id: "sp1", occ: "a", conn: "J1", name: "Mine", pins: ["2"] }],
+      [{ op: "accept-suggestions", keys: ["sug:a/J1~b/J1"], ids: ["m1"] }],
+    ], stored, names);
+    expect(rebased[0][0]).toMatchObject({ op: "accept-subport-suggestion", id: "sp2" });
+    expect(rebased[1][0]).toMatchObject({ op: "accept-suggestions", ids: ["m2"] });
+    expect([...names]).toEqual([["sp1", "sp2"], ["m1", "m2"]]);
+  });
+
+  it("still flags a clash on another field of the same item after a lost-answer edit landed", async () => {
+    const { at, lose, other, copy } = server();
+    lose.next = 1;
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "Mine" }]);
+    copy.apply([{ op: "set-follow", id: "a", follow: true }]);
+    await settled(copy);
+    other([{ op: "set-follow", id: "a", follow: false }]);
+    copy.load(record(at.document, at.version));
+    copy.retry();
+    await settled(copy);
+    expect(copy.snapshot().failure).toMatchObject({ clash: true });
+  });
+
+  it("drops an occurrence and all of its subports in one pass", () => {
+    const doc = {
+      ...START,
+      subports: [
+        { id: "sp1", occ: "a", conn: "J1", name: "S1", pins: ["1"] },
+        { id: "sp2", occ: "a", conn: "J1", name: "S2", pins: ["2"] },
+        { id: "sp3", occ: "b", conn: "J1", name: "S3", pins: ["1"] },
+      ],
+      layout: { a: { x: 1, y: 1 }, sp1: { x: 2, y: 2 }, sp2: { x: 3, y: 3 }, sp3: { x: 4, y: 4 } },
+      inSection: { a: "sec1", sp1: "sec1", sp3: "sec1" },
+    } as unknown as SystemDocument;
+    const after = preview(doc, [{ op: "remove-occurrence", id: "a" }]);
+    expect(after.subports!.map((s) => s.id)).toEqual(["sp3"]);
+    expect(Object.keys(after.layout!)).toEqual(["sp3"]);
+    expect(after.inSection).toEqual({ sp3: "sec1" });
+    expect(after.retiredIds).toEqual(["sp1", "sp2", "a"]);
+  });
 });
