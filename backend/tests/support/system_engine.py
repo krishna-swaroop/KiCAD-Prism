@@ -36,11 +36,19 @@ class FakeWorker:
     def operations(self, kind: str) -> list[dict[str, Any]]:
         return [r["operation"] for r in self.requests if r["operation"]["kind"] == kind]
 
+    def ensure_boards(self, boards: dict[str, tuple[Path, Path]]) -> dict[str, list[str]]:
+        if self._real is not None:
+            return self._real.ensure_boards(boards)
+        return {key: self.ensure_board_paths(key, *paths) for key, paths in boards.items()}
+
     def ensure_board_paths(self, key: str, si_path: Path, occ_path: Path) -> list[str]:
         if self._real is not None:
             return self._real.ensure_board_paths(key, si_path, occ_path)
         self._boards[key] = json.loads(si_path.read_text())
         return sorted({c["mpn"] for c in self._boards[key]["components"] if c.get("mpn")})
+
+    def tall_parts_many(self, models: dict[str, Path]) -> dict[str, list[dict[str, Any]]]:
+        return {key: self.tall_parts(path) for key, path in models.items()}
 
     def tall_parts(self, model: Path) -> list[dict[str, Any]]:
         return json.loads(model.read_text())

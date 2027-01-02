@@ -20,7 +20,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from app.services.design_bundle import cli as bundle_cli
 
@@ -276,43 +276,153 @@ class SystemWorker:
             return waiter.reply
         raise bundle_cli.CliFailure("prism-kicad system --serve restarted", exit_code=1, retryable=True)
 
-    def ensure_board_paths(self, key: str, si_path: Path, occ_path: Path) -> list[str]:
-        """Ensure board ``key`` is cached in Rust from disk files; return its sorted MPNs."""
+    def _send_many(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not payloads:
+            return []
+        if len(payloads) == 1:
+            return [self._send(payloads[0])]
+        restarted = 0
+        for attempt in range(2):
+            while True:
+                batch = [(next(self._ids), payload) for payload in payloads]
+                wire = b"".join(
+                    (json.dumps({**payload, "reqId": req_id}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    for req_id, payload in batch
+                )
+                proc = self._ensure_started()
+                assert proc.stdin is not None
+                waiters = [_Pending() for _ in batch]
+                with self._state_lock:
+                    if self._proc is proc:
+                        for (req_id, _payload), waiter in zip(batch, waiters):
+                            self._pending[req_id] = waiter
+                        break
+                restarted += 1
+                if restarted >= 4:
+                    raise bundle_cli.CliFailure(
+                        "prism-kicad system --serve restarted",
+                        exit_code=1,
+                        retryable=True,
+                    )
+            try:
+                with self._write_lock:
+                    if proc.stdin.closed:
+                        raise ValueError("I/O operation on closed file")
+                    proc.stdin.write(wire)
+                    proc.stdin.flush()
+            except (OSError, ValueError) as exc:
+                failure = bundle_cli.CliFailure(
+                    f"prism-kicad system --serve I/O error: {exc}",
+                    exit_code=6,
+                    retryable=True,
+                )
+                self._fail_proc(proc, failure)
+                if attempt == 0:
+                    continue
+                raise failure from exc
+            deadline = time.monotonic() + self._timeout
+            for waiter in waiters:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not waiter.event.wait(timeout=remaining):
+                    timed_out = self._timed_out()
+                    self._fail_proc(proc, timed_out)
+                    raise timed_out
+            first_error = next((w.error for w in waiters if w.error is not None), None)
+            if first_error is not None:
+                if attempt == 0:
+                    continue
+                raise first_error
+            return [w.reply for w in waiters if w.reply is not None]
+        raise bundle_cli.CliFailure("prism-kicad system --serve restarted", exit_code=1, retryable=True)
+
+    def ensure_boards(self, boards: Mapping[str, tuple[Path, Path]]) -> dict[str, list[str] | bundle_cli.CliFailure]:
+        """Ensure every board in ``boards`` is cached in Rust, sending all missing ``put-board`` commands
+        together before waiting. A per-board failure is returned under its key rather than failing the batch."""
+        if not boards:
+            return {}
+        results: dict[str, list[str] | bundle_cli.CliFailure] = {}
+        missing: list[str] = []
         with self._state_lock:
             if self._proc is not None and self._proc.poll() is None:
+                for key in boards:
+                    cached = self._uploaded.get(key)
+                    if cached is not None:
+                        results[key] = cached
+                    else:
+                        missing.append(key)
+            else:
+                missing = list(boards)
+        if not missing:
+            return results
+        self._ensure_started()
+        still_missing: list[str] = []
+        with self._state_lock:
+            for key in missing:
                 cached = self._uploaded.get(key)
                 if cached is not None:
-                    return cached
-        self._ensure_started()
+                    results[key] = cached
+                else:
+                    still_missing.append(key)
+        if not still_missing:
+            return results
+        payloads = [
+            {
+                "kind": "put-board",
+                "key": key,
+                "systemInterfacePath": str(boards[key][0]),
+                "occurrencesPath": str(boards[key][1]),
+            }
+            for key in still_missing
+        ]
+        replies = self._send_many(payloads)
         with self._state_lock:
-            cached = self._uploaded.get(key)
-        if cached is not None:
-            return cached
-        reply = self._send({
-            "kind": "put-board",
-            "key": key,
-            "systemInterfacePath": str(si_path),
-            "occurrencesPath": str(occ_path),
-        })
-        if not reply.get("ok"):
-            raise bundle_cli.CliFailure(
-                str(reply.get("message") or "put-board failed"),
-                exit_code=3,
-                retryable=False,
-                error=reply,
-            )
-        mpns = [str(m) for m in reply.get("mpns") or []]
-        with self._state_lock:
-            self._uploaded[key] = mpns
-        return mpns
+            for key, reply in zip(still_missing, replies):
+                if reply.get("ok"):
+                    mpns = [str(m) for m in reply.get("mpns") or []]
+                    self._uploaded[key] = mpns
+                    results[key] = mpns
+                else:
+                    results[key] = bundle_cli.CliFailure(
+                        str(reply.get("message") or "put-board failed"),
+                        exit_code=3,
+                        retryable=False,
+                        error=reply,
+                    )
+        return results
+
+    def ensure_board_paths(self, key: str, si_path: Path, occ_path: Path) -> list[str]:
+        """Ensure board ``key`` is cached in Rust from disk files; return its sorted MPNs."""
+        loaded = self.ensure_boards({key: (si_path, occ_path)})[key]
+        if isinstance(loaded, bundle_cli.CliFailure):
+            raise loaded
+        return loaded
+
+    def tall_parts_many(self, models: Mapping[str, Path]) -> dict[str, list[dict[str, Any]] | bundle_cli.CliFailure]:
+        """Read tall parts for several ``components.glb`` models in parallel; per-model failures stay per key."""
+        if not models:
+            return {}
+        unique_paths = list(dict.fromkeys(models.values()))
+        payloads = [{"kind": "tall-parts", "path": str(path)} for path in unique_paths]
+        replies = self._send_many(payloads)
+        by_path: dict[Path, list[dict[str, Any]] | bundle_cli.CliFailure] = {}
+        for path, reply in zip(unique_paths, replies):
+            if reply.get("ok"):
+                by_path[path] = reply["parts"]
+            else:
+                by_path[path] = bundle_cli.CliFailure(
+                    str(reply.get("message") or "tall-parts failed"),
+                    exit_code=3,
+                    retryable=False,
+                    error=reply,
+                )
+        return {key: by_path[path] for key, path in models.items()}
 
     def tall_parts(self, model: Path) -> list[dict[str, Any]]:
         """The parts that stand well off a board, from its ``components.glb``: ``SystemTallPart``s."""
-        reply = self._send({"kind": "tall-parts", "path": str(model)})
-        if not reply.get("ok"):
-            raise bundle_cli.CliFailure(str(reply.get("message") or "tall-parts failed"), exit_code=3,
-                                        retryable=False, error=reply)
-        return reply["parts"]
+        loaded = self.tall_parts_many({"_": model})["_"]
+        if isinstance(loaded, bundle_cli.CliFailure):
+            raise loaded
+        return loaded
 
     def run(
         self,

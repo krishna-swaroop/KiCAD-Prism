@@ -189,42 +189,89 @@ class _Gathering:
         self.mpns: set[str] = set()
         self._revisions: dict[tuple[str, int], dict[str, Any] | None] = {}
         self._tree_preloaded: set[tuple[str, int]] = set()
+        self._tall_results: dict[tuple[str, str], list[dict[str, Any]] | None] = {}
 
     def board(self, project_id: str, commit: str) -> dict[str, Any]:
         key = f"{project_id}@{commit}"
         if key not in self.boards:
-            self.boards[key] = self._board(key, project_id, commit)
+            self.preload_boards([(project_id, commit)])
         return self.boards[key]
 
-    def _board(self, key: str, project_id: str, commit: str) -> dict[str, Any]:
-        if not self.reader.board(project_id):
-            return {"status": "restricted", "detail": "you do not have access to this board"}
+    def preload_boards(self, items: Iterable[tuple[str, str]]) -> None:
+        """Resolve board paths one by one, then upload all missing boards to the worker in parallel."""
+        resolved: dict[str, tuple[str, str, BoardPaths]] = {}
+        for project_id, commit in items:
+            key = f"{project_id}@{commit}"
+            if key in self.boards or key in resolved:
+                continue
+            if not self.reader.board(project_id):
+                self.boards[key] = {"status": "restricted", "detail": "you do not have access to this board"}
+                continue
+            try:
+                paths = self._engine.read_board_paths(project_id, commit)
+            except DesignDataPending:
+                self.boards[key] = {"status": "pending"}
+            except DesignDataFailed as failure:
+                self.boards[key] = {"status": "failed", "detail": str(failure.detail)}
+            except errors.DomainError as failure:
+                self.boards[key] = {"status": "failed", "detail": str(failure)}
+            except LookupError:
+                self.boards[key] = {"status": "failed", "detail": "its project no longer exists"}
+            else:
+                resolved[key] = (project_id, commit, paths)
+        if not resolved:
+            return
+        to_load = {key: paths for key, (_pid, _commit, paths) in resolved.items()}
         try:
-            paths = self._engine.read_board_paths(project_id, commit)
-        except DesignDataPending:
-            return {"status": "pending"}
-        except DesignDataFailed as failure:
-            return {"status": "failed", "detail": str(failure.detail)}
-        except errors.DomainError as failure:
-            return {"status": "failed", "detail": str(failure)}
-        except LookupError:
-            return {"status": "failed", "detail": "its project no longer exists"}
-        try:
-            self.mpns.update(self._engine.worker.ensure_board_paths(key, *paths))
+            ensure_many = getattr(self._engine.worker, "ensure_boards", None)
+            if ensure_many is not None:
+                loaded_map = ensure_many(to_load)
+            else:
+                loaded_map = {}
+                for key, paths in to_load.items():
+                    try:
+                        loaded_map[key] = self._engine.worker.ensure_board_paths(key, *paths)
+                    except bundle_cli.CliFailure as failure:
+                        if failure.retryable:
+                            raise
+                        loaded_map[key] = failure
         except bundle_cli.CliUnavailable as failure:
             raise EngineUnavailable() from failure
         except bundle_cli.CliFailure as failure:
             if failure.retryable:
                 raise EngineUnavailable("The system engine stopped; try again") from failure
-            return {"status": "failed", "detail": "its design data cannot be read"}
-        self.paths[key] = paths
-        return {"status": "ready", "cached": True, **self._tall_parts(project_id, commit)}
+            raise
+        ready_boards: list[tuple[str, str, str]] = []
+        for key, (project_id, commit, paths) in resolved.items():
+            loaded = loaded_map[key]
+            if isinstance(loaded, bundle_cli.CliFailure):
+                if loaded.retryable:
+                    raise EngineUnavailable("The system engine stopped; try again") from loaded
+                self.boards[key] = {"status": "failed", "detail": "its design data cannot be read"}
+            else:
+                self.mpns.update(loaded)
+                self.paths[key] = paths
+                ready_boards.append((key, project_id, commit))
+        if self._tall and ready_boards:
+            self.preload_tall_parts((pid, commit) for _key, pid, commit in ready_boards)
+        for key, project_id, commit in ready_boards:
+            self.boards[key] = {"status": "ready", "cached": True, **self._tall_parts(project_id, commit)}
+
+    def preload_tall_parts(self, items: Iterable[tuple[str, str]]) -> None:
+        if not self._tall:
+            return
+        missing = [pair for pair in dict.fromkeys(items) if pair not in self._tall_results]
+        if missing:
+            self._tall_results.update(self._engine.tall_parts_many(missing))
 
     def _tall_parts(self, project_id: str, commit: str) -> dict[str, Any]:
         """``tallParts`` of a board the caller may see, when they are wanted and there are any."""
         if not self._tall:
             return {}
-        found = self._engine.tall_parts(project_id, commit)
+        key = (project_id, commit)
+        if key not in self._tall_results:
+            self._tall_results[key] = self._engine.tall_parts(project_id, commit)
+        found = self._tall_results[key]
         self.settled = self.settled and found is not None
         return {"tallParts": found} if found else {}
 
@@ -402,33 +449,81 @@ class Engine:
             while len(self._tall_kept) > BOARD_CACHE_SIZE:
                 self._tall_kept.popitem(last=False)
 
+    def tall_parts_many(self, items: Iterable[tuple[str, str]]) -> dict[tuple[str, str], list[dict[str, Any]] | None]:
+        """Read tall parts for several boards, running uncached GLB models through the worker together."""
+        unique = list(dict.fromkeys(items))
+        if not unique:
+            return {}
+        results: dict[tuple[str, str], list[dict[str, Any]] | None] = {}
+        missing: list[tuple[str, str]] = []
+        now = time.monotonic()
+        with self._tall_lock:
+            for key in unique:
+                kept = self._tall_kept.get(key)
+                if kept is not None and kept[0] > now:
+                    self._tall_kept.move_to_end(key)
+                    results[key] = kept[1]
+                else:
+                    missing.append(key)
+        if not missing:
+            return results
+        to_run: dict[str, Path] = {}
+        key_by_str: dict[str, tuple[str, str]] = {}
+        for project_id, commit in missing:
+            key = (project_id, commit)
+            try:
+                model = self._read_parts_model(project_id, commit)
+            except DesignDataPending:
+                results[key] = None
+            except (LookupError, ValueError, OSError, errors.DomainError):
+                log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
+                if len(commit) == _FULL_COMMIT:
+                    self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
+                results[key] = []
+            else:
+                if model is None:
+                    if len(commit) == _FULL_COMMIT:
+                        self._keep_tall(key, [], _TALL_TTL_SECONDS)
+                    results[key] = []
+                else:
+                    skey = f"{project_id}@{commit}"
+                    to_run[skey] = model
+                    key_by_str[skey] = key
+        if not to_run:
+            return results
+        try:
+            many = getattr(self.worker, "tall_parts_many", None)
+            if many is not None:
+                outcomes = many(to_run)
+            else:
+                outcomes = {}
+                for skey, path in to_run.items():
+                    try:
+                        outcomes[skey] = self.worker.tall_parts(path)
+                    except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as failure:
+                        outcomes[skey] = failure
+        except (bundle_cli.CliUnavailable, bundle_cli.CliFailure):
+            log.warning("no 3D parts for batch of %d boards", len(to_run), exc_info=True)
+            for key in key_by_str.values():
+                results[key] = []
+            return results
+        for skey, outcome in outcomes.items():
+            key = key_by_str[skey]
+            project_id, commit = key
+            if isinstance(outcome, (bundle_cli.CliUnavailable, bundle_cli.CliFailure)):
+                log.warning("no 3D parts for %s@%s: %s", project_id, commit, outcome)
+                if isinstance(outcome, bundle_cli.CliFailure) and not outcome.retryable and len(commit) == _FULL_COMMIT:
+                    self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
+                results[key] = []
+            else:
+                if len(commit) == _FULL_COMMIT:
+                    self._keep_tall(key, outcome, _TALL_TTL_SECONDS)
+                results[key] = outcome
+        return results
+
     def tall_parts(self, project_id: str, commit: str) -> list[dict[str, Any]] | None:
         """The parts a harness has to go round on a board, or None while its 3D parts are not there yet."""
-        key = (project_id, commit)
-        with self._tall_lock:
-            kept = self._tall_kept.get(key)
-            if kept is not None and kept[0] > time.monotonic():
-                self._tall_kept.move_to_end(key)
-                return kept[1]
-        try:
-            model = self._read_parts_model(project_id, commit)
-            found = [] if model is None else self.worker.tall_parts(model)
-        except DesignDataPending:
-            return None
-        except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as failure:
-            log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
-            if isinstance(failure, bundle_cli.CliFailure) and not failure.retryable and len(commit) == _FULL_COMMIT:
-                self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
-            return []
-        except (LookupError, ValueError, OSError, errors.DomainError):
-            # Without them a harness is only kept off the board itself.
-            log.warning("no 3D parts for %s@%s", project_id, commit, exc_info=True)
-            if len(commit) == _FULL_COMMIT:
-                self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
-            return []
-        if len(commit) == _FULL_COMMIT:
-            self._keep_tall(key, found, _TALL_TTL_SECONDS)
-        return found
+        return self.tall_parts_many([(project_id, commit)])[(project_id, commit)]
 
     def invalidate_view_cache(self, system_id: str | None = None) -> None:
         with self._view_cache_lock:
@@ -548,11 +643,13 @@ class Engine:
                 ]
                 if candidate_occs:
                     gathering.preload_tree(candidate_occs)
+        board_pairs: list[tuple[str, str]] = []
+        package_pairs: list[tuple[str, int]] = []
         for occ in occurrences:
             source = occ["source"]
             if occ["kind"] == "board":
                 project_id = source["projectId"]
-                gathering.board(project_id, source["commit"])
+                board_pairs.append((project_id, source["commit"]))
                 if (newer or candidates) and source.get("follow") and gathering.reader.board(project_id):
                     if project_id not in branch_tips:
                         branch_tips[project_id] = self._read_board_tip(project_id)
@@ -560,18 +657,33 @@ class Engine:
                     if tip:
                         tips[project_id] = tip
                         if candidates:
-                            gathering.board(project_id, tip)
+                            board_pairs.append((project_id, tip))
             elif occ["kind"] == "package":
                 system_id, numbers = source["systemId"], [int(source["revision"])]
                 newest = latest.get(system_id)
                 if candidates and newest is not None and newest not in numbers:
                     numbers.append(newest)
                 for number in numbers:
-                    rev_key = f"{system_id}@{number}"
-                    if rev_key not in revisions:
-                        found = gathering.revision(system_id, number)
-                        if found is not None:
-                            revisions[rev_key] = found
+                    package_pairs.append((system_id, number))
+        if board_pairs:
+            gathering.preload_boards(board_pairs)
+        if tall and package_pairs:
+            inner_boards = [
+                (o["source"]["projectId"], o["source"]["commit"])
+                for sid, num in dict.fromkeys(package_pairs)
+                if gathering.reader.system(sid)
+                for stored in [gathering.stored(sid, num)] if stored is not None
+                for o in stored["view"].get("occurrences") or []
+                if o["kind"] == "board" and gathering.reader.board(o["source"]["projectId"])
+            ]
+            if inner_boards:
+                gathering.preload_tall_parts(inner_boards)
+        for system_id, number in package_pairs:
+            rev_key = f"{system_id}@{number}"
+            if rev_key not in revisions:
+                found = gathering.revision(system_id, number)
+                if found is not None:
+                    revisions[rev_key] = found
         catalog = catalog_facts(self._catalog(occurrences, sorted(gathering.mpns), harness, candidates))
         return {"boards": gathering.boards, "revisions": revisions, "catalog": catalog, "tips": tips,
                 "latestRevisions": latest}, gathering
@@ -593,12 +705,13 @@ class Engine:
         """The frozen view of each package revision under ``occurrences`` the caller may open, at any depth. Every
         board in them joins the gathered ones, so the engine knows which stay closed."""
         packages: dict[str, str] = {}
+        nested_boards: list[tuple[str, str]] = []
         waiting = list(occurrences)
         while waiting:
             occ = waiting.pop()
             source = occ["source"]
             if occ["kind"] == "board":
-                gathering.board(source["projectId"], source["commit"])
+                nested_boards.append((source["projectId"], source["commit"]))
             elif occ["kind"] == "package" and gathering.reader.system(source["systemId"]):
                 key, stored = f"{source['systemId']}@{source['revision']}", None
                 if key not in packages:
@@ -607,15 +720,25 @@ class Engine:
                     packages[key] = _text({k: stored["view"].get(k) or []
                                            for k in ("occurrences", "connections", "exports", "harnesses", "patches")})
                     waiting += stored["view"].get("occurrences") or []
+        if nested_boards:
+            gathering.preload_boards(nested_boards)
         return packages
 
     # -- operations
 
     def _ask(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> dict[str, Any]:
         def reload(missing: list[str]) -> None:
-            for key in missing:
-                if paths and key in paths:
-                    self.worker.ensure_board_paths(key, *paths[key])
+            if not paths:
+                return
+            wanted = {key: paths[key] for key in missing if key in paths}
+            if not wanted:
+                return
+            ensure_many = getattr(self.worker, "ensure_boards", None)
+            if ensure_many is not None:
+                ensure_many(wanted)
+            else:
+                for key, pair in wanted.items():
+                    self.worker.ensure_board_paths(key, *pair)
 
         try:
             return self.worker.run({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=reload)
