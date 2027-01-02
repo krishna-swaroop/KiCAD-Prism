@@ -349,7 +349,10 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   for (const w of mine) {
     const twin = twins.get(w);
     if (!twin) { if (w.core !== "S") lost.push(designator(w.id)); continue; }
-    const mm = w.lengthMm === undefined && twin.lengthMm === undefined && twin.id === w.id && untouched ? was?.lengths?.[w.id] : sum(w.lengthMm, twin.lengthMm);
+    // Where it stops at a patch connector put in since, this is only part of the wire.
+    const end = far!.h.ends?.find((e) => e.id === twin[onPatch(far!, twin) === "a" ? "b" : "a"].at);
+    const entire = twin.id === w.id && !(end?.patch && !was?.items?.includes(end.id));
+    const mm = w.lengthMm === undefined && twin.lengthMm === undefined && entire && untouched ? was?.lengths?.[w.id] : sum(w.lengthMm, twin.lengthMm);
     const { lengthMm: _, ...rest } = bare(w);
     back.push({ ...rest, [onPatch(near, w)!]: over(twin[onPatch(far!, twin) === "a" ? "b" : "a"]), ...(mm === undefined ? {} : { lengthMm: mm }) });
   }

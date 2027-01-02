@@ -109,6 +109,16 @@ it("takes nothing back from a harness that was not cut off it", () => {
   expect(all(made(redrawn, joinOps(redrawn, "pc1")))[0].wires.find((w) => w.id === "w2")!.lengthMm).toBeUndefined();
 });
 
+it("does not give part of a wire the length of the whole", () => {
+  const once = cutAt(0);
+  const far = all(once)[1];
+  const twice = made(once, patchOps(once, far, far.bundles.find((b) => b.id === "b2")!));
+  const length = (document: SystemDocument, id: string) => all(document).find((h) => h.id === id)!.wires.find((w) => w.id === "w2")!.lengthMm;
+  expect(length(made(twice, joinOps(twice, "pc1")), "h1")).toBeUndefined();
+  const back = made(twice, joinOps(twice, "pc2"));
+  expect(length(made(back, joinOps(back, "pc1")), "h1")).toBe(320);
+});
+
 it("cuts a bundle of no length, and a link whose pins share one", () => {
   const flat = preview(BASE, [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b1"], set: { lengthMm: 0 } }]);
   const cut = made(flat, patchOps(flat, shown(flat), shown(flat).bundles[0]));
