@@ -25,6 +25,12 @@ fn sane(patch: &Patch) -> Step {
             format!("pinCount must be 1 to {MAX_PINS}"),
         ));
     }
+    if patch
+        .whole_mm
+        .is_some_and(|mm| !mm.is_finite() || mm <= 0.0)
+    {
+        return Err(reject("invalid", "wholeMm must be above 0"));
+    }
     super::assembly::on_shape(&patch.name, patch.at.as_ref())
 }
 

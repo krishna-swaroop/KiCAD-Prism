@@ -215,12 +215,13 @@
     {"name": "mounting", "required": false, "description": "`loose` (the default) or `panel`."},
     {"name": "pinCount", "required": true, "description": "How many pins, numbered from 1."},
     {"name": "part", "required": false, "description": "A feed-through's part number."},
+    {"name": "wholeMm", "required": false, "description": "How long the bundle it is put in is known to be. Taken out again, its two parts are that long."},
     {"name": "at", "required": false, "description": "A `spot`: where half `a`'s harness plugs in, on its 3D shape.", "shapes": ["spot"]}],
    "example": {"op": "add-patch", "id": "pc-door", "name": "Door", "kind": "plug-socket", "mounting": "panel", "pinCount": 9}},
   {"op": "set-patch", "group": "Patch connectors", "description": "Change a patch connector.",
    "fields": [
     {"name": "id", "required": true, "description": "The patch connector."},
-    {"name": "set", "required": true, "description": "Any of `name`, `kind`, `mounting`, `pinCount`, `part` and `at`; `null` clears one.", "shapes": ["spot"]}],
+    {"name": "set", "required": true, "description": "Any of `name`, `kind`, `mounting`, `pinCount`, `part`, `wholeMm` and `at`; `null` clears one.", "shapes": ["spot"]}],
    "example": {"op": "set-patch", "id": "pc1", "set": {"pinCount": 15}}},
   {"op": "remove-patch", "group": "Patch connectors", "description": "Remove a patch connector. Refused while a link goes through it.",
    "fields": [

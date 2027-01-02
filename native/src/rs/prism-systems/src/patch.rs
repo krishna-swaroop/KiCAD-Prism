@@ -66,6 +66,10 @@ pub struct Patch {
     /// The feed-through's own MPN; the halves' are on the harnesses' ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// How long the bundle it was put in was known to be, in mm: its two parts are only
+    /// estimated, but together they are this long again once it is taken out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub whole_mm: Option<f64>,
     /// Where half `a`'s harness plugs in, on the patch connector's shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Spot>,
