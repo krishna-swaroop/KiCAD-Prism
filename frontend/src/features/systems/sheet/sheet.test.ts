@@ -2,9 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { itemAt, nameAt, sheetGeometry, type Point, type Port } from "./geometry";
+import { entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, type Point, type Port } from "./geometry";
 import { routeAll, type Box } from "./router";
-import { clearSpot, connectorOf, refusal } from "./rules";
+import { buildRuleIndex, clearSpot, connectorOf, refusal } from "./rules";
+import { corners, moveRun } from "./shape";
 
 const connector = (name: string, mount: string | null = null) =>
   ({ name, mpn: null, part: null, mount, hasDatum: false, pinCount: 2, pins: [] }) as unknown as ViewConnector;
@@ -214,5 +215,119 @@ describe("a connector the board no longer has", () => {
     const { pins: [pin], x, w } = geometry.items[0];
     expect(nameAt(geometry, { x: (pin.side === "right" ? x + w - 1 : x + 1), y: pin.end.y })?.conn).toBe(pin.conn);
     expect(nameAt(geometry, { x: x + w / 2, y: geometry.items[0].y + 0.2 })).toBeNull();
+  });
+});
+
+describe("indexed rules, layout boxes, hit tests, and incremental routing", () => {
+  it("matches unindexed refusal for every kind and end", () => {
+    const index = buildRuleIndex(rules.document, rules.occurrences);
+    const indexed = { ...rules, index };
+    const ends = [
+      { occ: "a", conn: "J1" },
+      { occ: "a", conn: "J2" },
+      { occ: "a", conn: "J3" },
+      { occ: "a", conn: "J4" },
+      { occ: "b", conn: "J1" },
+      { occ: "b", conn: "J2" },
+      { occ: "b", conn: "J3" },
+      { occ: "b", conn: "J3", subport: "sp1" },
+    ];
+    for (const kind of ["link", "mate"] as const) {
+      for (const from of [null, ...ends]) {
+        for (const end of ends) {
+          expect(refusal(kind, end, from, indexed)).toBe(refusal(kind, end, from, rules));
+        }
+      }
+    }
+  });
+
+  it("sheetItems returns the exact same boxes and pins as sheetGeometry", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const cWithPins = (name: string, count: number) =>
+      ({ name, mpn: null, part: null, mount: null, hasDatum: false, pinCount: count, pins: Array.from({ length: count }, (_, i) => pin(i + 1)) }) as unknown as ViewConnector;
+    const boards = [board("a", cWithPins("J1", 6), cWithPins("J2", 4)), board("b", cWithPins("J1", 6))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1", subport: "sp1" }, b: { occ: "b", conn: "J1" } }],
+      subports: [{ id: "sp1", occ: "a", conn: "J1", name: "SPI", pins: ["1", "2"] }],
+      layout: { a: { x: 0, y: 0, unfolded: ["J1"] }, b: { x: 152.4, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    expect(sheetItems(document, view)).toEqual(sheetGeometry(document, view).items);
+  });
+
+  it("finds bus entries, pins, items, and wires through the spatial index", () => {
+    const pin = (n: number) => ({ number: String(n), name: `P${n}`, net: `N${n}` });
+    const c12 = { name: "J1", mpn: null, part: null, mount: null, hasDatum: false, pinCount: 12, pins: Array.from({ length: 12 }, (_, i) => pin(i + 1)) } as unknown as ViewConnector;
+    const boards = [board("a", c12, connector("J2")), board("b", connector("J1"), connector("J2"))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J2" }, b: { occ: "b", conn: "J2" } }],
+      layout: { a: { x: 0, y: 0, unfolded: ["J1"] }, b: { x: 127, y: 0 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const geometry = sheetGeometry(document, view);
+    const bus = geometry.buses[0];
+    for (const e of bus.entries) {
+      expect(entryAt(geometry, { x: (bus.trunk[1].x + e.outer) / 2, y: e.y })?.pin).toBe(e.pin);
+    }
+    const p = geometry.items[0].pins[0];
+    expect(sourceAt(geometry, p.end)?.conn).toBe(p.conn);
+    expect(itemAt(geometry, geometry.wires[0].mark)).toBe("l1");
+  });
+
+  it("keeps cached incremental drag and run-drag routes identical to a cold routeAll pass", () => {
+    const tall = board("t", ...Array.from({ length: 24 }, (_, i) => connector(`J${i + 1}`)));
+    const other = board("u", connector("J1"), connector("J2"), connector("J3"), connector("J4"));
+    const third = board("v", connector("J1"), connector("J2"), connector("J3"), connector("J4"));
+    const all = [tall, other, third];
+    const baseDoc = {
+      occurrences: all.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l1", kind: "link", a: { occ: "t", conn: "J1" }, b: { occ: "u", conn: "J1" } },
+        { id: "l2", kind: "link", a: { occ: "t", conn: "J12" }, b: { occ: "v", conn: "J2" } },
+        { id: "l3", kind: "link", a: { occ: "t", conn: "J24" }, b: { occ: "u", conn: "J3" } },
+        { id: "l4", kind: "link", a: { occ: "u", conn: "J2" }, b: { occ: "v", conn: "J1" } },
+      ],
+      layout: { t: { x: 0, y: 0 }, u: { x: 101.6, y: 0 }, v: { x: 203.2, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: all, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, baseDoc);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+
+    // Prime cache then step block `u` across facing-pin proximity and check cold equivalence.
+    const initial = sheetGeometry(baseDoc, view);
+    let movedDoc = baseDoc;
+    for (let step = 1; step <= 4; step += 1) {
+      movedDoc = { ...baseDoc, layout: { ...baseDoc.layout, u: { x: 101.6 - 1.27 * step * 10, y: 2.54 * step } } } as unknown as SystemDocument;
+      const cached = sheetGeometry(movedDoc, view);
+      sheetGeometry(emptyDoc, emptyView);
+      const cold = sheetGeometry(movedDoc, view);
+      expect(cached).toEqual(cold);
+      expect(meetings(cached.wires.map((w) => w.points))).toEqual([]);
+    }
+
+    // Wire run drag through vias: cached vs cold equivalence.
+    sheetGeometry(baseDoc, view);
+    const wire = initial.wires[0];
+    const [vias] = moveRun(wire.points, Math.min(1, corners(wire.points).length - 2), { x: 5.08, y: 5.08 });
+    const runDoc = { ...baseDoc, layout: { ...baseDoc.layout, [wire.id]: { route: vias } } } as unknown as SystemDocument;
+    const cachedRun = sheetGeometry(runDoc, view);
+    sheetGeometry(emptyDoc, emptyView);
+    const coldRun = sheetGeometry(runDoc, view);
+    expect(cachedRun).toEqual(coldRun);
+  });
+
+  it("aggregates repeated findings on one item with worst severity and all messages", () => {
+    const document = doc([link]);
+    const findings = [
+      ...Array.from({ length: 20 }, (_, i) => ({ key: `w${i}`, code: "c", severity: "warning" as const, message: `warn ${i}`, items: ["a", "ignored-net"], accepted: null })),
+      { key: "e1", code: "c", severity: "error" as const, message: "err 1", items: ["a", "l1"], accepted: null },
+    ];
+    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, document);
+    const geometry = sheetGeometry(document, view);
+    const markerA = geometry.markers.find((m) => m.item === "a");
+    expect(markerA?.severity).toBe("error");
+    expect(markerA?.about).toHaveLength(21);
   });
 });
