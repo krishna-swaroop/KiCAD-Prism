@@ -25,8 +25,13 @@ from app.systems import assembly as system_assembly, models as system_models
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 
 
-def _uploads() -> StagedUploads:
-    return StagedUploads(systems._models.store().root / "uploads", max_bytes=system_assembly.MAX_BYTES)
+def _max_bytes_for(file_name: str) -> int:
+    kind = system_models.kind_of(file_name)
+    return system_models.MAX_BYTES["glb"] if kind == "glb" else system_assembly.MAX_BYTES
+
+
+def _uploads(*, max_bytes: int = system_assembly.MAX_BYTES) -> StagedUploads:
+    return StagedUploads(systems._models.store().root / "uploads", max_bytes=max_bytes)
 
 
 class SystemUploadRequest(BaseModel):
@@ -70,12 +75,15 @@ class Sheets(BaseModel):
              responses={400: {"description": "Not a readable Excel file (`invalid_spreadsheet`)."}, 413: {"description": "The file is too large."}})
 async def read_spreadsheet(request: Request, _user: AuthenticatedUser = Depends(require_designer)):
     """The sheets of an Excel file (.xlsx or .xlsm) as rows of text, to import a wire list from. Nothing is stored."""
-    data = b""
+    held = bytearray()
     async for chunk in request.stream():
-        data += chunk
-        if len(data) > SHEET_MAX_BYTES:
+        held += chunk
+        if len(held) > SHEET_MAX_BYTES:
             raise errors.BadRequest(f"The file is over {SHEET_MAX_BYTES // 2**20} MiB", status_code=413)
-    found = await run_in_threadpool(spreadsheet.sheet_rows, data, max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS)
+    found = await run_large_read(
+        spreadsheet.sheet_rows, bytes(held),
+        max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS,
+    )
     return {"sheets": [{"name": name, "rows": rows} for name, rows in found]}
 
 
@@ -84,8 +92,8 @@ def open_system_upload(system_id: str, body: SystemUploadRequest, request: Reque
                        user: AuthenticatedUser = Depends(require_designer)):
     """For a STEP or GLB model, or a STEP assembly. The slot takes one file and closes after 15 minutes."""
     systems._store.check(user.role, system_id)
-    system_models.kind_of(body.fileName)
-    slot = _uploads().open(owner=user.email, file_name=body.fileName)
+    limit = _max_bytes_for(body.fileName)
+    slot = _uploads(max_bytes=limit).open(owner=user.email, file_name=body.fileName)
     path = f"/api/v1/systems/uploads/{slot['upload_id']}?exp={slot['expires_at']}&sig={slot['signature']}"
     base = settings.PUBLIC_BASE_URL.strip().rstrip("/")
     if not base and request.scope.get("client", ("",))[0] != "mcp":
@@ -123,8 +131,14 @@ async def add_uploaded_system_model(system_id: str, upload_id: str, user: Authen
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
+    # Keep the slot on size/kind refusals: a large STEP refused here is still valid for /assembly.
     system_models.SystemModels.check_size(system_models.kind_of(name), file.stat().st_size)
-    model = await run_large_read(lambda: systems._models.add(system_id, name, file.read_bytes(), actor=user.email))
+    try:
+        model = await run_large_read(lambda: systems._models.add(system_id, name, file.read_bytes(), actor=user.email))
+    except errors.DomainError as failure:
+        if 400 <= failure.status_code < 500:
+            await run_in_threadpool(uploads.discard, upload_id)
+        raise
     await run_in_threadpool(uploads.discard, upload_id)
     return model
 
@@ -136,8 +150,14 @@ async def add_uploaded_system_assembly(system_id: str, upload_id: str, user: Aut
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
+    # Keep the slot on kind refusal: a GLB refused here is still valid for /model.
     if system_models.kind_of(name) != "step":
         raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
-    found = await run_import(lambda: systems_assembly._assemblies().add(system_id, name, file, actor=user.email))
+    try:
+        found = await run_import(lambda: systems_assembly._assemblies().add(system_id, name, file, actor=user.email))
+    except errors.DomainError as failure:
+        if 400 <= failure.status_code < 500:
+            await run_in_threadpool(uploads.discard, upload_id)
+        raise
     await run_in_threadpool(uploads.discard, upload_id)
     return found

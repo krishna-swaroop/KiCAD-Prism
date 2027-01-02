@@ -9,6 +9,7 @@ a revision.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Annotated, Any, Literal
 
@@ -345,13 +346,22 @@ def get_system_view(
         default=None, description="Only findings of this severity or worse."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    view = _engine_service().view(system["document"], role=user.role, system_id=system_id, etag=system["etag"], filter={
-        "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
-    _retry(response, view)
-    # Sent as it is: a stack's view is a megabyte, and copying it through the model takes longer than deriving it.
-    return JSONResponse({"systemId": system_id, "etag": system["etag"], **view}, status_code=response.status_code or 200,
-                        headers=dict(response.headers))
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    status, retry_after, raw = engine.view_raw(
+        system["document"], role=user.role, system_id=system_id, etag=system["etag"], reader=reader,
+        filter={"occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity},
+    )
+    _retry(response, {"status": status, "retryAfterSeconds": retry_after})
+    # Pass the engine's JSON bytes straight through without parsing or re-dumping multi-megabyte views.
+    prefix = json.dumps(
+        {"systemId": system_id, "etag": system["etag"], "retryAfterSeconds": retry_after},
+        ensure_ascii=False, separators=(",", ":"),
+    )[:-1].encode("utf-8")
+    body = prefix + (b"," if len(raw) > 2 else b"") + raw[1:]
+    return Response(content=body, media_type="application/json", status_code=response.status_code or 200,
+                    headers=dict(response.headers))
 
 
 @router.get("/{system_id}/nets", response_model=SystemNets, summary="Search a system's nets", responses=_PENDING)
@@ -364,8 +374,10 @@ def search_system_nets(
 ):
     """Finds a net by its name on any board, packages included, or by a wire or patch connector pin (`PC1 12`) that carries
     it. Nets that only share a name are listed apart."""
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = _engine_service().nets(system["document"], q, role=user.role, limit=limit)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = engine.nets(system["document"], q, role=user.role, limit=limit, reader=reader)
     _retry(response, found)
     return {"systemId": system_id, **found}
 
@@ -387,9 +399,11 @@ def trace_system_net(
     unless ``through`` names it."""
     if item is None and (not at or (net is None and (conn is None or pin is None))):
         raise errors.Invalid("Name a board with a net or a connector and pin, or a wire")
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = _engine_service().trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
-                                    role=user.role, through=through)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = engine.trace(system["document"], {"at": at, "net": net, "conn": conn, "pin": pin, "item": item},
+                         role=user.role, through=through, reader=reader)
     if found is None:
         raise errors.NotFound("This system has no such net", code="system_net_not_found")
     _retry(response, found)
@@ -403,8 +417,10 @@ def get_system_changes(
     occurrence: str | None = Query(default=None, description="Only this occurrence's change."),
     user: AuthenticatedUser = Depends(require_viewer),
 ):
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    changes = _engine_service().changes(system["document"], role=user.role, occurrence=occurrence)
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    changes = engine.changes(system["document"], role=user.role, occurrence=occurrence, reader=reader)
     return {"systemId": system_id, "etag": system["etag"], "changes": changes}
 
 
@@ -515,12 +531,16 @@ class SystemScene(BaseModel):
 @router.get("/{system_id}/scene", response_model=SystemScene, summary="Read what a system's 3D view draws", responses=_PENDING)
 def get_system_scene(system_id: str, response: Response, user: AuthenticatedUser = Depends(require_viewer)):
     """Everything in the system, packages opened down to their boards, and where each sits."""
-    system = _with_etag(_store.read_document(user.role, system_id, engine=_engine_service()), response)
-    found = system_scene.scene(system["document"], system_id, engine=_engine_service(), models=_models, role=user.role,
-                               etag=system["etag"],
+    engine = _engine_service()
+    reader = engine.reader(user.role)
+    system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
+    found = system_scene.scene(system["document"], system_id, engine=engine, models=_models, role=user.role,
+                               etag=system["etag"], reader=reader,
                                read_bundle=lambda project, commit: system_scene.board_bundle(project, commit, requested_by=user.email),
                                read_device=lambda component, revision: system_scene.device_model(component, revision, requested_by=user.email),
-                               read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email))
+                               read_devices=lambda pairs: system_scene.device_models(pairs, requested_by=user.email),
+                               read_mate=lambda mpn: system_scene.mating_model(mpn, requested_by=user.email),
+                               read_mates=lambda mpns: system_scene.mating_models(mpns, requested_by=user.email))
     _retry(response, found)
     return JSONResponse({"systemId": system_id, "etag": system["etag"], **found}, status_code=response.status_code or 200,
                         headers=dict(response.headers))
@@ -850,13 +870,15 @@ def delete_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser 
 def _printable(role: Any, system_id: str, revision: int | None) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool, str, str, str]:
     """The system, then the document, view, whether some of it is hidden, label and date of a revision or the working copy, and
     what its files are named for."""
-    system = _store.read(role, system_id, engine=_engine_service())
+    engine = _engine_service()
+    reader = engine.reader(role)
+    system = _store.read(role, system_id, engine=engine, reader=reader)
     if revision is None:
         document, label, date = system["document"], "", system["updatedAt"]
-        view = _engine_service().view(document, role=role)
-        partial = not _engine_service().sees_all(document.get("occurrences") or [], role=role)
+        view = engine.view(document, role=role, system_id=system_id, etag=system["etag"], reader=reader)
+        partial = not engine.sees_all(document.get("occurrences") or [], role=role, reader=reader)
     else:
-        found = _store.revision(role, system_id, revision, engine=_engine_service())
+        found = _store.revision(role, system_id, revision, engine=engine)
         document, view, partial, label, date = found["document"], found["view"], found["partial"], found["label"], found["exportedAt"]
     # Two drafts of one day are not the same draft.
     date = date[:10] if revision is not None else f"{date[:10]} {date[11:16]} UTC"

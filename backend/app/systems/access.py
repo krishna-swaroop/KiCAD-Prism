@@ -42,6 +42,16 @@ def system_visible(conn: Any, role: Role, system_id: str) -> bool:
     return _found(conn, _SYSTEM, role, system_id)
 
 
+def projects_visible(conn: Any, role: Role, project_ids: Iterable[str]) -> set[str]:
+    keys = sorted(set(project_ids))
+    return _found_many(conn, _PROJECTS, role, keys) if keys else set()
+
+
+def systems_visible(conn: Any, role: Role, system_ids: Iterable[str]) -> set[str]:
+    keys = sorted(set(system_ids))
+    return _found_many(conn, _SYSTEMS, role, keys) if keys else set()
+
+
 class Reader:
     """One caller's answers, each asked of the database once (batched when preloaded)."""
 
@@ -86,4 +96,4 @@ class Reader:
         return self._ask("system", system_id, system_visible)
 
 
-__all__ = ["Reader", "project_visible", "system_visible"]
+__all__ = ["Reader", "project_visible", "projects_visible", "system_visible", "systems_visible"]

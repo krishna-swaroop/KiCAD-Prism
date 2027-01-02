@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 from pathlib import Path
-from typing import Any, Callable, ContextManager
+from typing import Any, Callable, ContextManager, Iterable
 
 from psycopg.types.json import Jsonb
 
@@ -81,10 +81,27 @@ class SystemModels:
                 "url": f"/api/systems/{row['system_id']}/models/{row['key']}.glb"}
 
     def read(self, system_id: str, keys: list[str]) -> dict[str, dict[str, Any]]:
+        if not keys:
+            return {}
         with self.connect() as conn:
             rows = conn.execute(f"SELECT {_FIELDS} FROM ws_system_models WHERE system_id = %s AND key = ANY(%s)",
                                 (system_id, keys)).fetchall()
         return {row["key"]: self._public(row) for row in rows}
+
+    def read_many(self, pairs: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
+        wanted = sorted(set(pairs))
+        if not wanted:
+            return {}
+        system_ids = [sid for sid, _ in wanted]
+        keys = [key for _, key in wanted]
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.system_id, m.key, m.name, m.kind, m.up, m.bounds FROM ws_system_models m"
+                " JOIN unnest(%s::text[], %s::text[]) AS t(system_id, key)"
+                " ON m.system_id = t.system_id AND m.key = t.key",
+                (system_ids, keys),
+            ).fetchall()
+        return {(str(row["system_id"]), str(row["key"])): self._public(row) for row in rows}
 
     def file(self, system_id: str, key: str, kind: str) -> Path:
         """The model as a GLB, or as the STEP file it came from."""

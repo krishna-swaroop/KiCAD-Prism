@@ -130,8 +130,9 @@ def get_system_assembly(system_id: str, key: Key, user: AuthenticatedUser = Depe
 
 
 @router.post("/{system_id}/assemblies/{key}/models", response_model=AssemblyModels, summary="Make models of an assembly's parts")
-def add_system_assembly_models(system_id: str, key: Key, body: AssemblyPaths,
-                               user: AuthenticatedUser = Depends(require_designer)) -> dict[str, Any]:
+async def add_system_assembly_models(system_id: str, key: Key, body: AssemblyPaths,
+                                     user: AuthenticatedUser = Depends(require_designer)) -> dict[str, Any]:
     """Each part as a model of its own, in the frame of its ``anchor``. A part that cannot be made says why."""
-    systems._store.check(user.role, system_id)
-    return {"items": _assemblies().cut(system_id, key, body.paths, actor=user.email)}
+    await run_in_threadpool(systems._store.check, user.role, system_id)
+    items = await run_import(lambda: _assemblies().cut(system_id, key, body.paths, actor=user.email))
+    return {"items": items}

@@ -17,9 +17,10 @@ import logging
 import os
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from app.services.design_bundle import cli as bundle_cli
 
@@ -27,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 #: One engine call is CPU work over a handful of boards; it never waits on a network.
 TIMEOUT_SECONDS = 120.0
+#: How often to re-locate and stat the worker binary while the child process is alive.
+_BINARY_CHECK_TTL = 5.0
 
 
 @dataclass
@@ -36,19 +39,40 @@ class _Pending:
     error: BaseException | None = None
 
 
+@dataclass(frozen=True)
+class RawView:
+    """A view serialized by the engine, kept as raw UTF-8 JSON bytes."""
+
+    status: str
+    body: bytes
+
+
+def _read_exact(stream: Any, size: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return bytes(buf)
+
+
 class SystemWorker:
     """Thread-safe multiplexed JSON-lines client for ``prism-kicad system --serve``."""
 
     def __init__(self, locate: Callable[[], str | None] = bundle_cli.locate, *,
-                 timeout: float = TIMEOUT_SECONDS) -> None:
+                 timeout: float = TIMEOUT_SECONDS,
+                 binary_check_ttl: float = _BINARY_CHECK_TTL) -> None:
         self._locate = locate
         self._timeout = timeout
+        self._binary_check_ttl = max(0.0, float(binary_check_ttl))
         self._state_lock = threading.Lock()
         self._write_lock = threading.Lock()
         self._ids = itertools.count(1)
         self._proc: subprocess.Popen[bytes] | None = None
         self._reader: threading.Thread | None = None
         self._binary_sig: tuple[str, int] | None = None
+        self._binary_checked_at: float = 0.0
         self._pending: dict[int, _Pending] = {}
         # Boards known to be loaded in the current child process: key -> sorted unique MPNs.
         self._uploaded: dict[str, list[str]] = {}
@@ -64,9 +88,21 @@ class SystemWorker:
         return path, mtime
 
     def _ensure_started(self) -> subprocess.Popen[bytes]:
+        now = time.monotonic()
+        with self._state_lock:
+            if (
+                self._proc is not None
+                and self._proc.poll() is None
+                and self._binary_sig is not None
+                and self._binary_check_ttl > 0
+                and now - self._binary_checked_at < self._binary_check_ttl
+            ):
+                return self._proc
         sig = self._current_binary()
+        checked_at = time.monotonic()
         with self._state_lock:
             if self._proc is not None and self._proc.poll() is None and self._binary_sig == sig:
+                self._binary_checked_at = checked_at
                 return self._proc
             old = self._detach_locked()
         if old is not None:
@@ -83,11 +119,13 @@ class SystemWorker:
         with self._state_lock:
             if self._proc is not None and self._proc.poll() is None and self._binary_sig == sig:
                 existing = self._proc
+                self._binary_checked_at = checked_at
                 discard = proc
             else:
                 self._proc = proc
                 self._reader = reader
                 self._binary_sig = sig
+                self._binary_checked_at = checked_at
                 self._uploaded.clear()
                 reader.start()
                 return proc
@@ -101,6 +139,7 @@ class SystemWorker:
         self._proc = None
         self._reader = None
         self._binary_sig = None
+        self._binary_checked_at = 0.0
         self._uploaded.clear()
         waiters = list(self._pending.values())
         self._pending.clear()
@@ -113,13 +152,19 @@ class SystemWorker:
             waiter.event.set()
         return current
 
-    @staticmethod
-    def _terminate(proc: subprocess.Popen[bytes]) -> None:
-        try:
-            if proc.stdin is not None:
-                proc.stdin.close()
-        except OSError:
-            pass
+    def _terminate(self, proc: subprocess.Popen[bytes], *, force: bool = False) -> None:
+        if force:
+            # Kill first so any writer blocked on a full pipe unblocks and releases _write_lock.
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        with self._write_lock:
+            try:
+                if proc.stdin is not None:
+                    proc.stdin.close()
+            except (OSError, ValueError):
+                pass
         try:
             proc.wait(timeout=2.0)
         except Exception:  # noqa: BLE001
@@ -129,7 +174,7 @@ class SystemWorker:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _fail_proc(self, proc: subprocess.Popen[bytes], exc: BaseException) -> None:
+    def _fail_proc(self, proc: subprocess.Popen[bytes], exc: BaseException, *, force: bool = False) -> None:
         with self._state_lock:
             if self._proc is not proc:
                 return
@@ -138,11 +183,12 @@ class SystemWorker:
             self._proc = None
             self._reader = None
             self._binary_sig = None
+            self._binary_checked_at = 0.0
             self._uploaded.clear()
         for waiter in waiters:
             waiter.error = exc
             waiter.event.set()
-        self._terminate(proc)
+        self._terminate(proc, force=force)
 
     def _read_loop(self, proc: subprocess.Popen[bytes]) -> None:
         assert proc.stdout is not None
@@ -172,6 +218,41 @@ class SystemWorker:
                         ),
                     )
                     return
+                if reply.get("ok") is True and isinstance(reply.get("bytes"), int) and "document" not in reply:
+                    size = reply["bytes"]
+                    if size < 2:
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve returned invalid raw view length",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    payload = _read_exact(proc.stdout, size + 1)
+                    if len(payload) != size + 1 or payload[-1:] != b"\n":
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve truncated raw view reply",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    view_bytes = payload[:-1]
+                    if not (view_bytes.startswith(b"{") and view_bytes.endswith(b"}")):
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve returned invalid raw view JSON",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    reply["rawView"] = view_bytes
                 req_id = reply.get("reqId")
                 waiter: _Pending | None = None
                 with self._state_lock:
@@ -207,94 +288,168 @@ class SystemWorker:
         )
 
     def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._send_many([payload])[0]
+
+    def _send_many(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if not payloads:
+            return []
+        restarted = 0
         for attempt in range(2):
-            req_id = next(self._ids)
-            wire = (json.dumps({**payload, "reqId": req_id}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-            proc = self._ensure_started()
-            assert proc.stdin is not None
-            waiter = _Pending()
-            with self._state_lock:
-                if self._proc is not proc:
-                    continue
-                self._pending[req_id] = waiter
+            while True:
+                batch = [(next(self._ids), payload) for payload in payloads]
+                wire = b"".join(
+                    (json.dumps({**payload, "reqId": req_id}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    for req_id, payload in batch
+                )
+                proc = self._ensure_started()
+                assert proc.stdin is not None
+                waiters = [_Pending() for _ in batch]
+                with self._state_lock:
+                    if self._proc is proc:
+                        for (req_id, _payload), waiter in zip(batch, waiters):
+                            self._pending[req_id] = waiter
+                        break
+                restarted += 1
+                if restarted >= 4:
+                    raise bundle_cli.CliFailure(
+                        "prism-kicad system --serve restarted",
+                        exit_code=1,
+                        retryable=True,
+                    )
             try:
                 with self._write_lock:
+                    if proc.stdin.closed:
+                        raise ValueError("I/O operation on closed file")
                     proc.stdin.write(wire)
                     proc.stdin.flush()
-            except OSError as exc:
-                self._fail_proc(
-                    proc,
-                    bundle_cli.CliFailure(
-                        f"prism-kicad system --serve I/O error: {exc}",
-                        exit_code=6,
-                        retryable=True,
-                    ),
-                )
-                if attempt == 0:
-                    continue
-                raise bundle_cli.CliFailure(
+            except (OSError, ValueError) as exc:
+                failure = bundle_cli.CliFailure(
                     f"prism-kicad system --serve I/O error: {exc}",
                     exit_code=6,
                     retryable=True,
-                ) from exc
-            if not waiter.event.wait(timeout=self._timeout):
-                self._fail_proc(proc, self._timed_out())
-                raise self._timed_out()
-            if waiter.error is not None:
+                )
+                self._fail_proc(proc, failure)
                 if attempt == 0:
                     continue
-                raise waiter.error
-            assert waiter.reply is not None
-            return waiter.reply
-        raise RuntimeError("unreachable")
+                raise failure from exc
+            deadline = time.monotonic() + self._timeout
+            for waiter in waiters:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not waiter.event.wait(timeout=remaining):
+                    timed_out = self._timed_out()
+                    self._fail_proc(proc, timed_out, force=True)
+                    raise timed_out
+            first_error = next((w.error for w in waiters if w.error is not None), None)
+            if first_error is not None:
+                if attempt == 0:
+                    continue
+                raise first_error
+            return [w.reply for w in waiters if w.reply is not None]
+        raise bundle_cli.CliFailure("prism-kicad system --serve restarted", exit_code=1, retryable=True)
+
+    def ensure_boards(self, boards: Mapping[str, tuple[Path, Path]]) -> dict[str, list[str] | bundle_cli.CliFailure]:
+        """Ensure every board in ``boards`` is cached in Rust, sending all missing ``put-board`` commands
+        together before waiting. A per-board failure is returned under its key rather than failing the batch."""
+        if not boards:
+            return {}
+        results: dict[str, list[str] | bundle_cli.CliFailure] = {}
+        missing: list[str] = []
+        with self._state_lock:
+            if self._proc is not None and self._proc.poll() is None:
+                for key in boards:
+                    cached = self._uploaded.get(key)
+                    if cached is not None:
+                        results[key] = cached
+                    else:
+                        missing.append(key)
+            else:
+                missing = list(boards)
+        if not missing:
+            return results
+        self._ensure_started()
+        still_missing: list[str] = []
+        with self._state_lock:
+            for key in missing:
+                cached = self._uploaded.get(key)
+                if cached is not None:
+                    results[key] = cached
+                else:
+                    still_missing.append(key)
+        if not still_missing:
+            return results
+        payloads = [
+            {
+                "kind": "put-board",
+                "key": key,
+                "systemInterfacePath": str(boards[key][0]),
+                "occurrencesPath": str(boards[key][1]),
+            }
+            for key in still_missing
+        ]
+        replies = self._send_many(payloads)
+        with self._state_lock:
+            for key, reply in zip(still_missing, replies):
+                if reply.get("ok"):
+                    mpns = [str(m) for m in reply.get("mpns") or []]
+                    self._uploaded[key] = mpns
+                    results[key] = mpns
+                else:
+                    results[key] = bundle_cli.CliFailure(
+                        str(reply.get("message") or "put-board failed"),
+                        exit_code=3,
+                        retryable=False,
+                        error=reply,
+                    )
+        return results
 
     def ensure_board_paths(self, key: str, si_path: Path, occ_path: Path) -> list[str]:
         """Ensure board ``key`` is cached in Rust from disk files; return its sorted MPNs."""
-        self._ensure_started()
-        with self._state_lock:
-            cached = self._uploaded.get(key)
-        if cached is not None:
-            return cached
-        reply = self._send({
-            "kind": "put-board",
-            "key": key,
-            "systemInterfacePath": str(si_path),
-            "occurrencesPath": str(occ_path),
-        })
-        if not reply.get("ok"):
-            raise bundle_cli.CliFailure(
-                str(reply.get("message") or "put-board failed"),
-                exit_code=3,
-                retryable=False,
-                error=reply,
-            )
-        mpns = [str(m) for m in reply.get("mpns") or []]
-        with self._state_lock:
-            self._uploaded[key] = mpns
-        return mpns
+        loaded = self.ensure_boards({key: (si_path, occ_path)})[key]
+        if isinstance(loaded, bundle_cli.CliFailure):
+            raise loaded
+        return loaded
+
+    def tall_parts_many(self, models: Mapping[str, Path]) -> dict[str, list[dict[str, Any]] | bundle_cli.CliFailure]:
+        """Read tall parts for several ``components.glb`` models in parallel; per-model failures stay per key."""
+        if not models:
+            return {}
+        unique_paths = list(dict.fromkeys(models.values()))
+        payloads = [{"kind": "tall-parts", "path": str(path)} for path in unique_paths]
+        replies = self._send_many(payloads)
+        by_path: dict[Path, list[dict[str, Any]] | bundle_cli.CliFailure] = {}
+        for path, reply in zip(unique_paths, replies):
+            if reply.get("ok"):
+                by_path[path] = reply["parts"]
+            else:
+                by_path[path] = bundle_cli.CliFailure(
+                    str(reply.get("message") or "tall-parts failed"),
+                    exit_code=3,
+                    retryable=False,
+                    error=reply,
+                )
+        return {key: by_path[path] for key, path in models.items()}
 
     def tall_parts(self, model: Path) -> list[dict[str, Any]]:
         """The parts that stand well off a board, from its ``components.glb``: ``SystemTallPart``s."""
-        reply = self._send({"kind": "tall-parts", "path": str(model)})
-        if not reply.get("ok"):
-            raise bundle_cli.CliFailure(str(reply.get("message") or "tall-parts failed"), exit_code=3,
-                                        retryable=False, error=reply)
-        return reply["parts"]
+        loaded = self.tall_parts_many({"_": model})["_"]
+        if isinstance(loaded, bundle_cli.CliFailure):
+            raise loaded
+        return loaded
 
-    def run(
+    def _run_frame(
         self,
         request: dict[str, Any],
         *,
+        raw_view: bool = False,
         reload_missing: Callable[[list[str]], None] | None = None,
     ) -> dict[str, Any]:
-        """Execute one ``prism.system_engine.request.a0`` on the persistent worker."""
+        payload: dict[str, Any] = {"kind": "run", "request": request}
+        if raw_view:
+            payload["rawView"] = True
         for attempt in range(2):
-            reply = self._send({"kind": "run", "request": request})
+            reply = self._send(payload)
             if reply.get("ok"):
-                document = reply.get("document")
-                if not isinstance(document, dict) or "result" not in document:
-                    raise RuntimeError("prism-kicad system --serve returned no result document")
-                return document["result"]
+                return reply
             if reply.get("code") == "cache-miss" and reload_missing is not None and attempt == 0:
                 missing = [str(k) for k in reply.get("missing") or []]
                 with self._state_lock:
@@ -308,7 +463,36 @@ class SystemWorker:
                 retryable=reply.get("code") != "input-invalid",
                 error=reply,
             )
-        raise RuntimeError("unreachable")
+        raise bundle_cli.CliFailure("prism-kicad system --serve failed", exit_code=1, retryable=True)
+
+    def run(
+        self,
+        request: dict[str, Any],
+        *,
+        reload_missing: Callable[[list[str]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Execute one ``prism.system_engine.request.a0`` on the persistent worker."""
+        reply = self._run_frame(request, reload_missing=reload_missing)
+        document = reply.get("document")
+        if not isinstance(document, dict) or "result" not in document:
+            raise RuntimeError("prism-kicad system --serve returned no result document")
+        return document["result"]
+
+    def run_raw_view(
+        self,
+        request: dict[str, Any],
+        *,
+        reload_missing: Callable[[list[str]], None] | None = None,
+    ) -> RawView | dict[str, Any]:
+        """Execute a view request asking for raw JSON bytes; falls back to a parsed result dict on older engines."""
+        reply = self._run_frame(request, raw_view=True, reload_missing=reload_missing)
+        raw_view = reply.get("rawView")
+        if isinstance(raw_view, bytes) and isinstance(reply.get("status"), str):
+            return RawView(status=reply["status"], body=raw_view)
+        document = reply.get("document")
+        if not isinstance(document, dict) or "result" not in document:
+            raise RuntimeError("prism-kicad system --serve returned no result document")
+        return document["result"]
 
 
 _default_worker: SystemWorker | None = None

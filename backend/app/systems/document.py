@@ -33,12 +33,27 @@ def empty() -> dict[str, Any]:
     }
 
 
+def _design_occurrences(occurrences: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for occ in occurrences:
+        source = occ.get("source")
+        if occ.get("kind") == "board" and isinstance(source, Mapping) and "follow" in source:
+            out.append({**occ, "source": {k: v for k, v in source.items() if k != "follow"}})
+        else:
+            out.append(dict(occ))
+    return out
+
+
 def design(document: Mapping[str, Any]) -> dict[str, Any]:
     """``document`` without its presentation. Where a harness is laid out, and how its
-    bundles are turned, stay as ``formboard``: its drawings print that. Blocks on the sheet and pins in the wiring view are only presentation."""
+    bundles are turned, stay as ``formboard``: its drawings print that. Blocks on the sheet,
+    pins in the wiring view and whether a board watches updates are only presentation."""
     laid = {key: {axis: at.get(axis) for axis in (("lx", "ly") if "lx" in at else ("turn",))}
             for key, at in (document.get("layout") or {}).items() if "lx" in at or "turn" in at}
-    return {**{key: value for key, value in document.items() if key not in PRESENTATION}, **({"formboard": laid} if laid else {})}
+    base = {key: value for key, value in document.items() if key not in PRESENTATION}
+    if isinstance(base.get("occurrences"), list):
+        base["occurrences"] = _design_occurrences(base["occurrences"])
+    return {**base, **({"formboard": laid} if laid else {})}
 
 
 def harness_parts(document: Mapping[str, Any]) -> set[str] | None:

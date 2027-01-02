@@ -24,7 +24,7 @@ from app.core.roles import Role
 from app.services import event_log
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems import document as system_document, masking, pictures
-from app.systems.access import project_visible, system_visible
+from app.systems.access import Reader, project_visible, projects_visible, system_visible, systems_visible
 from app.systems.engine import Engine, full_commit, resolved
 
 ETAG_KIND = "system"
@@ -64,12 +64,28 @@ def topic(system_id: str) -> str:
     return f"system:{system_id}"
 
 
-#: ``document.design`` in SQL.
-_DESIGN = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in system_document.PRESENTATION) + """]) || COALESCE((
+def _occurrences_sql(col: str) -> str:
+    return (
+        f"CASE WHEN jsonb_typeof({col} -> 'occurrences') = 'array' THEN COALESCE(("
+        "SELECT jsonb_agg(CASE WHEN t.o ->> 'kind' = 'board' AND jsonb_typeof(t.o -> 'source') = 'object'"
+        " AND (t.o -> 'source') ? 'follow'"
+        " THEN jsonb_set(t.o, '{source}', (t.o -> 'source') - 'follow') ELSE t.o END ORDER BY t.ord)"
+        f" FROM jsonb_array_elements({col} -> 'occurrences') WITH ORDINALITY AS t(o, ord)), '[]'::jsonb)"
+        f" ELSE {col} -> 'occurrences' END"
+    )
+
+
+#: ``document.design`` in SQL, split into non-occurrence keys and ``follow``-stripped occurrences so neither
+#: ``s.document`` nor ``r.working`` has to be scanned twice or rebuilt with ``||`` for the comparison.
+_DESIGN_BODY = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in (*system_document.PRESENTATION, "occurrences")) + """]) || COALESCE((
         SELECT jsonb_build_object('formboard', jsonb_object_agg(
                    l.key, CASE WHEN l.value ? 'lx' THEN jsonb_build_object('lx', l.value -> 'lx', 'ly', l.value -> 'ly')
                                ELSE jsonb_build_object('turn', l.value -> 'turn') END))
         FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb))"""
+_UNEXPORTED = (
+    f"(r.number IS NULL OR {_DESIGN_BODY} IS DISTINCT FROM (r.working - 'occurrences')"
+    f" OR {_occurrences_sql('s.document')} IS DISTINCT FROM {_occurrences_sql('r.working')})"
+)
 _FROM = """
     FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
     LEFT JOIN LATERAL (
@@ -79,7 +95,7 @@ _FROM = """
 """
 _SUMMARY = f"""
     s.id, s.name, s.folder_id, s.edit, s.created_by, s.created_at, s.updated_by, s.updated_at,
-    r.number, r.label, r.exported_at, (r.number IS NULL OR {_DESIGN} IS DISTINCT FROM r.working) AS unexported
+    r.number, r.label, r.exported_at, {_UNEXPORTED} AS unexported
 """
 _REVISION = "system_id, number, label, contains, exported_by, exported_at"
 
@@ -100,9 +116,10 @@ def _public(row: Mapping[str, Any]) -> dict[str, Any]:
     return {**_summary(row), "document": dict(row["document"])}
 
 
-def _shown(document: Mapping[str, Any], system_id: str, role: Role, engine: Engine) -> dict[str, Any]:
+def _shown(document: Mapping[str, Any], system_id: str, role: Role, engine: Engine, *,
+           reader: Reader | None = None) -> dict[str, Any]:
     """A stored document as ``role`` may read it. Everything derived for them is derived from this."""
-    unseen = engine.unseen(document.get("occurrences") or [], role=role)
+    unseen = engine.unseen(document.get("occurrences") or [], role=role, reader=reader)
     return dict(document) if unseen is None else masking.mask(document, system_id, *unseen)
 
 
@@ -154,6 +171,9 @@ def _check_sources(conn: Any, role: Role, document: Mapping[str, Any], ops: list
     if role == "admin":
         return
     placed = {o["id"]: o for o in document.get("occurrences") or []}
+    checks: list[tuple[str, str]] = []
+    boards: set[str] = set()
+    systems: set[str] = set()
     for op in ops:
         if not isinstance(op, dict):
             continue
@@ -161,9 +181,20 @@ def _check_sources(conn: Any, role: Role, document: Mapping[str, Any], ops: list
         source = (occ or {}).get("source")
         if occ is None or not isinstance(source, dict):
             continue
-        if occ.get("kind") == "board" and not project_visible(conn, role, str(source.get("projectId"))):
+        if occ.get("kind") == "board":
+            pid = str(source.get("projectId"))
+            boards.add(pid)
+            checks.append(("board", pid))
+        elif occ.get("kind") == "package":
+            sid = str(source.get("systemId"))
+            systems.add(sid)
+            checks.append(("package", sid))
+    visible_boards = projects_visible(conn, role, boards) if boards else set()
+    visible_systems = systems_visible(conn, role, systems) if systems else set()
+    for kind, key in checks:
+        if kind == "board" and key not in visible_boards:
             raise errors.NotFound("Board not found", code="source_not_found")
-        if occ.get("kind") == "package" and not system_visible(conn, role, str(source.get("systemId"))):
+        if kind == "package" and key not in visible_systems:
             raise errors.NotFound("System not found", code="source_not_found")
 
 
@@ -222,7 +253,8 @@ class SystemStore:
             if not system_visible(conn, role, system_id):
                 raise SystemNotFound()
 
-    def read_document(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
+    def read_document(self, role: Role, system_id: str, *, engine: Engine,
+                      reader: Reader | None = None) -> dict[str, Any]:
         """Load the masked working copy without running the ``unexportedChanges`` lateral diff."""
         with self._connect() as conn:
             row = conn.execute(
@@ -234,12 +266,13 @@ class SystemStore:
             raise SystemNotFound()
         etag = preconditions.etag(ETAG_KIND, row["id"], int(row["edit"]))
         return {"id": row["id"], "etag": etag,
-                "document": _shown(dict(row["document"]), system_id, role, engine)}
+                "document": _shown(dict(row["document"]), system_id, role, engine, reader=reader)}
 
-    def read(self, role: Role, system_id: str, *, engine: Engine) -> dict[str, Any]:
+    def read(self, role: Role, system_id: str, *, engine: Engine,
+             reader: Reader | None = None) -> dict[str, Any]:
         with self._connect() as conn:
             found = _public(self._visible(conn, role, system_id))
-        return {**found, "document": _shown(found["document"], system_id, role, engine)}
+        return {**found, "document": _shown(found["document"], system_id, role, engine, reader=reader)}
 
     def create(self, role: Role, *, name: str, folder_id: Optional[str], actor: str, actor_type: str) -> dict[str, Any]:
         name = name.strip()
@@ -302,18 +335,20 @@ class SystemStore:
             _check_models(conn, system_id, stored_before, ops)
             nesting = _nesting(conn, system_id)
         now = datetime.now(timezone.utc).isoformat()
-        before = _shown(stored_before, system_id, role, engine)
+        reader = engine.reader(role)
+        before_unseen = engine.unseen(stored_before.get("occurrences") or [], role=role, reader=reader)
+        before = dict(stored_before) if before_unseen is None else masking.mask(stored_before, system_id, *before_unseen)
         after = engine.apply(before, ops, actor=actor, now=now, role=role, nesting=nesting,
-                             connecting=system_document.placed(before, ops))
+                             connecting=system_document.placed(before, ops), reader=reader)
         kept = after
-        unseen = engine.unseen(after.get("occurrences") or [], role=role)
-        if unseen is not None or engine.unseen(stored_before.get("occurrences") or [], role=role) is not None:
-            unseen = unseen or (lambda occ, conn: False, set())
+        after_unseen = engine.unseen(after.get("occurrences") or [], role=role, reader=reader)
+        if after_unseen is not None or before_unseen is not None:
+            unseen = after_unseen or (lambda occ, conn: False, set())
             kept = masking.unmask(after, stored_before, system_id, *unseen)
-            after = _shown(kept, system_id, role, engine)
+            after = dict(kept) if after_unseen is None else masking.mask(kept, system_id, *after_unseen)
         changed = kept != stored_before
         if dry_run:
-            delta = engine.view(after, baseline=before, role=role)["delta"]
+            delta = engine.view(after, baseline=before, role=role, reader=reader)["delta"]
             return {**_public(row), "document": after, "dryRun": True, "changed": changed, "delta": delta}
         if not changed:
             return {**_public(row), "document": after, "dryRun": False, "changed": False}
@@ -381,9 +416,11 @@ class SystemStore:
                                " WHERE system_id = %s AND number = %s", (system_id, number)).fetchone()
         if row is None:
             raise RevisionNotFound()
-        document = _shown(row["document"], system_id, role, engine)
-        whole = engine.sees_all(document["occurrences"], role=role)
-        view = {**row["view"], "retryAfterSeconds": None} if whole else engine.view(document, role=role)
+        reader = engine.reader(role)
+        unseen = engine.unseen(row["document"].get("occurrences") or [], role=role, reader=reader)
+        whole = unseen is None
+        document = dict(row["document"]) if whole else masking.mask(row["document"], system_id, *unseen)
+        view = {**row["view"], "retryAfterSeconds": None} if whole else engine.view(document, role=role, reader=reader)
         return {**_revision(row), "document": document, "view": view, "partial": not whole}
 
     def export(self, role: Role, system_id: str, *, label: str, expected: Optional[int], engine: Engine, actor: str,
@@ -405,7 +442,7 @@ class SystemStore:
             self._lock(conn, system_id, edit)
             latest = conn.execute(f"SELECT {_REVISION}, working, document, view FROM ws_system_revisions"
                                   " WHERE system_id = %s ORDER BY number DESC LIMIT 1", (system_id,)).fetchone()
-            if latest is not None and latest["working"] == working and _wired(latest["view"]) == _wired(made["view"]) \
+            if latest is not None and system_document.design(latest["working"]) == working and _wired(latest["view"]) == _wired(made["view"]) \
                     and system_document.design(latest["document"]) == system_document.design(document):
                 return {**_revision(latest), "created": False}
             number = 1 if latest is None else int(latest["number"]) + 1
