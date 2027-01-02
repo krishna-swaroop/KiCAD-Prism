@@ -217,6 +217,35 @@ class FollowerTests(unittest.TestCase):
         self.run_for(40)
         self.assertEqual([h for h, _ in self.cad.drawn], ["h3", "h1", "h2"])
 
+    def test_a_read_that_failed_once_is_made_up_for(self) -> None:
+        self.run_for(1)
+        self.prism.puts.clear()
+        self.cad.unreadable = {"h2"}
+        self.cad.edit("h2", "bent")
+        self.run_for(1)
+        self.assertEqual(self.prism.puts, [])
+        self.cad.unreadable = set()
+        self.run_for(4)
+        self.assertEqual(self.prism.puts, ["h2"])
+        # Nor is it drawn from what it was before.
+        self.cad.drawn.clear()
+        self.cad.unreadable = {"h2"}
+        self.cad.edit("h2", "bent again")
+        self.prism.harnesses["h2"]["bundles"] = ["b9"]
+        self.prism.edit = 2
+        self.run_for(5)
+        self.assertEqual((self.cad.drawn, self.prism.puts), ([], ["h2"]))
+
+    def test_waiting_to_draw_is_said_once(self) -> None:
+        self.run_for(1)
+        self.cad.in_use = True
+        self.prism.harnesses["h1"]["bundles"] = ["b1", "b2"]
+        self.prism.edit = 2
+        for n in range(5):
+            self.cad.edit("h1", n)
+            self.run_for(1)
+        self.assertEqual(sum(s.startswith("Waiting to draw") for s in self.said), 1)
+
     def test_a_lost_connection_is_not_taken_for_a_drawing(self) -> None:
         follower = self.follow(redraw=["h1", "h2"])
         self.prism.on_put = lambda _harness: setattr(self.cad, "gone", True)

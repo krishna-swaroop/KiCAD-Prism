@@ -157,6 +157,12 @@ class PlacementTests(unittest.TestCase):
         self.placement.apply(scene(item("a", 40)))
         self.assertEqual(seen, [{}])
         self.assertEqual(reader.poses()["a"]["translationMm"], [40, 0, 0])
+        # Someone's own parts are not asked about at every look.
+        self.cad.add("Bracket", ["b"])
+        reader.poses()
+        self.cad.calls.clear()
+        reader.poses()
+        self.assertEqual(self.cad.calls, ["component.list"])
 
     def test_a_board_goes_in_where_prism_has_it_and_only_once(self) -> None:
         turned = [0.0, 0.0, math.sqrt(0.5), math.sqrt(0.5)]

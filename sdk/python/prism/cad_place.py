@@ -31,6 +31,8 @@ FILLING = "prism.filling"
 UNFINISHED = "unfinished"
 #: How long a design must hold still before its own parts are read again.
 QUIET_S = 1.0
+#: How often a reader asks whether parts with no name of Prism's have been given one.
+UNNAMED_S = 10.0
 MAX_CACHE_BYTES = 500 * 1024 * 1024
 #: How many boards and parts have their files downloaded at a time.
 _AHEAD = 4
@@ -67,7 +69,7 @@ class Placement:
         self._shapes: dict[int, tuple[str, str]] = {}
         #: Each component's tags. The open app answers one call a frame, so they are read again only when it is quiet.
         self._tags: dict[int, dict[str, str]] = {}
-        self._changed_at = time.monotonic()
+        self._changed_at = self._asked_at = time.monotonic()
         self._unread = True
 
     def _run(self, name: str, /, **params: Any) -> dict[str, Any]:
@@ -101,13 +103,15 @@ class Placement:
         unless the design may only be read."""
         found: dict[str, dict[str, Any]] = {}
         self._halves = []
+        if again := time.monotonic() - self._asked_at >= UNNAMED_S:
+            self._asked_at = time.monotonic()
         self._tags = {number: tags for number, tags in self._tags.items() if number in components}
         for number, component in components.items():
             here = [o for o in component["occurrences"] if o.get("parent") == 0]
             if not number or not here:
                 continue
-            # One the other link is still filling, or has yet to name, is asked about again.
-            if number not in self._tags or self._read_only and (not self._tags[number].get(ITEMS) or self._tags[number].get(SOURCE) == UNFINISHED):
+            # One the other link is still filling is asked about again, and one it has yet to name now and then.
+            if number not in self._tags or self._read_only and (self._tags[number].get(SOURCE) == UNFINISHED or again and not self._tags[number].get(ITEMS)):
                 self._tags[number] = self._run("component.metadata", component=number).get("properties") or {}
             tags = self._tags[number]
             if tags.get(SYSTEM, self.system) != self.system:

@@ -56,7 +56,10 @@ class Follower:
         #: Harnesses Prism would not take, such as those another design is linked to, and when they were last tried.
         self._refused: dict[str, float] = {}
         #: What went wrong with a harness in the design, when and what was said of it.
-        self._failed: dict[str, tuple[float, str]] = {}
+        self._failed: dict[str, tuple[float, set[str]]] = {}
+        #: Harnesses whose last read failed, and when: what Prism has of them may be out of date.
+        self._unread: dict[str, float] = {}
+        self._waiting = False
         self._asked, self._heard = 0.0, time.monotonic()
         #: The revision of the design last read, and the last one noticed.
         self._read_at: int | None = None
@@ -70,9 +73,11 @@ class Follower:
         if once or time.monotonic() - self._asked >= ASK_S:
             self._asked = time.monotonic()
             self._ask()
-        due = [] if self._read_only else [h for h in self._todo if time.monotonic() - self._failed.get(h, (-AGAIN_S, ""))[0] >= AGAIN_S]
-        if due and self._busy():
-            self._say(f"Waiting to draw: finish the sketch or component, or bring {self._design['name']} to the front")
+        due = [] if self._read_only else [h for h in self._todo if time.monotonic() - self._failed.get(h, (-AGAIN_S, set()))[0] >= AGAIN_S]
+        waiting, self._waiting = self._waiting, bool(due) and self._busy()
+        if self._waiting:
+            if not waiting:
+                self._say(f"Waiting to draw: finish the sketch or component, or bring {self._design['name']} to the front")
             due = []
         # One at a time: a large system takes minutes to draw the first time, and Prism is to hear from the rest.
         now, later = (due, []) if once else (due[:1], due[1:])
@@ -80,6 +85,8 @@ class Follower:
             if harness in self._drawings and self._draw(harness):
                 self._todo.remove(harness)
         self._look(once)
+        for harness in [h for h, at in self._unread.items() if time.monotonic() - at >= SEEN_S]:
+            self._read(harness)
         self._tell(once, later)
 
     def _ask(self) -> None:
@@ -98,7 +105,7 @@ class Follower:
         self._add({h: harness.get("name") or h for h, harness in found.items()})
         places = {p["id"]: p for p in view.get("places") or []}
         for harness in [h for h in self._drawings if h not in found]:
-            for kept in (self._drawings, self._bodies, self._told, self._found, self._facts, self._refused, self._failed):
+            for kept in (self._drawings, self._bodies, self._told, self._found, self._facts, self._refused, self._failed, self._unread):
                 kept.pop(harness, None)
             self._say(f"{self._design['name']}: {self._names[harness]} is no longer in Prism; its drawing stays")
         self._todo = [h for h in self._todo if h in found]
@@ -204,16 +211,19 @@ class Follower:
     def _busy(self) -> bool:
         return next(iter(self._drawings.values())).busy()
 
-    def _read(self, harness: str, look: Look | None = None) -> None:
+    def _read(self, harness: str, look: Look | None = None) -> bool:
         began = time.monotonic()
         try:
             found = self._drawings[harness].read(look)
         except SolidCraftError as failure:
             self._wrong(harness, "cannot be read", failure)
-            return
+            self._unread[harness] = time.monotonic()
+            return False
+        self._unread.pop(harness, None)
         self._bodies[harness] = {"tool": "solidcraft", "design": {"id": self._id, "name": self._design["name"]}, **found}
         if len(self._drawings) == 1:
             self._slow_s = time.monotonic() - began
+        return True
 
     def _wrong(self, harness: str, what: str, failure: SolidCraftError) -> None:
         """Say what went wrong with one harness, once. Raised where there is only the one, or SolidCraft is gone."""
@@ -221,17 +231,16 @@ class Follower:
             raise failure
         self._cad.revision(self._document)
         said = f"{self._named(harness, what)}: {failure}"
-        if self._failed.get(harness, (0.0, ""))[1] != said:
+        before = self._failed.get(harness, (0.0, set()))[1]
+        if said not in before:
             self._say(said)
-        self._failed[harness] = (time.monotonic(), said)
+        self._failed[harness] = (time.monotonic(), before | {said})
 
     def _draw(self, harness: str) -> bool:
         """Bring one drawing up to Prism. Whether that is done with."""
         drawing = self._drawings[harness]
         before = self._cad.revision(self._document)
-        if harness not in self._bodies or before != self._read_at:
-            self._read(harness)
-        if harness not in self._bodies:
+        if (harness not in self._bodies or harness in self._unread or before != self._read_at) and not self._read(harness):
             return False
         for _ in range(3):
             if (found := self._put(harness)) is None:
