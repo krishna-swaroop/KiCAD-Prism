@@ -62,7 +62,7 @@ it("makes one harness of the two again when the patch connector goes", () => {
 
 it("gives what was cut off its numbers and lengths back", () => {
   const numbered = (document: SystemDocument) => { const [h] = all(document); return [
-    h.ends.map((e) => `${e.id} ${e.occ}`).sort(), h.nodes.map((n) => n.id), at(h), h.cables.map((c) => c.id),
+    h.ends.map((e) => `${e.id} ${e.occ}`), h.nodes.map((n) => n.id), at(h), h.cables.map((c) => c.id),
     h.bundles.map((b) => [b.id, b.a, b.b, b.lengthMm, b.estimated]).sort(),
   ]; };
   for (const n of [0, 1, 2]) for (const t of [0.25, 0.5]) expect(numbered(made(cutAt(n, t), joinOps(cutAt(n, t), "pc1")))).toEqual(numbered(BASE));

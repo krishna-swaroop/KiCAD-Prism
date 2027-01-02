@@ -1289,6 +1289,24 @@ fn two_units_signals_on_one_patch_pin_are_an_error_unless_they_are_one() {
 }
 
 #[test]
+fn an_end_that_comes_back_takes_its_place_in_the_order() {
+    let ids = |doc: &Value| -> Vec<String> {
+        let ends = doc["harnesses"][0]["ends"].as_array().unwrap().clone();
+        ends.iter()
+            .map(|e| e["id"].as_str().unwrap().into())
+            .collect()
+    };
+    let links = |l: Value, ends: Value| json!([{ "op": "set-harness", "id": "h1", "links": l, "ends": ends }]);
+    let all = done(&base(), &links(json!(["l1", "l2"]), json!([])));
+    assert_eq!(ids(&all), ["c1", "c2", "c3"]);
+    let without = done(&all, &links(json!(["l2"]), json!([])));
+    assert_eq!(ids(&without), ["c1", "c3"]);
+    let end = all["harnesses"][0]["ends"][1].clone();
+    let back = done(&without, &links(json!(["l1", "l2"]), json!([end])));
+    assert_eq!(ids(&back), ["c1", "c2", "c3"]);
+}
+
+#[test]
 fn a_finding_that_now_stands_for_more_is_listed_as_changed() {
     let doc = wired();
     let with = |ids: Value| {

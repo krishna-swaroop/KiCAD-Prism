@@ -252,7 +252,8 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     harness.check(&b.doc.patches).map_err(refused)?;
     if op.get("links").is_some() {
         harness.links = links(b, op.get("links"), &harness.id)?;
-        // Ends that went with a link come back as they were, under their own ids.
+        // Ends that went with a link come back as they were, under their own ids and where
+        // they were: connectors are drawn in this order.
         for end in op
             .get("ends")
             .and_then(Value::as_array)
@@ -260,7 +261,15 @@ pub(super) fn set_harness(b: &mut Batch<'_>, op: &Op) -> Step {
             .flatten()
         {
             let fields = end.as_object().cloned().unwrap_or_default();
-            harness.ends.push(read(fields, "ends")?);
+            let end: HarnessEnd = read(fields, "ends")?;
+            let after = |e: &HarnessEnd| match (numbered(&e.id), numbered(&end.id)) {
+                (Some((mine, m)), Some((theirs, n))) => mine == theirs && m > n,
+                _ => false,
+            };
+            let place = harness.ends.iter().position(after);
+            harness
+                .ends
+                .insert(place.unwrap_or(harness.ends.len()), end);
         }
         harness.follow_links(&b.doc);
         harness
