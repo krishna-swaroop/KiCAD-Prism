@@ -140,4 +140,45 @@ describe("when someone else changes the unit meanwhile", () => {
     expect(keep("mine")).toEqual([joinedA, b]);
     expect(keep("theirs")).toEqual([a, joinedB]);
   });
+
+  it("does not overwrite concurrent edits on an 'Also for' unit", () => {
+    const J2a: TypedConnector = { name: "J2", pinCount: 2, pins: [{ number: "1", name: "OLD" }, { number: "2" }] };
+    const J2b: TypedConnector = { name: "J2", pinCount: 2, pins: [{ number: "1", name: "THEIRS" }, { number: "2" }] };
+    const makeDoc = (u2Connectors: TypedConnector[]) => ({
+      occurrences: [
+        { id: "u1", name: "Wheel 1", kind: "device", source: {}, connectors: [J1, J2a] },
+        { id: "u2", name: "Wheel 2", kind: "device", source: {}, connectors: u2Connectors },
+      ],
+    }) as unknown as SystemDocument;
+    const onApply = vi.fn();
+    const { rerender } = render(<PinListDialog id="u1" document={makeDoc([J1, J2a])} onOpenChange={vi.fn()} onApply={onApply} />);
+    fireEvent.click(screen.getByLabelText("Wheel 2"));
+    fireEvent.change(screen.getByLabelText("Name of pin 1"), { target: { value: "VBUS" } });
+    // Collaborator renames a pin on u2's untouched connector J2 while the dialog is open.
+    rerender(<PinListDialog id="u1" document={makeDoc([J1, J2b])} onOpenChange={vi.fn()} onApply={onApply} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onApply).toHaveBeenCalledWith([
+      { op: "set-connectors", id: "u1", connectors: [named, J2a] },
+      { op: "set-connectors", id: "u2", connectors: [named, J2b] },
+    ]);
+
+    // If the collaborator edited u2's J1 (the same connector we edited), ask instead of overwriting.
+    cleanup();
+    const onApplyClash = vi.fn();
+    const J1b: TypedConnector = { ...J1, pins: [{ number: "1", name: "CONCURRENT" }, { number: "2" }, { number: "3" }] };
+    const { rerender: rerender2 } = render(<PinListDialog id="u1" document={makeDoc([J1, J2a])} onOpenChange={vi.fn()} onApply={onApplyClash} />);
+    fireEvent.click(screen.getByLabelText("Wheel 2"));
+    fireEvent.change(screen.getByLabelText("Name of pin 1"), { target: { value: "VBUS" } });
+    rerender2(<PinListDialog id="u1" document={makeDoc([J1b, J2a])} onOpenChange={vi.fn()} onApply={onApplyClash} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onApplyClash).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("Someone else changed Wheel 2 J1");
+  });
+});
+
+it("parses a large single-column pin list without overflowing the call stack", () => {
+  const big = Array.from({ length: 150_000 }, (_, i) => `SIG_${i + 1}`).join("\n");
+  const parsed = parsePinList(big, ["J1"]);
+  expect(parsed).toHaveLength(150_000);
+  expect(parsed[0]).toEqual({ conn: null, number: null, name: "SIG_1" });
 });
