@@ -50,6 +50,7 @@ import tarfile
 import tempfile
 import time
 import unicodedata
+import zlib
 from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1582,6 +1583,38 @@ def checksum_problems(manifest: dict, staging: Path) -> list[tuple[str, str]]:
     return problems
 
 
+class _GzipCheck:
+    """Unpacks a gzip member as it goes by and compares it with the checksum gzip recorded while packing.
+
+    The manifest's checksums are taken from the finished payload, so they match one that a host with bad memory
+    packed wrongly. Python's ``tarfile`` stops at the last member and never reads gzip's own checksum.
+    """
+
+    def __init__(self) -> None:
+        self._stream = zlib.decompressobj(wbits=31)
+        self.problem = ""
+
+    def update(self, chunk: bytes) -> None:
+        while chunk and not self.problem and not self._stream.eof:
+            self._unpack(chunk)
+            chunk = self._stream.unconsumed_tail
+
+    def _unpack(self, chunk: bytes) -> bytes:
+        try:
+            return self._stream.decompress(chunk, 16 * 1024 * 1024)
+        except zlib.error:
+            self.problem = "damaged when it was packed; check this host's memory and take a new backup"
+            return b""
+
+    def finish(self) -> str:
+        # What the size limit held back when the last chunk went in.
+        while not self.problem and not self._stream.eof and self._unpack(b""):
+            pass
+        if not self.problem and not self._stream.eof:
+            self.problem = "ends too early"
+        return self.problem
+
+
 def archive_checksum_problems(manifest: dict, archive: Path) -> tuple[list[tuple[str, str]], dict[str, int]]:
     """Hash each member straight out of the archive, without unpacking it.
 
@@ -1591,6 +1624,7 @@ def archive_checksum_problems(manifest: dict, archive: Path) -> tuple[list[tuple
     expected = manifest.get("checksums") or {}
     sizes: dict[str, int] = {}
     actual: dict[str, str] = {}
+    damaged: dict[str, str] = {}
     with tarfile.open(archive, "r:gz") as handle:
         for member in handle:
             if member.name not in expected or not member.isfile():
@@ -1599,9 +1633,14 @@ def archive_checksum_problems(manifest: dict, archive: Path) -> tuple[list[tuple
             if stream is None:
                 continue
             digest = hashlib.sha256()
+            packed = _GzipCheck() if member.name.endswith(".gz") else None
             for chunk in iter(lambda s=stream: s.read(1024 * 1024), b""):
                 digest.update(chunk)
+                if packed:
+                    packed.update(chunk)
             actual[member.name] = digest.hexdigest()
+            if packed and packed.finish():
+                damaged[member.name] = packed.problem
             sizes[member.name] = member.size
     problems: list[tuple[str, str]] = []
     for name, value in sorted(expected.items()):
@@ -1609,6 +1648,8 @@ def archive_checksum_problems(manifest: dict, archive: Path) -> tuple[list[tuple
             problems.append((name, "missing from the archive"))
         elif actual[name] != value:
             problems.append((name, "checksum does not match the manifest"))
+        elif name in damaged:
+            problems.append((name, damaged[name]))
     return problems, sizes
 
 

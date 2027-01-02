@@ -64,7 +64,8 @@ installation it restores over.
    python3 scripts/prism_backup.py create
    ```
 
-2. Check every file in it against its recorded checksum:
+2. Check every file in it against its recorded checksum, and that each packed
+   one unpacks without damage:
 
    ```bash
    python3 scripts/prism_backup.py verify prism-backup-<timestamp>.tar.gz
