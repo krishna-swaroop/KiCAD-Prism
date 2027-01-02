@@ -120,31 +120,36 @@ class _BundleCache:
         return value
 
 
+#: CSVs read by a cable tester, wire cutter or label printer: exact names without the spreadsheet text guard.
+_MACHINE_CSVS = frozenset({"tester.csv", "cut-list.csv", "labels.csv"})
+
+
 def _make(source: Source, output: str, options: Options, cache: _BundleCache | None = None) -> bytes:
     from app.systems import harness_continuity, harness_drawing, harness_formboard, harness_labels
 
     h = source.harness
     stem, kind = output.split(".")
     said = about(source.system, h["name"], source.revision, source.date, source.partial, h)
+    guard = output not in _MACHINE_CSVS
     if stem == "labels":
         found = cache.labels() if cache is not None else harness_labels.labels(h, source.system_id, source.base_url, options.label)
         state = "Draft" if source.revision is None else f"Rev {source.revision}"
         if kind == "pdf":
             return harness_labels.pdf(found, options.label_size, f"{state} · {h['name']}", (h.get("partNumber") or "", h.get("partRevision") or ""))
-        return encoded(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, h, state)))
+        return encoded(harness_outputs.csv_text(harness_labels.COLUMNS, harness_labels.rows(found, h, state), guard=guard))
     if kind == "csv":
         if output == "wires.csv" and cache is not None:
-            return encoded(harness_outputs.csv_text(harness_outputs.WIRE_COLUMNS, cache.wire_rows(), said))
+            return encoded(harness_outputs.csv_text(harness_outputs.WIRE_COLUMNS, cache.wire_rows(), said, guard=guard))
         if output == "cut-list.csv" and cache is not None:
-            return encoded(harness_outputs.csv_text(harness_outputs.CUT_COLUMNS, harness_outputs.cut_rows(h, wired=cache.wire_rows()), said))
+            return encoded(harness_outputs.csv_text(harness_outputs.CUT_COLUMNS, harness_outputs.cut_rows(h, wired=cache.wire_rows()), said, guard=guard))
         if output == "continuity.csv" and cache is not None:
-            return encoded(harness_outputs.csv_text(harness_continuity.COLUMNS, cache.continuity_rows(), said))
+            return encoded(harness_outputs.csv_text(harness_continuity.COLUMNS, cache.continuity_rows(), said, guard=guard))
         if output == "tester.csv" and cache is not None:
-            return encoded(harness_outputs.csv_text(harness_continuity.TESTER_COLUMNS, harness_continuity.tester_rows(h, found=cache.continuity_rows()), said))
+            return encoded(harness_outputs.csv_text(harness_continuity.TESTER_COLUMNS, harness_continuity.tester_rows(h, found=cache.continuity_rows()), said, guard=guard))
         continuity = {"continuity.csv": (harness_continuity.COLUMNS, harness_continuity.rows),
                       "tester.csv": (harness_continuity.TESTER_COLUMNS, harness_continuity.tester_rows)}
         columns, rows = {**harness_outputs.TABLES, **continuity}[output]
-        return encoded(harness_outputs.csv_text(columns, rows(h), said))
+        return encoded(harness_outputs.csv_text(columns, rows(h), said, guard=guard))
     title = harness_drawing.Title(system=source.system, revision=source.revision, date=source.date, file=file_name(source, output, options.to_scale),
                                   label=source.label, partial=source.partial)
     if stem == "continuity":

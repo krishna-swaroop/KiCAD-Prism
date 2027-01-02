@@ -290,7 +290,7 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
     return [{**row, "used_on": "; ".join(f"{name}: {items}" if name else items for name, items in uses)} for row, uses in zip(rows, used)]
 
 
-def _cell(value: Any, column: str = "") -> str:
+def _cell(value: Any, column: str = "", *, guard: bool = True) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -304,16 +304,16 @@ def _cell(value: Any, column: str = "") -> str:
         text = (" / " if column == "markers" else "; " if column in ("not_in_catalog", "unknown") else " ").join(str(v) for v in value)
     else:
         text = str(value)
-    return f"{CSV_SPREADSHEET_TEXT_GUARD}{text}" if text.startswith(_FORMULA_LEADS) else text
+    return f"{CSV_SPREADSHEET_TEXT_GUARD}{text}" if guard and text.startswith(_FORMULA_LEADS) else text
 
 
-def csv_text(columns: Iterable[str], rows: Iterable[Row], about: Mapping[str, Any] | None = None) -> str:
-    """``about`` is what every row says of the file, in ``ABOUT_COLUMNS``."""
+def csv_text(columns: Iterable[str], rows: Iterable[Row], about: Mapping[str, Any] | None = None, *, guard: bool = True) -> str:
+    """``about`` is what every row says of the file, in ``ABOUT_COLUMNS``. Set ``guard=False`` for machine-read files."""
     columns = (*columns, *(ABOUT_COLUMNS if about else ()))
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(columns)
-    writer.writerows([_cell(row.get(column), column) for column in columns] for row in ({**row, **(about or {})} for row in rows))
+    writer.writerows([_cell(row.get(column), column, guard=guard) for column in columns] for row in ({**row, **(about or {})} for row in rows))
     return out.getvalue()
 
 
