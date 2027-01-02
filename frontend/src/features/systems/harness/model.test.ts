@@ -206,6 +206,16 @@ it("gathers runs that do not meet into one trunk, by Merge or by dropping one on
   const trunk = ["bp1-bp2 80", "bp1-c1 60", "bp1-c3 110", "bp2-c2 60", "bp2-c4 110"].sort();
   expect(tree(shaped((d) => d.merge(["b1", "b2"]), two))).toEqual(trunk);
   expect(tree(shaped((d) => d.connect({ bundle: "b2", at: { x: 200, y: 200 } }, { bundle: "b1", at: { x: 200, y: 0 } }), two))).toEqual(trunk);
+  // Short bundles (< 2.5 mm) keep their known lengths when merged or gathered.
+  const tiny = preview(BASE, [
+    link("l2", "a", "c"), link("l3", "d", "e"), { op: "set-harness", id: "h1", links: ["l1", "l3"] },
+    add("bundles", [{ id: "b1", a: "c1", b: "c2", lengthMm: 1 }, { id: "b2", a: "c4", b: "c3", lengthMm: 2 }]),
+    { op: "set-layout", items: { "h1/c1": { lx: 0, ly: 0 }, "h1/c2": { lx: 400, ly: 0 }, "h1/c3": { lx: 0, ly: 200 }, "h1/c4": { lx: 400, ly: 200 } } },
+  ]);
+  expect(tree(shaped((d) => d.merge(["b1", "b2"]), tiny))).toEqual(["bp1-bp2 0", "bp1-c1 0.5", "bp1-c3 1", "bp2-c2 0.5", "bp2-c4 1"].sort());
+  const shortPair = preview(FOUR, [{ op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b4"], set: { lengthMm: 1 } }, { op: "set-harness-items", harness: "h1", list: "bundles", ids: ["b5"], set: { lengthMm: 2 } }]);
+  const shortMerged = shown(shaped((d) => d.merge(["b4", "b5"]), shortPair));
+  expect(shortMerged.bundles.every((b) => b.lengthMm !== undefined)).toBe(true);
 });
 
 it.each<[string, Edit]>([
