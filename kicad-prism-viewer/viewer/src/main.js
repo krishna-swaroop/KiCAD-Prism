@@ -49,7 +49,7 @@ import {
   ringRotation, rotatePoseAbout, screenAngle, snapSteps, snapTo, translatePose,
 } from "./move-gizmo.js";
 import {
-  IDENTITY, isIdentity, LOD_FULL, projectToViewport, transformBounds, transformPoint,
+  boxOutside, frustumPlanes, IDENTITY, isIdentity, LOD_FULL, LOD_THRESHOLDS, projectToViewport, transformBounds, transformPoint,
 } from "./occurrences.js";
 import { primitiveGpuBytes, Renderer } from "./renderer.js";
 import { PING_SECONDS } from "./highlight-pass.js";
@@ -75,7 +75,7 @@ import {
   assetLoadable, assetOccurrenceMatrix, boardTransition, bundleToBoardFromBounds, childWorldMatrix, drawnOccurrences,
   explodedWorldMatrix, STAND_INS, standInKind, standInMatrix,
 } from "./system-placement.js";
-import { harnessOverlayItems, harnessSignature, harnessTubes, tubeColor } from "./harness-descriptor.js";
+import { harnessEntrySignature, harnessOverlayItems, harnessTubes, tubeColor } from "./harness-descriptor.js";
 import { carryHarnesses, moveDeltas } from "./harness-carry.js";
 import { LoadQueue } from "./load-queue.js";
 import { sharedHold } from "./shared-geometry.js";
@@ -92,6 +92,11 @@ const TILE_SCHEDULER_INTERVAL_MS = 120;
 const MAX_TILE_LOADS_PER_TICK = 12;
 const INTERACTIVE_TILE_LOADS_PER_TICK = 48;
 const COMPARE_REVEAL_DURATION_MS = 230;
+/** Systems up to this many boards load all components at once; larger systems prioritize by screen size within GPU budget. */
+const SMALL_SYSTEM_BOARDS = 6;
+const MAX_CONCURRENT_COMPONENT_LOADS = 3;
+/** Boards in a system that keep CPU-side lowered slice arrays hot; older boards release theirs to bound JS heap. */
+const MAX_RETAINED_LOWERED_BOARDS = 2;
 
 let viewerRoot = document;
 let appEl;
@@ -510,6 +515,8 @@ function disposeRuntimeResources() {
   window.removeEventListener("scroll", invalidateCanvasRect, true);
   window.removeEventListener("keydown", handleKey);
   if (system) {
+    system.abort?.abort();
+    system.loads?.cancel();
     for (const b of system.boards.values()) {
       b.abort?.abort();
       releaseAnalytic(b);
@@ -520,6 +527,7 @@ function disposeRuntimeResources() {
     board.renderer = null;
   }
   releaseAnalytic();
+  GlobalLowerPool.retireShared();
   terminateGltfDecodeWorker();
   board.renderer?.dispose?.();
   board.renderer = null;
@@ -841,19 +849,37 @@ async function fetchAssetBytes(url, b = board) {
 function sharedDownload(url, b) {
   let download = system.downloads.get(url);
   if (!download) {
-    download = fetchAssetBytesOnce(url, b);
+    const signal = system.abort?.signal;
+    download = fetchAssetBytesOnce(url, b, signal);
     system.downloads.set(url, download);
     download.then(() => system?.downloads.delete(url), () => system?.downloads.delete(url));
   }
   return download;
 }
 
-async function fetchAssetBytesOnce(url, b) {
-  const cached = assetFetcher(b);
+async function fetchAssetBytesOnce(url, b, signal = b?.abort?.signal) {
+  const cached = assetFetcher(b, signal);
   if (cached) return new Uint8Array(await cached(url));
-  const response = await fetch(url, { cache: "default" });
+  const response = await fetch(url, { cache: "default", signal });
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+/** Isolated loader so `openAnalyticSource`'s fetched `bytes` is never captured in V8's closure context. */
+function makePackByteLoader(packUrl, b, wasmUrl) {
+  let inFlight = null;
+  return () => {
+    if (!inFlight) {
+      void compiledWasm(wasmUrl);
+      inFlight = fetchAssetBytes(packUrl, b)
+        .then((fetched) => {
+          b.loadedBytes += fetched.byteLength;
+          return fetched;
+        })
+        .finally(() => { inFlight = null; });
+    }
+    return inFlight;
+  };
 }
 
 /**
@@ -891,17 +917,7 @@ async function openAnalyticSource(b, token, performanceTimings) {
   const wasmUrl = analyticWasmUrl();
   const packKey = cacheKey || assets.analytic_pack;
   const globalPool = GlobalLowerPool.shared();
-  let bytesPromise = null;
-  const ensureBytes = () => {
-    if (!bytesPromise) {
-      void compiledWasm(wasmUrl);
-      bytesPromise = fetchAssetBytes(assets.analytic_pack, b).then((fetched) => {
-        b.loadedBytes += fetched.byteLength;
-        return fetched;
-      });
-    }
-    return bytesPromise;
-  };
+  const ensureBytes = makePackByteLoader(assets.analytic_pack, b, wasmUrl);
   let started = performance.now();
   // Check OPFS Tier 0 record BEFORE fetching board.kmpack or spawning any worker.
   const cachedHits = cacheIdentity
@@ -920,12 +936,12 @@ async function openAnalyticSource(b, token, performanceTimings) {
     performanceTimings.analytic_pack_from_cache = true;
     performanceTimings.analytic_pack_open_ms = performance.now() - started;
     performanceTimings.analytic_pack_hosted = true;
-    if (!viewerSessionActive(token)) return false;
+    if (!viewerSessionActive(token) || b.abort?.signal?.aborted) return false;
     const pack = lazyStoredPack(cachedRecord, async () => {
       const fetched = await ensureBytes();
       if (globalPool) {
         const header = await globalPool.header(packKey, fetched, wasmUrl);
-        if (header) return globalHostedPack(globalPool, packKey, fetched, header, wasmUrl);
+        if (header) return globalHostedPack(globalPool, packKey, ensureBytes, header, wasmUrl);
       }
       return openAnalyticPack(fetched);
     });
@@ -939,17 +955,17 @@ async function openAnalyticSource(b, token, performanceTimings) {
   const [bytes, stackup] = await Promise.all([ensureBytes(), stackupPromise]);
   performanceTimings.analytic_pack_fetch_ms = performance.now() - started;
   performanceTimings.analytic_pack_bytes = bytes.byteLength;
-  if (!viewerSessionActive(token)) return false;
+  if (!viewerSessionActive(token) || b.abort?.signal?.aborted) return false;
   performanceTimings.analytic_lowering_cached = false;
   started = performance.now();
   const header = globalPool ? await globalPool.header(packKey, bytes, wasmUrl) : null;
   const pack = header
-    ? globalHostedPack(globalPool, packKey, bytes, header, wasmUrl)
+    ? globalHostedPack(globalPool, packKey, ensureBytes, header, wasmUrl)
     : await openAnalyticPack(bytes);
   performanceTimings.analytic_pack_from_cache = false;
   performanceTimings.analytic_pack_open_ms = performance.now() - started;
   performanceTimings.analytic_pack_hosted = Boolean(pack.hosted);
-  if (!viewerSessionActive(token)) {
+  if (!viewerSessionActive(token) || b.abort?.signal?.aborted) {
     pack.free();
     return false;
   }
@@ -959,6 +975,14 @@ async function openAnalyticSource(b, token, performanceTimings) {
   b.stackup = stackup;
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
   return true;
+}
+
+/** Top-level helper so `colorFor` never captures `loadAnalyticBoard`'s `source.bytes` in V8's closure context. */
+function makeCopperColorFor(b) {
+  return (layer) => {
+    const color = copperColor(layer, b);
+    return color.length >= 4 ? color.slice(0, 4) : [...color, 1];
+  };
 }
 
 /**
@@ -976,10 +1000,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   const common = {
     renderer: b.renderer,
     layers: b.scene.layers,
-    colorFor: (layer) => {
-      const color = copperColor(layer, b);
-      return color.length >= 4 ? color.slice(0, 4) : [...color, 1];
-    },
+    colorFor: makeCopperColorFor(b),
     bytes: source.bytes,
     pack: source.pack,
     nets: b.scene.nets,
@@ -1012,7 +1033,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   source.pool = null;
   // Attached: the pack is the board's now, and the fetched bytes are not needed.
   if (b.analyticSource === source) b.analyticSource = null;
-  if (generation !== b.analyticGeneration || !viewerSessionActive(token) || !b.renderer) {
+  if (generation !== b.analyticGeneration || !viewerSessionActive(token) || !b.renderer || b.abort?.signal?.aborted) {
     full.analytic.destroy();
     full.pack.free();
     return null;
@@ -1022,6 +1043,10 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   b.analytic = full;
   applyVias(b);
   full.analytic.onInnerSlices = () => innerCopperArrived(b);
+  if (system) {
+    // Slices are already uploaded to GPU and snapshotted for OPFS writes: trim CPU arrays immediately.
+    touchLoweredLru(b);
+  }
   // Isolated before the copper arrived: only now are the net's layers known.
   if (state.isolateNet) applyNetIsolationLayers();
   performanceTimings.analytic_board_ms = performance.now() - started;
@@ -1044,6 +1069,7 @@ function disposeAnalyticSource(b = board, source = b.analyticSource) {
 }
 
 function releaseAnalytic(b = board) {
+  if (system?.loweredLru) system.loweredLru.delete(b);
   disposeAnalyticSource(b);
   b.renderer?.relief?.destroy();
   if (b.renderer) b.renderer.relief = null;
@@ -1053,6 +1079,20 @@ function releaseAnalytic(b = board) {
   // Net → part references were read from this pack's bindings.
   b.netPartCache = null;
   b.xrayKey = null;
+}
+
+/** Retain CPU lowered slice arrays on at most MAX_RETAINED_LOWERED_BOARDS boards in a system. */
+function touchLoweredLru(b) {
+  if (!system || !b?.analytic) return;
+  const lru = system.loweredLru;
+  lru.delete(b);
+  lru.add(b);
+  for (const old of lru) {
+    if (lru.size <= MAX_RETAINED_LOWERED_BOARDS) break;
+    if (old === b) continue;
+    lru.delete(old);
+    old.analytic?.releaseLowered?.();
+  }
 }
 
 // ----- system scene (SB3b) -----------------------------------------------------
@@ -1100,6 +1140,7 @@ export async function mountSystemViewer(options = {}) {
   void AnalyticRenderer.prewarm(scene.host);
   system = {
     scene,
+    abort: new AbortController(),
     loadBundle: options.loadBundle,
     loads: new LoadQueue(),
     componentDecodes: new Map(),
@@ -1120,13 +1161,20 @@ export async function mountSystemViewer(options = {}) {
     harnessTubes: [],
     // The tubes of each harness as last drawn, and what they were drawn from.
     drawnHarnesses: new Map(),
-    harnessSignature: "",
+    harnessOrder: [],
     harnessMoved: "",
     harnessEmphasis: null,
     // The press/drag in flight, and whether the last click was on a harness.
     harnessDrag: null,
     harnessClicked: false,
     harnessOverlay: { signature: "", items: [] },
+    harnessOverlayDirty: false,
+    inputsVersion: 0,
+    tiersCheckedAt: 0,
+    lastSelectedOccIdx: -2,
+    cachedXray: false,
+    cachedLitKey: "",
+    loweredLru: new Set(),
     // A selected stand-in board (it has no board of its own), or null.
     standInKey: null,
     // A selected body or part drawn from a catalog model, or null.
@@ -1201,6 +1249,7 @@ export async function mountSystemViewer(options = {}) {
     },
     wake() {
       invalidateCanvasRect();
+      system?.loads?.resume();
       scheduleFrame(token);
     },
     setLodOverride(lod) {
@@ -1335,14 +1384,20 @@ async function loadSystemBoardNow(b, token) {
     b.loadState = "loaded";
     b.performance = timings;
     placeSystem();
-    // An analytic board shows once, whole: its parts arrive next (V2a).
-    void loadComponents(token, b).catch((error) => console.warn("Failed to load components", error));
+    // Small systems (<= 6 boards) load parts at once; larger systems let manageSystemTiers
+    // prioritize nearest/largest-on-screen boards within the GPU budget.
+    if (!b.deferComponents || system.boards.size <= SMALL_SYSTEM_BOARDS) {
+      void loadComponents(token, b).catch((error) => console.warn("Failed to load components", error));
+    } else {
+      system.tiersCheckedAt = 0;
+    }
     return undefined;
   } catch (error) {
     if (!current()) return undefined;
     console.warn(`[prism-semantic-viewer] system board ${b.key} failed to load`, error);
     b.loadState = "failed";
     b.error = error?.message || String(error);
+    releaseAnalytic(b);
     system.scene.removeAsset(b.key);
     b.renderer = null;
     if (board === b) unfocusBoard();
@@ -1384,7 +1439,7 @@ function placeSystem({ relabel = true, poseOnly = false } = {}) {
     if (occurrence.kind === "entry" && !occurrence.restricted) {
       if (!occurrence.boundsMm) continue;
       const matrix = standInMatrix(world, occurrence.boundsMm);
-      const standIn = occurrence.group ? null : "loading";
+      const standIn = occurrence.group ? null : (STAND_INS[occurrence.standIn] ? occurrence.standIn : "missing");
       const rendererId = standIn ? `stand-in:${standIn}` : null;
       if (rendererId) {
         system.scene.standIn(rendererId, STAND_INS[standIn].color);
@@ -1471,6 +1526,8 @@ function placeSystem({ relabel = true, poseOnly = false } = {}) {
     lastHarnessOverlayKey = "";
     return;
   }
+  system.inputsVersion += 1;
+  system.lastSelectedOccIdx = -2;
   for (const b of systemBoards()) refreshBoardLayers(b);
   // The selection follows its placement to its new slot, or goes with it.
   if (selectedKey != null) {
@@ -1519,12 +1576,14 @@ function ownGeometry(occurrence, world) {
 async function loadModel({ key: glbKey, url }) {
   system.models.set(glbKey, { state: "loading" });
   const token = activeViewerToken;
+  const signal = system.abort?.signal;
   try {
-    const response = await fetch(url, { cache: "force-cache" });
+    const response = await fetch(url, { cache: "force-cache", signal });
     if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!viewerSessionActive(token) || !system || signal?.aborted) return;
     const loaded = await decodeModelGlbBytes(bytes);
-    if (!viewerSessionActive(token) || !system) return;
+    if (!viewerSessionActive(token) || !system || signal?.aborted) return;
     if (!loaded.primitives.length) throw new Error("no primitives");
     const renderer = system.scene.asset(`model:${glbKey}`);
     renderer.model = true;
@@ -1597,14 +1656,16 @@ function unfocusBoard() {
 function frameSystem(now, token) {
   const frameStarted = performance.now();
   const frameInterval = Math.max(0, now - lastFrame);
-  const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
   lastFrame = now;
   if (!camera) return;
-  // Hidden behind another view: pause rAF completely until visibilityObserver/wake resumes it.
+  // Hidden behind another view: pause rAF and background board loads until visibilityObserver/wake resumes them.
   if (!viewerIsActive()) {
+    system.loads.pause();
     if (!visibilityObserver) scheduleFrame(token);
     return;
   }
+  system.loads.resume();
   if (system.move.stale) refreshPreview();
   camera.update(dt);
   system.scene.resize();
@@ -1616,58 +1677,78 @@ function frameSystem(now, token) {
     lod: cameraLod(canvas.height / Math.min(devicePixelRatio || 1, 2), false),
   };
   const emphasis = anyEmphasis();
-  // As on the 3D tab: a lit net shows in X-ray, on every board at once.
-  const xray = systemXray();
-  // Boards stacked on one another add their haze up: each gets less of it than a board on its own.
-  const haze = systemBoards().filter((b) => b.renderer?.occurrenceCount).length > 1 ? XRAY_SYSTEM_HAZE : undefined;
-  const pingAge = highlightPingAge(now, xray ? systemLitKey() : "");
-  const inputs = new Map();
-  for (const b of systemBoards()) {
-    const lit = litNetIds(b);
-    applyXrayParts(xray ? lit : null, b);
-    // An analytic board is one occurrence and lifts its slices by metres: its own
-    // separation's offsets (the board 3D tab's rules). A mesh board holds per-layer
-    // steps and each occurrence its gap (SB2-31f).
-    const separation = b.analytic ? placementSeparation(b) : 0;
-    const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
-    if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
-    // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
-      b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
-    // Copper of boards with nothing lit dims too while any net is lit anywhere.
-    b.renderer.dimCopper = emphasis;
-    const selected = b === board;
-    inputs.set(b.renderer, {
-      activeNetId: selected ? state.activeNetId : 0,
-      selectedFeatureId: selected ? state.selectedFeatureId : 0,
-      time: now / 1000,
-      layerOffsets: layerZOffsets,
-      visibleLayers: b.visible3dLayers,
-      showBoard: boardShown(b) && !xray,
-      showComponents: state.showComponents,
-      xray,
-      // A board none of the lit nets reach steps back.
-      quiet: xray && !lit.size,
-      haze,
-      xrayParts: xray ? b.xrayParts : null,
-      highlight: xray && lit.size > 0,
-      pingAge,
-      // Paste, parts and mask opacity follow each placement's own separation
-      // (explodeFor on a mesh board's occurrences; here for an analytic board).
-      showPaste: separation === 0,
-      componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - separation / 0.1, 0, 1),
-      boardOpacity: xray ? XRAY_BOARD_OPACITY : emphasis ? 0.34 : 1 - separation * 0.72,
-      isolateNet: state.isolateNet,
-      compareMode: false,
-      compareOffsets: new Map(),
-      layerAlphas: null,
-      visibleTileIds: b.visibleTileIds,
-    });
+  const selOccIdx = board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1;
+  if (selOccIdx !== system.lastSelectedOccIdx) {
+    system.lastSelectedOccIdx = selOccIdx;
+    system.scene.setSelectedOccurrence(selOccIdx);
   }
-  system.inputs = inputs;
-  system.scene.setSelectedOccurrence(board.renderer && hasSystemSelection() ? board.renderer.occurrenceBase + state.selectedOccurrence : -1);
-  // As on the 3D tab (R1): an idle view skips the GPU work; labels follow the picture.
-  if (systemFrameNeedsRender(now, inputs, emphasis, xray ? pingAge : null)) {
-    system.scene.render(panel, (renderer) => inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
+  const renderCheck = systemFrameNeedsRender(now, emphasis);
+  if (renderCheck.draw) {
+    if (renderCheck.inputsDirty || !system.inputs.size) {
+      // As on the 3D tab: a lit net shows in X-ray, on every board at once.
+      const xray = systemXray();
+      system.cachedXray = xray;
+      system.cachedLitKey = xray ? systemLitKey() : "";
+      const boards = systemBoards();
+      // Boards stacked on one another add their haze up: each gets less of it than a board on its own.
+      let placedBoards = 0;
+      for (const b of boards) if (b.renderer?.occurrenceCount) placedBoards += 1;
+      const haze = placedBoards > 1 ? XRAY_SYSTEM_HAZE : undefined;
+      const pingAge = highlightPingAge(now, system.cachedLitKey);
+      const inputs = new Map();
+      for (const b of boards) {
+        const lit = litNetIds(b);
+        applyXrayParts(xray ? lit : null, b);
+        // An analytic board is one occurrence and lifts its slices by metres: its own
+        // separation's offsets (the board 3D tab's rules). A mesh board holds per-layer
+        // steps and each occurrence its gap (SB2-31f).
+        const separation = b.analytic ? placementSeparation(b) : 0;
+        const layerZOffsets = b.analytic ? analyticStackupOffsets(b, separation) : stackupSteps(b);
+        if (b.scene.copperRealism !== copperRealism(b)) applyCopperColors(b);
+        // As on the 3D tab (SB2-85): all inner copper once the board is exploded or hidden, else only lit nets'.
+        b.renderer.setInnerCopperMode(innerCopperMode(!boardShown(b) || boardSeparated(b) || (xray && lit.size > 0), lit.size > 0));
+        // Copper of boards with nothing lit dims too while any net is lit anywhere.
+        b.renderer.dimCopper = emphasis;
+        const selected = b === board;
+        inputs.set(b.renderer, {
+          activeNetId: selected ? state.activeNetId : 0,
+          selectedFeatureId: selected ? state.selectedFeatureId : 0,
+          time: now / 1000,
+          layerOffsets: layerZOffsets,
+          visibleLayers: b.visible3dLayers,
+          showBoard: boardShown(b) && !xray,
+          showComponents: state.showComponents,
+          xray,
+          // A board none of the lit nets reach steps back.
+          quiet: xray && !lit.size,
+          haze,
+          xrayParts: xray ? b.xrayParts : null,
+          highlight: xray && lit.size > 0,
+          pingAge,
+          // Paste, parts and mask opacity follow each placement's own separation
+          // (explodeFor on a mesh board's occurrences; here for an analytic board).
+          showPaste: separation === 0,
+          componentOpacity: xray ? XRAY_PART_OPACITY : clamp(1 - separation / 0.1, 0, 1),
+          boardOpacity: xray ? XRAY_BOARD_OPACITY : emphasis ? 0.34 : 1 - separation * 0.72,
+          isolateNet: state.isolateNet,
+          compareMode: false,
+          compareOffsets: new Map(),
+          layerAlphas: null,
+          visibleTileIds: b.visibleTileIds,
+        });
+      }
+      system.inputs = inputs;
+      // Sync host.sceneVersion after any per-board color/innerCopperMode adjustments above.
+      lastSystemRender.sceneVersion = system.scene.host.sceneVersion;
+    } else {
+      const time = now / 1000;
+      const pingAge = system.cachedXray ? highlightPingAge(now, system.cachedLitKey) : Infinity;
+      for (const opt of system.inputs.values()) {
+        opt.time = time;
+        opt.pingAge = pingAge;
+      }
+    }
+    system.scene.render(panel, (renderer) => system.inputs.get(renderer) || extraInputs(renderer, now), { interactive: lastSystemRender.interactive });
     system.scene.host?.prewarmInteractive?.();
     drawGizmo();
     updateSystemLabels();
@@ -1892,6 +1973,7 @@ function refreshBoardLayers(b) {
   } else {
     b.visible3dLayers = shown;
   }
+  if (system) system.inputsVersion += 1;
 }
 
 /** Show or hide copper layers of placements (`keys`), or of every placement of the selected board. */
@@ -1992,6 +2074,7 @@ function setPlacementSeparation(value, placementKey) {
     const list = system.groups.get(b.key) || [];
     b.renderer.setOccurrenceExplode(list.map((item) => explodeFor(b, system.separation.get(item.key) || 0)));
   }
+  system.inputsVersion += 1;
   notifyViewStateChange();
 }
 
@@ -2094,6 +2177,7 @@ function applySystemEmphasis() {
   if (state.isolateNet) for (const b of systemBoards()) refreshBoardLayers(b);
   const changed = JSON.stringify(report) !== JSON.stringify(system.emphasisReport);
   system.emphasisReport = report;
+  system.inputsVersion += 1;
   if (changed) system.onEmphasis?.(report);
   return report;
 }
@@ -2327,7 +2411,14 @@ function screenOfMm(pointMm) {
 function updateMoveGizmo() {
   const svg = moveGizmoEl;
   if (!svg) return;
-  const target = system?.move.enabled ? moveTargetOccurrence() : null;
+  if (!system?.move.enabled) {
+    if (lastGizmoSignature === "hidden") return;
+    lastGizmoSignature = "hidden";
+    svg.toggleAttribute("hidden", true);
+    if (system) system.gizmo = null;
+    return;
+  }
+  const target = moveTargetOccurrence();
   const rect = target ? canvasRect() : null;
   const preview = system?.move.preview;
   const gizmoSig = target && panel
@@ -2557,30 +2648,46 @@ function syncSystemHarnesses() {
   if (!system) return;
   const deltas = moveDeltas(system.baseDescriptor, system.descriptor);
   const moved = JSON.stringify([...deltas]);
-  // The same harnesses as last time while something is dragged: no need to read them all again.
-  const same = system.signedHarnesses === system.harnesses && system.signedShown === system.showHarnesses;
-  const signature = same ? system.harnessSignature : harnessSignature(system.showHarnesses, system.harnesses);
+  // The same harnesses and move deltas as last time: nothing to inspect or upload.
+  if (system.signedHarnesses === system.harnesses && system.signedShown === system.showHarnesses && moved === system.harnessMoved) return;
   system.signedHarnesses = system.harnesses;
   system.signedShown = system.showHarnesses;
-  if (signature === system.harnessSignature && moved === system.harnessMoved) return;
-  if (signature !== system.harnessSignature) system.drawnHarnesses = new Map();
-  system.harnessSignature = signature;
   system.harnessMoved = moved;
   if (!system.showHarnesses) cancelHarnessDrag();
-  system.harnessTubes = [];
+  const carried = system.showHarnesses ? carryHarnesses(system.harnesses, deltas) : [];
+  const prevMap = system.drawnHarnesses;
+  const nextMap = new Map();
+  const prevOrder = system.harnessOrder || [];
+  const nextOrder = [];
+  let changed = prevOrder.length !== carried.length;
   let left = STRAND_SAMPLE_BUDGET;
-  for (const entry of system.showHarnesses ? carryHarnesses(system.harnesses, deltas) : []) {
-    // Only the harnesses on what is moving are drawn anew.
-    let drawn = system.drawnHarnesses.get(entry.harness);
-    if (drawn?.entry !== entry || drawn.used > left) {
-      drawn = { entry, ...drawnTubes(harnessTubes([entry]), left) };
-      system.drawnHarnesses.set(entry.harness, drawn);
+  const nextTubes = [];
+  for (let i = 0; i < carried.length; i += 1) {
+    const entry = carried[i];
+    const key = entry.harness;
+    nextOrder.push(key);
+    if (!changed && prevOrder[i] !== key) changed = true;
+    let drawn = prevMap.get(key);
+    const sameRef = drawn?.entry === entry;
+    const sig = sameRef ? drawn.sig : harnessEntrySignature(entry);
+    const reusable = Boolean(drawn && (sameRef || drawn.sig === sig) && drawn.used <= left && (!drawn.truncated || drawn.budget === left));
+    if (reusable) {
+      drawn.entry = entry;
+    } else {
+      drawn = { entry, sig, budget: left, ...drawnTubes(harnessTubes([entry]), left) };
+      changed = true;
     }
+    nextMap.set(key, drawn);
     left -= drawn.used;
-    for (const tube of drawn.tubes) system.harnessTubes.push(tube);
+    for (const tube of drawn.tubes) nextTubes.push(tube);
   }
+  system.drawnHarnesses = nextMap;
+  system.harnessOrder = nextOrder;
+  if (!changed) return;
+  system.harnessTubes = nextTubes;
   system.scene.setTubes(system.harnessTubes, colorOfTube);
   system.harnessOverlay.signature = "";
+  system.harnessOverlayDirty = true;
   buildHarnessOverlay();
   // A new tube set must draw even when nothing else about the frame changed.
   lastSystemRender.key = "";
@@ -2721,6 +2828,7 @@ function overlayNode(tag, attributes = {}) {
 function buildHarnessOverlay() {
   const svg = harnessOverlayEl;
   if (!system || !svg) return;
+  system.harnessOverlayDirty = false;
   if (!system.showHarnesses) {
     svg.replaceChildren();
     svg.toggleAttribute("hidden", true);
@@ -2770,13 +2878,17 @@ function updateHarnessOverlay() {
   const svg = harnessOverlayEl;
   if (!svg || !system) return;
   if (!system.showHarnesses) {
-    svg.toggleAttribute("hidden", true);
+    if (!svg.hidden) svg.toggleAttribute("hidden", true);
     return;
   }
-  buildHarnessOverlay();
+  if (system.harnessOverlayDirty) buildHarnessOverlay();
   const items = system.harnessOverlay.items;
-  svg.toggleAttribute("hidden", !items.length);
-  if (!items.length || !panel) return;
+  if (!items.length) {
+    if (!svg.hidden) svg.toggleAttribute("hidden", true);
+    return;
+  }
+  if (svg.hidden) svg.toggleAttribute("hidden", false);
+  if (!panel) return;
   const rect = canvasRect();
   const overlayKey = `${system.harnessOverlay.signature}|${rect?.width || 0}x${rect?.height || 0}|${panel.matrix.join(",")}`;
   if (overlayKey === lastHarnessOverlayKey) return;
@@ -2871,9 +2983,34 @@ function updateSystemLabels() {
 // SB2-30a: a frame draws only when something it shows changed: the renderers'
 // version (placements, moves, components and parts loading all bump it), the
 // draw state the per-frame inputs carry, and the camera. Lit nets pulse, at 30 fps (R3).
-const lastSystemRender = { scene: null, key: "", matrix: new Float32Array(16), at: 0, movedAt: 0, interactive: false };
+const lastSystemRender = {
+  scene: null,
+  key: "",
+  sceneVersion: -1,
+  inputsVersion: -1,
+  tubeVersion: -1,
+  width: 0,
+  height: 0,
+  showBoard: true,
+  showComponents: true,
+  isolateNet: false,
+  activeNetId: 0,
+  selectedFeatureId: 0,
+  selectedOccurrence: 0,
+  realisticColors: true,
+  mode: "",
+  showLabels: true,
+  explode: 0,
+  emphasis: false,
+  boardKey: "",
+  selection: null,
+  matrix: new Float32Array(16),
+  at: 0,
+  movedAt: 0,
+  interactive: false,
+};
 
-function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
+function systemFrameNeedsRender(now, emphasis) {
   const matrix = panel.matrix;
   let moved = false;
   for (let index = 0; index < 16; index += 1) {
@@ -2891,58 +3028,74 @@ function systemFrameNeedsRender(now, inputs, emphasis, pingAge) {
   }
   if (lastSystemRender.dragged) moved = true;
   lastSystemRender.dragged = false;
+  const sceneVersion = system.scene.host.sceneVersion;
+  const inputsVersion = system.inputsVersion;
+  const tubeVersion = system.scene.tubeVersion;
+  const sel = selectionKey();
+  const stateChanged = sceneReset
+    || lastSystemRender.key === ""
+    || lastSystemRender.sceneVersion !== sceneVersion
+    || lastSystemRender.inputsVersion !== inputsVersion
+    || lastSystemRender.tubeVersion !== tubeVersion
+    || lastSystemRender.width !== canvas.width
+    || lastSystemRender.height !== canvas.height
+    || lastSystemRender.showBoard !== state.showBoard
+    || lastSystemRender.showComponents !== state.showComponents
+    || lastSystemRender.isolateNet !== state.isolateNet
+    || lastSystemRender.activeNetId !== state.activeNetId
+    || lastSystemRender.selectedFeatureId !== state.selectedFeatureId
+    || lastSystemRender.selectedOccurrence !== state.selectedOccurrence
+    || lastSystemRender.realisticColors !== state.realisticColors
+    || lastSystemRender.mode !== state.mode
+    || lastSystemRender.showLabels !== system.showLabels
+    || lastSystemRender.explode !== system.explode
+    || lastSystemRender.emphasis !== emphasis
+    || lastSystemRender.boardKey !== board.key
+    || lastSystemRender.selection !== sel;
+  const recordState = () => {
+    lastSystemRender.key = "ok";
+    lastSystemRender.sceneVersion = sceneVersion;
+    lastSystemRender.inputsVersion = inputsVersion;
+    lastSystemRender.tubeVersion = tubeVersion;
+    lastSystemRender.width = canvas.width;
+    lastSystemRender.height = canvas.height;
+    lastSystemRender.showBoard = state.showBoard;
+    lastSystemRender.showComponents = state.showComponents;
+    lastSystemRender.isolateNet = state.isolateNet;
+    lastSystemRender.activeNetId = state.activeNetId;
+    lastSystemRender.selectedFeatureId = state.selectedFeatureId;
+    lastSystemRender.selectedOccurrence = state.selectedOccurrence;
+    lastSystemRender.realisticColors = state.realisticColors;
+    lastSystemRender.mode = state.mode;
+    lastSystemRender.showLabels = system.showLabels;
+    lastSystemRender.explode = system.explode;
+    lastSystemRender.emphasis = emphasis;
+    lastSystemRender.boardKey = board.key;
+    lastSystemRender.selection = sel;
+  };
   if (moved) {
     const interactive = !sceneReset && lastSystemRender.at > 0;
     lastSystemRender.matrix.set(matrix);
-    lastSystemRender.key = "";
     lastSystemRender.at = now;
     if (interactive) lastSystemRender.movedAt = now;
     lastSystemRender.interactive = interactive;
-    return true;
+    if (stateChanged) recordState();
+    lastSystemRender.key = "";
+    return { draw: true, inputsDirty: stateChanged };
   }
-  const parts = [
-    canvas.width,
-    canvas.height,
-    state.showBoard,
-    state.showComponents,
-    state.isolateNet,
-    state.activeNetId,
-    state.selectedFeatureId,
-    state.selectedOccurrence,
-    system.showLabels,
-    system.explode,
-    emphasis,
-    copperRealism(),
-    selectionKey(),
-    system.scene.tubeVersion,
-  ];
-  for (const renderer of system.scene.renderers) {
-    const options = inputs.get(renderer);
-    parts.push(
-      renderer.version,
-      renderer.occurrenceCount,
-      renderer.selectedOccurrence,
-      renderer.dimCopper,
-      renderer.standIn ? renderer.boxColor.join(",") : "",
-      options ? [...options.visibleLayers].join(",") : "",
-      options?.showBoard,
-      options?.layerOffsets ? Array.prototype.join.call(options.layerOffsets, ",") : "",
-    );
-  }
-  const key = parts.join("|");
+  const pingAge = system.cachedXray ? highlightPingAge(now, system.cachedLitKey) : null;
   // X-ray pings once and then holds still.
   const animating = pingAge == null ? Boolean(emphasis || state.activeNetId || state.selectedFeatureId) : pingAge < PING_SECONDS;
-  const changed = key !== lastSystemRender.key;
   // R3: with the view still, only the highlight pulse moves; a slow sine needs no more than 30 fps.
   const pulse = animating && now - lastSystemRender.at >= PULSE_FRAME_MS;
   const settleDue = lastSystemRender.interactive && now - lastSystemRender.movedAt >= INTERACTIVE_SETTLE_MS;
-  const stale = settleDue || changed || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
-  if (!stale) return false;
+  const stale = settleDue || stateChanged || pulse || now - lastSystemRender.at > IDLE_REFRESH_MS;
+  if (!stale) return { draw: false, inputsDirty: false };
   const keepInteractive = lastSystemRender.interactive && !settleDue && state.dragging;
   lastSystemRender.interactive = keepInteractive;
-  lastSystemRender.key = key;
+  recordState();
   lastSystemRender.at = now;
-  return true;
+  return { draw: true, inputsDirty: stateChanged };
 }
 
 
@@ -3130,7 +3283,7 @@ function applyComponentProbeVisibility() {
 
 /** Whether any net is lit: on this board, or a system net on any board. */
 function anyEmphasis() {
-  return emphasizedNetIds().size > 0 || Boolean(system?.emphasisSets.length);
+  return Boolean(board.highlightedNetIds.size || state.activeNetId || system?.emphasisSets.length);
 }
 
 /** Net ids drawn emphasised: the active (inspected) net plus the highlight set. */
@@ -3411,8 +3564,9 @@ async function loadBom(token = activeViewerToken) {
 }
 
 async function fetchJson(url, b = board) {
-  if (b.assetCache) return b.assetCache.fetchJson(String(url));
-  const response = await fetch(url, { cache: "default" });
+  const signal = b?.abort?.signal;
+  if (b.assetCache) return b.assetCache.fetchJson(String(url), { signal });
+  const response = await fetch(url, { cache: "default", signal });
   if (!response.ok) throw new Error(`Failed to load ${url}: ${response.status}`);
   return response.json();
 }
@@ -3647,24 +3801,30 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
   let decoded;
   try {
     const url = new URL(path, location.href).toString();
+    const signal = b.abort?.signal;
     const decode = async () => {
+      const fetchSignal = system ? system.abort?.signal : signal;
       const bytes = (prefetchedBytes ? await prefetchedBytes : null)
-        || (await (assetFetcher(b) ? assetFetcher(b)(url) : fetch(url, { cache: "no-store" }).then((res) => {
+        || (await (assetFetcher(b, fetchSignal) ? assetFetcher(b, fetchSignal)(url) : fetch(url, { cache: "no-store", signal: fetchSignal }).then((res) => {
           if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
           return res.arrayBuffer();
         })));
-      if (!viewerSessionActive(token)) return null;
+      if (!viewerSessionActive(token) || fetchSignal?.aborted) return null;
       return decodeComponentGlbBytes(bytes, {
         componentFeatures: b.scene.componentFeatures,
         zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
       });
     };
     decoded = await (system ? decodeForCopies(url, b, decode) : decode());
-    if (!decoded) {
+    if (!decoded || signal?.aborted) {
       b.scene.componentTier = "idle";
       return;
     }
   } catch (error) {
+    if (b.abort?.signal?.aborted || system?.abort?.signal?.aborted) {
+      b.scene.componentTier = "idle";
+      return;
+    }
     if (viewerSessionActive(token)) {
       const retry = noteComponentFailure(b.scene.componentFailures, performance.now());
       b.scene.componentFailures = retry.failures;
@@ -3673,7 +3833,7 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
     }
     throw error;
   }
-  if (!viewerSessionActive(token)) return;
+  if (!viewerSessionActive(token) || b.abort?.signal?.aborted) return;
   if (!b.renderer) {
     b.scene.componentTier = "idle";
     return;
@@ -3725,8 +3885,8 @@ async function loadComponents(token = activeViewerToken, b = board, prefetchedBy
 }
 
 // Bundle assets through the browser cache when this bundle is final (SB2-26).
-function assetFetcher(b = board) {
-  return b.assetCache ? (url) => b.assetCache.fetchBytes(url) : undefined;
+function assetFetcher(b = board, signal = b?.abort?.signal) {
+  return b.assetCache ? (url) => b.assetCache.fetchBytes(url, { signal }) : undefined;
 }
 
 /**
@@ -3746,33 +3906,103 @@ function evictComponentTier(b, now, force = false) {
   return true;
 }
 
+/** Unload a board's GPU analytic slices and renderer to recover GPU budget; reloads from cache on demand. */
+function unloadSystemBoard(b, now) {
+  if (!system || !b?.renderer || b.loadState !== "loaded") return false;
+  b.evictedGpuBytes = b.renderer.gpuMemoryBytes();
+  b.evictedAt = now;
+  b.abort?.abort();
+  releaseAnalytic(b);
+  system.scene.removeAsset(b.key);
+  b.renderer = null;
+  b.scene.componentEntries = [];
+  b.scene.componentTier = "idle";
+  b.loadState = "evicted";
+  if (board === b) unfocusBoard();
+  return true;
+}
+
+/** Projected radius in CSS pixels of `b`'s largest visible occurrence, or 0 when hidden/off-screen. */
+function boardScreenPx(b, planes, lod) {
+  if (!b?.renderer?.occurrenceCount || !lod) return 0;
+  const localBounds = b.scene.runtimeBounds;
+  if (!localBounds) return 0;
+  const matrices = b.renderer.occurrenceMatrices || [];
+  let best = 0;
+  for (let i = 0; i < matrices.length; i += 1) {
+    const box = transformBounds(matrices[i], localBounds);
+    if (!box || (planes && boxOutside(planes, box))) continue;
+    const radius = boundsRadius(box);
+    let px;
+    if (lod.orthographic) {
+      px = radius * lod.pixelScale;
+    } else {
+      const cx = (box[0] + box[3]) * 0.5 - lod.eye[0];
+      const cy = (box[1] + box[4]) * 0.5 - lod.eye[1];
+      const cz = (box[2] + box[5]) * 0.5 - lod.eye[2];
+      const dist = Math.hypot(cx, cy, cz);
+      px = radius * lod.pixelScale / Math.max(0.001, dist);
+    }
+    if (px > best) best = px;
+  }
+  return best;
+}
+
 function manageSystemTiers(now) {
   if (!system) return;
+  if (now - (system.tiersCheckedAt || 0) < 250) return;
+  system.tiersCheckedAt = now;
   const boards = systemBoards();
-  if (!boards.length) return;
-  let totalGpu = system.scene.gpuMemoryBytes();
   const budget = state.gpuBudgetBytes;
+  let totalGpu = system.scene.gpuMemoryBytes();
+  const planes = panel?.matrix ? frustumPlanes(panel.matrix) : null;
+  const lod = panel?.lod || null;
+  const thresholds = system.scene.lodThresholds || LOD_THRESHOLDS;
+  const smallSystem = system.boards.size <= SMALL_SYSTEM_BOARDS;
+
+  let inFlightComponents = 0;
+  const candidates = [];
   for (const b of boards) {
-    if (!b.renderer || now - (b.tiersCheckedAt || 0) < 250) continue;
-    b.tiersCheckedAt = now;
+    if (!b.renderer) continue;
+    const px = boardScreenPx(b, planes, lod);
+    b.lastProjectedPx = px;
+    if (px > 0 && b.renderer.occurrenceCount > 0) b.lastVisibleAt = now;
     const counts = b.renderer.cullCounts;
-    const prefetch = counts.board + counts.body > 0
-      && componentPrefetchFits(totalGpu, budget, b.scene.componentTier === "idle" ? b.scene.componentEvictedBytes : 0);
-    const wanted = (b.renderer.identityOnly && !b.deferComponents) || (!b.renderer.identityOnly && (counts.full > 0 || prefetch));
-    if (counts.full > 0 || (prefetch && totalGpu < budget)) b.scene.componentsWantedAt = now;
+    const isFull = counts.full > 0 || px >= thresholds.fullPx * 0.85;
+    const isApproaching = !isFull && (counts.board > 0 || px >= thresholds.boardPx * 0.65);
+    const smallWanted = smallSystem && b.renderer.occurrenceCount > 0;
+    if (isFull || ((isApproaching || smallWanted) && totalGpu < budget)) {
+      b.scene.componentsWantedAt = now;
+    }
     if (
       b.scene.componentTier === "failed"
       && componentRetryDue(now, b.scene.componentFailures, b.scene.componentRetryAt)
     ) {
       b.scene.componentTier = "idle";
     }
-    if (wanted && b.scene.componentTier === "idle" && b.semanticGeometry.assets?.components_glb) {
-      void loadComponents(activeViewerToken, b)
-        .catch((error) => console.warn("Failed to load components", error));
+    if (b.scene.componentTier === "loading") inFlightComponents += 1;
+    if (b.scene.componentTier === "idle" && b.semanticGeometry.assets?.components_glb) {
+      if (isFull) candidates.push({ b, priority: 2, px });
+      else if (isApproaching || smallWanted) candidates.push({ b, priority: 1, px });
     }
     b.gpuBytes = b.renderer.gpuMemoryBytes();
   }
-  totalGpu = system.scene.gpuMemoryBytes();
+
+  // Load components for nearest / largest-on-screen boards first within GPU budget.
+  if (candidates.length && inFlightComponents < MAX_CONCURRENT_COMPONENT_LOADS) {
+    candidates.sort((a, c) => (c.priority - a.priority) || (c.px - a.px));
+    let projectedGpu = totalGpu;
+    for (const { b, priority } of candidates) {
+      if (inFlightComponents >= MAX_CONCURRENT_COMPONENT_LOADS) break;
+      const estBytes = b.scene.componentEvictedBytes || 4 * 1024 * 1024;
+      if (priority < 2 && !componentPrefetchFits(projectedGpu, budget, estBytes)) continue;
+      inFlightComponents += 1;
+      projectedGpu += estBytes;
+      void loadComponents(activeViewerToken, b)
+        .catch((error) => console.warn("Failed to load components", error));
+    }
+  }
+
   const detailReclaimThreshold = 450 * 1024 * 1024;
   if (totalGpu > detailReclaimThreshold) {
     for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
@@ -3797,39 +4027,78 @@ function manageSystemTiers(now) {
       }
     }
   }
-  if (totalGpu <= budget) return;
-  // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
-  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
-    if (totalGpu <= budget) break;
-    const analytic = b.analytic?.analytic;
-    if (!analytic || now - (analytic.lastWallUseAt || 0) <= WALL_IDLE_EVICT_MS) continue;
-    if (analytic.evictDetailBuffers?.()) {
-      b.gpuBytes = b.renderer.gpuMemoryBytes();
-      totalGpu = system.scene.gpuMemoryBytes();
+  if (totalGpu > budget) {
+    // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
+      if (totalGpu <= budget) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || now - (analytic.lastWallUseAt || 0) <= WALL_IDLE_EVICT_MS) continue;
+      if (analytic.evictDetailBuffers?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
     }
   }
-  if (totalGpu <= budget) return;
-  // Pass 2: evict idle Tier 1 inner slices on solid unexploded boards (oldest first).
-  for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
-    if (totalGpu <= budget) break;
-    const analytic = b.analytic?.analytic;
-    if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
-    if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
-    if (analytic.evictInnerSlices?.()) {
-      b.gpuBytes = b.renderer.gpuMemoryBytes();
-      totalGpu = system.scene.gpuMemoryBytes();
+  if (totalGpu > budget) {
+    // Pass 2: evict idle Tier 1 inner slices on solid unexploded boards (oldest first).
+    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
+      if (totalGpu <= budget) break;
+      const analytic = b.analytic?.analytic;
+      if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
+      if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
+      if (analytic.evictInnerSlices?.()) {
+        b.gpuBytes = b.renderer.gpuMemoryBytes();
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
     }
   }
-  if (totalGpu <= budget) return;
-  // Pass 3: evict idle component tiers (distant non-full boards first, oldest first).
-  for (const b of [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full) || (a.scene.componentsWantedAt - c.scene.componentsWantedAt))) {
-    if (totalGpu <= budget) break;
-    if (evictComponentTier(b, now)) {
-      const before = totalGpu;
-      b.gpuBytes = b.renderer.gpuMemoryBytes();
-      totalGpu = system.scene.gpuMemoryBytes();
-      // A copy sharing its parts with another frees nothing: keep the most they ever took.
-      b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, before - totalGpu);
+  if (totalGpu > budget) {
+    // Pass 3: evict component tiers — idle first, then forced on non-full / smallest boards if still over budget.
+    const byDistance = [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full)
+      || ((a.lastProjectedPx || 0) - (c.lastProjectedPx || 0))
+      || (a.scene.componentsWantedAt - c.scene.componentsWantedAt));
+    for (const force of [false, true]) {
+      for (const b of byDistance) {
+        if (totalGpu <= budget) break;
+        if (force && b === board && b.renderer.cullCounts.full > 0) continue;
+        if (evictComponentTier(b, now, force)) {
+          const before = totalGpu;
+          b.gpuBytes = b.renderer.gpuMemoryBytes();
+          totalGpu = system.scene.gpuMemoryBytes();
+          // A copy sharing its parts with another frees nothing: keep the most they ever took.
+          b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, before - totalGpu);
+        }
+      }
+    }
+  }
+  if (totalGpu > budget) {
+    // Pass 4: unload whole boards to recover budget — hidden first, then off-screen, then smallest unfocused.
+    const unloadOrder = [...boards].filter((b) => b.renderer && b.loadState === "loaded").sort((a, c) => {
+      const rank = (x) => (x.renderer.occurrenceCount === 0 ? 0 : (x.lastProjectedPx || 0) === 0 ? 1 : x === board ? 3 : 2);
+      return (rank(a) - rank(c))
+        || ((a.lastProjectedPx || 0) - (c.lastProjectedPx || 0))
+        || ((a.lastVisibleAt || 0) - (c.lastVisibleAt || 0));
+    });
+    let unloaded = false;
+    for (const b of unloadOrder) {
+      if (totalGpu <= budget) break;
+      if (unloadSystemBoard(b, now)) {
+        unloaded = true;
+        totalGpu = system.scene.gpuMemoryBytes();
+      }
+    }
+    if (unloaded) placeSystem({ relabel: false });
+  }
+  // Reload evicted boards that are placed and now fit back within budget.
+  if (totalGpu < budget * 0.9 && system.descriptor) {
+    const placedAssetIds = new Set((system.descriptor.occurrences || []).map((o) => o.assetId).filter(Boolean));
+    const toReload = [...system.boards.values()]
+      .filter((b) => b.loadState === "evicted" && placedAssetIds.has(b.key) && assetLoadable(b.asset) && now - (b.evictedAt || 0) > 1000)
+      .sort((a, c) => (c.lastProjectedPx || 0) - (a.lastProjectedPx || 0));
+    for (const b of toReload) {
+      if (totalGpu + (b.evictedGpuBytes || 0) >= budget * 0.9) continue;
+      totalGpu += b.evictedGpuBytes || 0;
+      void loadSystemBoard(b, activeViewerToken);
     }
   }
 }
@@ -5008,6 +5277,7 @@ function boardShown(b = board) {
 
 /** A board's inner copper is in, and with it the layers its nets use: what asked for them can go on. */
 function innerCopperArrived(b) {
+  if (system) touchLoweredLru(b);
   if (state.isolateNet) applyNetIsolationLayers();
   const asked = b.netLayersFor;
   b.netLayersFor = null;
