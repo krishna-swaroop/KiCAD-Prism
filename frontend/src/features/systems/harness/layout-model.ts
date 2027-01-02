@@ -111,14 +111,12 @@ export function fitLayout(derived: ViewHarness, own: DocumentHarness): ViewHarne
   });
   const nodes = (own.nodes ?? []).map((n): ViewNode => {
     const prev = nodeById.get(n.id);
-    return prev ? { ...prev, ...n } : { ...n, designator: n.id.toUpperCase(), assembly: 0 };
+    // What the author cleared is gone from `own` but still in the view.
+    return { ...n, designator: n.id.toUpperCase(), assembly: prev?.assembly ?? 0 };
   });
   const bundles = (own.bundles ?? []).map((b): ViewBundle => {
     const prev = bundleById.get(b.id);
-    const carried = wiresByBundle.get(b.id) ?? [];
-    return prev
-      ? { ...prev, ...b, wires: carried }
-      : { ...b, designator: b.id.toUpperCase(), wires: carried, diameterMm: null, minBendMm: null, run: null };
+    return { ...b, designator: b.id.toUpperCase(), wires: wiresByBundle.get(b.id) ?? [], diameterMm: prev?.diameterMm ?? null, minBendMm: prev?.minBendMm ?? null, run: prev?.run ?? null };
   });
   return { ...derived, nodes, bundles, wires };
 }

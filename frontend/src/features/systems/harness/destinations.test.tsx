@@ -36,6 +36,20 @@ it("narrows by every word typed, an exact code before a longer one", () => {
   expect(filtered(options, "radio c2").map((o) => o.value)).toEqual(["a"]);
 });
 
+it("opens at what is chosen, and stays put under the pointer", () => {
+  const seen: string[] = [];
+  const was = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function scrolled(this: Element) { seen.push(this.textContent ?? ""); };
+  const options = Array.from({ length: 200 }, (_, i) => ({ value: `v${i}`, code: `P${i}`, label: "" }));
+  render(<PickList label="Pin" options={options} value="v150" onPick={() => {}} onClose={() => {}}><div /></PickList>);
+  expect(seen.at(-1)).toBe("P150");
+  fireEvent.pointerMove(screen.getAllByRole("option")[9]);
+  expect(seen.at(-1)).toBe("P150");
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+  expect(seen.at(-1)).toBe("P10");
+  Element.prototype.scrollIntoView = was;
+});
+
 it("picks from the narrowed list, never what was typed", () => {
   const onPick = vi.fn();
   render(<PickList label="Pin" options={pinOptions(H, { at: "c1", cavity: "1" }, "c2")} onPick={onPick} onClose={() => {}}><div /></PickList>);

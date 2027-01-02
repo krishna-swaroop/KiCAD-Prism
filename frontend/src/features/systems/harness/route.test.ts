@@ -129,3 +129,13 @@ it("knows which pins of a harness its links still want joined, and makes just th
   expect(batched.refused).toEqual([]);
   expect(preview(sharedDoc, batched.ops).harnesses![0].wires!.map((w) => w.shared ?? false)).toEqual([false, true]);
 });
+
+it("makes no wire that the ones before it already make up for", () => {
+  const pair = (a: string, b: string): LinkPin => ({ a, b, net: "GND" });
+  const own = new Map([["l1", [pair("1", "1"), pair("2", "2")]], ["l4", [pair("1", "2"), pair("2", "1")]]]);
+  const both = preview({}, [...BOARDS, link("l1", "a", "b"), link("l4", "a", "b"), { op: "add-harness", id: "h1", name: "H", links: ["l1", "l4"] }]);
+  const wanted = ["l1", "l4"].flatMap((id) => ["1", "2"].map((pin) => ({ link: id, pin })));
+  const made = wireEach(both, own, wanted, "h1");
+  expect(made.refused).toEqual([]);
+  expect(preview(both, made.ops).harnesses![0].wires).toHaveLength(3);
+});

@@ -8,6 +8,7 @@ import { board, steady, shifted, type Board } from "./formboard";
 import { harnessTab } from "./harness-bar";
 import { atScale } from "./harness-view";
 import { planned, type Plan } from "./layout-edit";
+import { fitLayout } from "./layout-model";
 
 const shared = JSON.parse(readFileSync("../backend/tests/fixtures/formboard.json", "utf8")) as { harness: ViewHarness; layout: SystemDocument["layout"] };
 const h = { ...shared.harness, wires: [], cables: [], proposed: [] } as unknown as ViewHarness;
@@ -24,6 +25,16 @@ const after = (plan: Plan): Board => {
 };
 const spot = (b: Board, id: string) => b.places.find((p) => p.id === id)!;
 const angle = (p: { x: number; y: number }, q: { x: number; y: number }) => (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI;
+
+it("previews a layout without what an edit has cleared", () => {
+  const own = document.harnesses![0];
+  const [first, ...rest] = own.bundles!;
+  const old = { ...h, bundles: h.bundles.map((b) => ({ ...b, lengthMm: 120, estimated: true })) } as ViewHarness;
+  const { lengthMm: _, ...cleared } = { ...first, estimated: undefined };
+  const next = fitLayout(old, { ...own, bundles: [cleared, ...rest] });
+  expect([next.bundles[0].id, next.bundles[0].lengthMm, next.bundles[0].estimated]).toEqual([first.id, undefined, undefined]);
+  expect(next.bundles[1].lengthMm).toBe(rest[0].lengthMm);
+});
 
 describe("editing to scale", () => {
   it("puts a branch where it was clicked and moves nothing else", () => {

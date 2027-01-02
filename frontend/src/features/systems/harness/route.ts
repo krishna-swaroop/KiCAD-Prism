@@ -503,7 +503,9 @@ export function wirePinOps(document: SystemDocument, pins: LinkPins, list: reado
     legsByLink.set(id, entries);
   }
   const { claims, taken } = harnessClaims(document, pins, touched);
-  const doneKeys = new Set<string>();
+  // A wire asked for here can join what a later one would.
+  const up = new Map<string, string>();
+  const root = (h: DocumentHarness, place: string) => { let at = `${h.id}/${joinsOf(h)(place)}`; while (up.has(at)) at = up.get(at)!; return at; };
   for (const { link: id, pin } of list) {
     for (const { leg, h, ea, eb, pinMap } of legsByLink.get(id) ?? []) {
       const p = pinMap.get(pin);
@@ -513,15 +515,15 @@ export function wirePinOps(document: SystemDocument, pins: LinkPins, list: reado
       const bPin = s.to === undefined ? p.b : seatOf(document, s.to, s.link, p.a);
       if (!aPin || !bPin) continue;
       const [pa, pb] = [`${ea.id}/${aPin}`, `${eb.id}/${bPin}`];
-      const pairKey = `${h.id} ${pa} ${pb}`;
-      if (doneKeys.has(pairKey) || joinsOf(h)(pa) === joinsOf(h)(pb)) continue;
+      const [ra, rb] = [root(h, pa), root(h, pb)];
+      if (ra === rb) continue;
       const [x, y] = [`${h.id}/${pa}`, `${h.id}/${pb}`];
       const blocked = [x, y].find((k) => taken.has(k) && (claims.get(k) ?? 0) < 2);
       if (blocked) { refused.push(`${blocked.split("/").slice(1).join("-").toUpperCase()} has ${designator(taken.get(blocked)!)}`); continue; }
       let out = wanted.get(h.id);
       if (!out) wanted.set(h.id, (out = []));
       out.push({ a: { at: ea.id, cavity: aPin }, b: { at: eb.id, cavity: bPin }, ...(taken.has(x) || taken.has(y) ? { shared: true } : {}) });
-      doneKeys.add(pairKey);
+      up.set(ra, rb);
       if (!taken.has(x)) taken.set(x, "new");
       if (!taken.has(y)) taken.set(y, "new");
     }

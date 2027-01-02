@@ -79,18 +79,20 @@ it("finds the part by its whole number, and only the last one chosen counts", as
   expect(onApply.mock.calls.map(([ops]) => ops[0].set)).toEqual([{ part: "PIGTAIL" }]);
 });
 
-it("drops a pending pinout lookup when the panel unmounts", async () => {
-  const onApply = vi.fn();
-  const { unmount } = render(<BoughtPart harness={harness([])} item={{ end: end() }} pinout={undefined} canEdit onApply={onApply} />);
+it("saves a part typed for one thing when another is clicked before the catalog answers", async () => {
+  const [onApply, onOther] = [vi.fn(), vi.fn()];
+  const { rerender, unmount } = render(<BoughtPart harness={harness([])} item={{ end: end() }} pinout={undefined} canEdit onApply={onApply} />);
   let finish = () => {};
   vi.mocked(client.listComponents).mockImplementationOnce(() => new Promise((done) => { finish = () => done({ items: [] } as never); }));
   const field = screen.getByRole("textbox", { name: "Part" });
   fireEvent.change(field, { target: { value: "LATE" } });
   fireEvent.blur(field);
+  rerender(<BoughtPart harness={harness([])} item={{ end: end({ id: "c9" }) }} pinout={undefined} canEdit onApply={onOther} />);
   unmount();
   finish();
-  await new Promise((done) => setTimeout(done, 20));
-  expect(onApply).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(onApply).toHaveBeenCalledTimes(1));
+  expect(onApply.mock.calls[0][0][0]).toMatchObject({ ids: [end().id], set: { part: "LATE" } });
+  expect(onOther).not.toHaveBeenCalled();
 });
 
 it("lists the wires nothing is joined to", () => {

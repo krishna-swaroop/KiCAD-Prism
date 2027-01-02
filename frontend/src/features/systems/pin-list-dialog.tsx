@@ -1,5 +1,5 @@
 /** The pins of a bought-in unit: pasted from a spreadsheet, read from a CSV file, copied from another unit or typed. */
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ban, FileUp, Plus, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,9 +22,12 @@ const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
 const listed = (all: string[]) => (all.length > 6 ? `${all.slice(0, 6).join(", ")} +${all.length - 6}` : all.join(", "));
 const connectorSignature = (all: TypedConnector[]) => all.map((c) => c.name).sort().join("/");
 
+/** The unit as it is being written. Only an open list reads it, so the rows are not drawn again for it. */
+const Draft = createContext<TypedConnector[]>([]);
+
 /** What a pin is joined to inside the unit; a click picks another pin of it. */
-function JoinedPick({ connectors, joined, at, disabled, onPick }: {
-  connectors: TypedConnector[]; joined: readonly PinAt[]; at: PinAt; disabled: boolean; onPick: (to: PinAt | null) => void;
+function JoinedPick({ joined, at, disabled, onPick }: {
+  joined: readonly PinAt[]; at: PinAt; disabled: boolean; onPick: (to: PinAt | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const says = (p: PinAt) => (p.conn === at.conn ? p.number : `${p.conn}.${p.number}`);
@@ -36,18 +39,25 @@ function JoinedPick({ connectors, joined, at, disabled, onPick }: {
     </Button>
   );
   if (!open) return button;
+  return <JoinedList joined={joined} at={at} onClose={() => setOpen(false)} onPick={(to) => { setOpen(false); onPick(to); }}>{button}</JoinedList>;
+}
+
+function JoinedList({ joined, at, children, onClose, onPick }: {
+  joined: readonly PinAt[]; at: PinAt; children: ReactNode; onClose: () => void; onPick: (to: PinAt | null) => void;
+}) {
+  const connectors = useContext(Draft);
   const taken = new Set(joined.map((p) => `${p.conn}/${p.number}`));
   const options = connectors.flatMap((c) => pinsOf(c).filter((p) => p.number.trim() && !p.noConnect && !(c.name === at.conn && p.number === at.number) && !taken.has(`${c.name}/${p.number}`))
     .map((p) => ({ value: `${c.name}/${p.number}`, code: p.number, label: p.name ?? "", group: c.name })));
   return (
-    <PickList modal label={`Joined to pin ${at.number}`} options={options} clear={joined.length ? "Not joined" : undefined} onClose={() => setOpen(false)}
-      onClear={() => { setOpen(false); onPick(null); }}
-      onPick={(key) => { setOpen(false); const cut = key.indexOf("/"); onPick({ conn: key.slice(0, cut), number: key.slice(cut + 1) }); }}>{button}</PickList>
+    <PickList modal label={`Joined to pin ${at.number}`} options={options} clear={joined.length ? "Not joined" : undefined} onClose={onClose}
+      onClear={() => onPick(null)}
+      onPick={(key) => { const cut = key.indexOf("/"); onPick({ conn: key.slice(0, cut), number: key.slice(cut + 1) }); }}>{children}</PickList>
   );
 }
 
-const PinRow = memo(function PinRow({ index, pin, conn, joined, canEdit, sole, connectors, onPatch, onJoin, onRemove }: {
-  index: number; pin: TypedPin; conn: string; joined: readonly PinAt[]; canEdit: boolean; sole: boolean; connectors: TypedConnector[];
+const PinRow = memo(function PinRow({ index, pin, conn, joined, canEdit, sole, onPatch, onJoin, onRemove }: {
+  index: number; pin: TypedPin; conn: string; joined: readonly PinAt[]; canEdit: boolean; sole: boolean;
   onPatch: (index: number, patch: Partial<TypedPin>) => void;
   onJoin: (at: PinAt, to: PinAt | null) => void;
   onRemove: (index: number) => void;
@@ -56,7 +66,7 @@ const PinRow = memo(function PinRow({ index, pin, conn, joined, canEdit, sole, c
     <tr className="border-t">
       <td className="px-1"><Input className="h-7 border-transparent bg-transparent font-mono shadow-none dark:bg-transparent" readOnly={!canEdit} aria-label={`Number of pin ${index + 1}`} maxLength={MAX_NUMBER} value={pin.number} onChange={(event) => onPatch(index, { number: event.target.value })} /></td>
       <td className="px-1"><Input className="h-7 border-transparent bg-transparent shadow-none dark:bg-transparent" readOnly={!canEdit} aria-label={`Name of pin ${pin.number}`} maxLength={MAX_NAME} value={pin.name ?? ""} onChange={(event) => onPatch(index, { name: event.target.value })} /></td>
-      <td><JoinedPick connectors={connectors} joined={joined} at={{ conn, number: pin.number }} disabled={!canEdit || !pin.number.trim() || Boolean(pin.noConnect)} onPick={(to) => onJoin({ conn, number: pin.number }, to)} /></td>
+      <td><JoinedPick joined={joined} at={{ conn, number: pin.number }} disabled={!canEdit || !pin.number.trim() || Boolean(pin.noConnect)} onPick={(to) => onJoin({ conn, number: pin.number }, to)} /></td>
       <td className="whitespace-nowrap">
         <Button size="icon-xs" variant="ghost" title="Do not connect" disabled={!canEdit} aria-label={`Do not connect pin ${pin.number}`} aria-pressed={Boolean(pin.noConnect)}
           className={pin.noConnect ? "text-warning-text" : "text-muted-foreground/50"} onClick={() => onPatch(index, { noConnect: pin.noConnect ? undefined : true })}><Ban /></Button>
@@ -242,10 +252,10 @@ export function PinListDialog({ id, document, start, canEdit = true, onOpenChang
                 <tr><th className="w-24 px-3 py-1.5 font-medium">Pin</th><th className="px-3 py-1.5 font-medium">Name</th><th className="w-32 px-2 py-1.5 font-medium">Joined to</th><th className="w-16" /></tr>
               </thead>
               <tbody>
-                {pins.map((pin, i) => (
+                <Draft.Provider value={draft}>{pins.map((pin, i) => (
                   <PinRow key={i} index={i} pin={pin} conn={current!} joined={joinedPerPin[i]} canEdit={canEdit} sole={pins.length === 1}
-                    connectors={draft} onPatch={patchPin} onJoin={joinPin} onRemove={removePin} />
-                ))}
+                    onPatch={patchPin} onJoin={joinPin} onRemove={removePin} />
+                ))}</Draft.Provider>
               </tbody>
             </table>
             {canEdit ? <Button size="xs" variant="ghost" className="m-1" onClick={() => { let n = pins.length + 1; while (pins.some((p) => p.number === String(n))) n += 1; put([...pins, { number: String(n) }]); }}><Plus /> Pin</Button> : null}

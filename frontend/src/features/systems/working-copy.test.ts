@@ -481,6 +481,26 @@ describe("F2 working-copy regression tests", () => {
     expect(copy.snapshot().record!.document.occurrences![1].name).toBe("From Poll");
   });
 
+  it("ignores a poll held back while saving when it is older than where the save ended", async () => {
+    const { at, api, other, copy } = server();
+    other([{ op: "rename-occurrence", id: "b", name: "X" }]);
+    const late = record(at.document, at.version);
+    other([{ op: "rename-occurrence", id: "b", name: "Y" }]);
+    copy.apply([{ op: "rename-occurrence", id: "a", name: "Mine" }]);
+    copy.load(late);
+    await settled(copy);
+    expect(api.read).toHaveBeenCalled();
+    expect(copy.snapshot().record!.document.occurrences!.map((o) => o.name)).toEqual(["Mine", "Y"]);
+    expect(copy.snapshot().canUndo).toBe(true);
+  });
+
+  it("shows no mate for a suggestion whose connector its key does not spell out", () => {
+    const made = preview(START, [{ op: "accept-suggestions", keys: ["sug:a/J_1~b/J1", "sug:a/J2~b/J2"], ids: ["m1", "m2"] }]);
+    expect(made.connections!.filter((c) => c.kind === "mate").map((c) => c.id)).toEqual(["m2"]);
+    const stored = { ...START, connections: [{ id: "m1", kind: "mate", a: { occ: "a", conn: "J 1" }, b: { occ: "b", conn: "J1" } }] } as unknown as SystemDocument;
+    expect(rebase([[{ op: "accept-suggestions", keys: ["sug:a/J_1~b/J1"], ids: ["m1"] }]], stored)).toEqual([[]]);
+  });
+
   it("rebases conflicting ids created by accept-subport-suggestion and accept-suggestions", () => {
     const stored = {
       ...START,

@@ -36,3 +36,9 @@ it("indexes exact, prefix, and net findings identically to the predicate matcher
   rerender(<Issues findings={findings} match={{ exact: ["u1/J1"] }} nets={new Set(["net:u1#+5V0"])} skip={["conn.warn"]} />);
   expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Voltage clash"]);
 });
+
+it("shows the problems of several things in the order they are listed, whichever is selected first", () => {
+  const findings = [finding("a.one", "w2", "First", ["h1/w2"]), finding("a.two", "w1", "Second", ["h1/w1"]), finding("a.three", "w1", "Third", ["h1/w1"])];
+  render(<Issues findings={findings} match={{ exact: ["h1/w1", "h1/w2"] }} />);
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["First", "Second", "Third"]);
+});

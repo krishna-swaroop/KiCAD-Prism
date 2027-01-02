@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -6,11 +6,14 @@ import { cn } from "@/lib/utils";
 
 import { filtered, type Option } from "./destinations";
 
-const PickRow = memo(function PickRow({ id, index, option, active, selected, onHover, onChoose }: {
-  id: string; index: number; option: Option; active: boolean; selected: boolean; onHover: (index: number) => void; onChoose: (value: string) => void;
+const PickRow = memo(function PickRow({ id, index, option, active, selected, byKey, onHover, onChoose }: {
+  id: string; index: number; option: Option; active: boolean; selected: boolean; /** The pointer is not what made it active. */ byKey: RefObject<boolean>; onHover: (index: number) => void; onChoose: (value: string) => void;
 }) {
+  const row = useRef<HTMLDivElement>(null);
+  // The group's heading stays in sight above its first row.
+  useEffect(() => { if (active && byKey.current) ((index ? null : row.current?.previousElementSibling) ?? row.current)?.scrollIntoView?.({ block: "nearest" }); }, [active, byKey, index]);
   return (
-    <div id={id} role="option" aria-selected={selected}
+    <div ref={row} id={id} role="option" aria-selected={selected}
       className={cn("flex h-7 cursor-pointer items-center gap-2 rounded-sm px-2", active && "bg-accent", option.held && "text-muted-foreground")}
       onPointerMove={() => onHover(index)} onClick={() => onChoose(option.value)}>
       <span className={cn("shrink-0 font-mono", selected && "font-semibold")}>{option.code}</span>
@@ -38,11 +41,6 @@ export function PickList({ label, options, value, clear, modal, children, onPick
     setAt((cur) => (cur === index ? cur : index));
   }, []);
   const onChoose = useCallback((picked: string) => onPick(picked, false), [onPick]);
-  useEffect(() => {
-    if (!byKey.current || active < 0) return;
-    const element = document.getElementById(`${list}-${active}`);
-    ((active ? null : element?.previousElementSibling) ?? element)?.scrollIntoView?.({ block: "nearest" });
-  }, [list, active, text]);
   return (
     <Popover open modal={modal} onOpenChange={(open) => { if (!open) onClose(); }}>
       <PopoverAnchor asChild>{children}</PopoverAnchor>
@@ -58,7 +56,7 @@ export function PickList({ label, options, value, clear, modal, children, onPick
           {shown.map((o, i) => (
             <Fragment key={o.value}>
               {o.group && o.group !== shown[i - 1]?.group ? <div role="presentation" className="sticky top-0 bg-popover px-2 pb-0.5 pt-1.5 font-semibold">{o.group}</div> : null}
-              <PickRow id={`${list}-${i}`} index={i} option={o} active={i === active} selected={o.value === value} onHover={onHover} onChoose={onChoose} />
+              <PickRow id={`${list}-${i}`} index={i} option={o} active={i === active} selected={o.value === value} byKey={byKey} onHover={onHover} onChoose={onChoose} />
             </Fragment>
           ))}
           {shown.length ? null : <div className="px-2 py-1.5 text-muted-foreground">No match</div>}

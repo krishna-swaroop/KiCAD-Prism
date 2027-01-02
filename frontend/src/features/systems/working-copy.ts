@@ -467,6 +467,9 @@ export function undoOps(document: SystemDocument, changes: Change[]): Op[] | nul
 
 const SUGGESTION_KEY = /^sug:([^/~]+)\/([^~]+)~([^/~]+)\/(.+)$/;
 
+/** A connector's name as a key has it. */
+const inKey = (conn: string) => conn.trim().replace(/\s+/g, "_");
+
 function suggestionEnds(key: string): { a: { occ: string; conn: string }; b: { occ: string; conn: string } } | null {
   const m = SUGGESTION_KEY.exec(key);
   return m ? { a: { occ: m[1], conn: m[2] }, b: { occ: m[3], conn: m[4] } } : null;
@@ -594,7 +597,8 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
           const added: Record<string, unknown>[] = [];
           for (let i = 0; i < given.keys.length; i += 1) {
             const ends = suggestionEnds(String(given.keys[i]));
-            if (!ends) continue;
+            // A key has `_` where a name has a space, so which connector it is only the engine knows.
+            if (!ends || [ends.a, ends.b].some((e) => e.conn.includes("_"))) continue;
             const connId = ids[i] ?? nextId("m", used!);
             used?.add(connId);
             added.push({ id: connId, kind: "mate", a: ends.a, b: ends.b });
@@ -650,8 +654,9 @@ export function rebase(edits: Op[][], document: SystemDocument, /** Filled with 
         const id = String(ids[i]);
         const ends = keys[i] ? suggestionEnds(String(keys[i])) : null;
         const stored = connById.get(id);
+        const is = (e: { occ: string; conn: string }, k: { occ: string; conn: string }) => e.occ === k.occ && inKey(e.conn) === k.conn;
         const already = Boolean(stored && ends && stored.kind === "mate"
-          && ((same(stored.a, ends.a) && same(stored.b, ends.b)) || (same(stored.a, ends.b) && same(stored.b, ends.a))));
+          && ((is(stored.a, ends.a) && is(stored.b, ends.b)) || (is(stored.a, ends.b) && is(stored.b, ends.a))));
         if (!already) allStored = false;
         if (taken.has(id) && !already) {
           const free = nextId(id.replace(/\d+$/, ""), used);
@@ -688,6 +693,9 @@ function touched({ before, after }: Change): string[] | null {
 }
 
 const blank = (v: unknown) => v === undefined || v === null || v === false || (typeof v === "object" && !Object.keys(v).length);
+/** How many edits the system had: its etag ends in that. */
+const editOf = (record: Pick<SystemRecord, "etag">) => Number(/(\d+)"?$/.exec(record.etag)?.[1] ?? 0);
+
 const keyOf = (c: Pick<Change, "list" | "id">) => `${c.list}\u0000${c.id}`;
 
 /** What `ops`, sent on top of `before` and never answered, changed if `now` has all of it; else null. */
@@ -762,7 +770,6 @@ const RETRY_MS = 5000;
 export class WorkingCopy {
   private server: SystemRecord | null = null;
   private contentEtag: string | null = null;
-  private seenEtags = new Set<string>();
   private lastPublishedServer: SystemRecord | null = null;
   private lastPublishedPendingKey = "";
   private lastPublishedRecord: SystemRecord | null = null;
@@ -790,15 +797,14 @@ export class WorkingCopy {
 
   snapshot = () => this.state;
 
-  /** A fresh read. Deferred while an edit is on its way; ignores a stale poll echoing a superseded etag. */
+  /** A fresh read. Deferred while an edit is on its way; one read before what is here now is ignored. */
   load(record: SystemRecord) {
     // An export changes the record but not the document's etag.
     if (this.busy) { this.deferred = record; return; }
-    if (this.server && record.etag !== this.server.etag && this.seenEtags.has(record.etag)) return;
+    if (this.server && editOf(record) < editOf(this.server)) return;
     if (this.server && same(this.server, record)) return;
     const shared = this.server ? { ...record, document: reuseUnchanged(this.server.document, record.document) } : record;
     if (this.server && this.server.etag !== shared.etag) {
-      this.seenEtags.add(this.server.etag);
       const changed = changesBetween(this.server.document, shared.document);
       if (changed.some((c) => c.list !== "layout")) this.contentEtag = shared.etag;
       this.moveOnto(shared, changed);
@@ -978,7 +984,6 @@ export class WorkingCopy {
       const document = ops.length ? reuseUnchanged(server.document, rawDoc) : rawDoc;
       const changes = changesBetween(server.document, document);
       if (rest.etag !== server.etag) {
-        this.seenEtags.add(server.etag);
         if (changes.some((c) => c.list !== "layout")) this.contentEtag = rest.etag;
       }
       this.server = { ...rest, document };
@@ -992,7 +997,6 @@ export class WorkingCopy {
           const freshRaw = await this.api.read(this.id);
           const fresh = { ...freshRaw, document: reuseUnchanged(server.document, freshRaw.document) };
           const changed = changesBetween(server.document, fresh.document);
-          this.seenEtags.add(server.etag);
           if (changed.some((c) => c.list !== "layout")) this.contentEtag = fresh.etag;
           this.moveOnto(fresh, changed);
           this.publish();

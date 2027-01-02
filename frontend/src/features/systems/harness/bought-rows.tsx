@@ -11,19 +11,24 @@ import { WireSwatch } from "./wire-table";
 const swatch = ({ color, stripe }: PinoutWire) => ({ color: color ?? undefined, stripe: stripe ?? undefined });
 export const colourText = ({ color, stripe }: PinoutWire) => [color, stripe].filter(Boolean).join("/");
 
+const idOf = (item: { end: ViewEnd } | { cable: ViewCable }) => ("end" in item ? item.end : item.cable).id;
+
 /** Its part, and the wires in it. */
 export function BoughtPart({ harness, item, pinout, canEdit, onApply }: { harness: ViewHarness; item: { end: ViewEnd } | { cable: ViewCable }; pinout: Pinout | undefined; canEdit: boolean; onApply: (ops: Op[]) => void }) {
-  const { id: itemId, part } = "end" in item ? item.end : item.cable;
+  const { part } = "end" in item ? item.end : item.cable;
   // The catalog takes a moment to answer. By then the harness may have changed, or another part been chosen.
   const now = useRef({ harness, item, onApply, choice: 0 });
   useEffect(() => { Object.assign(now.current, { harness, item, onApply }); });
-  // Cancel any pending lookup if this panel unmounts or moves to another item/harness.
-  useEffect(() => () => { now.current.choice += 1; }, [harness.id, itemId]);
   const choose = async (mpn: string | null) => {
     const choice = now.current.choice += 1;
+    const chosen = { harness, item, onApply };
     const pinout = mpn ? await findPinout(mpn).catch(() => null) : null;
     if (choice !== now.current.choice) return;
-    now.current.onApply(boughtOps(now.current.harness, now.current.item, mpn, pinout));
+    // Clicking something else saves what was typed: it is for what was shown then.
+    const { current } = now;
+    const still = current.harness.id === harness.id && idOf(current.item) === idOf(item);
+    const on = still ? current : chosen;
+    on.onApply(boughtOps(on.harness, on.item, mpn, pinout));
   };
   return (
     <>

@@ -207,9 +207,7 @@ export function Issues({ findings, about, match, nets, skip = EMPTY_SKIP }: {
       }
     }
     if (!found.size) return [];
-    const list = skipSet ? [...found].filter((f) => !skipSet.has(f.code)) : [...found];
-    if (list.length > 1) list.sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
-    return list;
+    return idx.relevant.filter((f) => found.has(f) && !skipSet?.has(f.code));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [findings, about, exactKey, prefix, nets, skip]);
   if (!own.length) return null;
