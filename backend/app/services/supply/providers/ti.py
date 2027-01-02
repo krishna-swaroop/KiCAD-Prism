@@ -25,6 +25,8 @@ Checked against the live service on 1 Jan 2027.
 * ``packageType`` holds the part, pins, package and TI's package code: ``LM358D_8_SOIC_D``.
 * ``limit`` is the most TI sells in one order, often 10 with hundreds in stock. The prices hold only up to it
   (``price_up_to``), so a larger order is not priced here. A limit of the whole stock says nothing the stock does not.
+* Limits, as TI's "Response codes and rate limits" page gives them for ``/v2/store/products/``: 20 a second, 600 a minute,
+  100,000 a day. The default budget is a tenth of that; 3,257 calls in one day went through on 1 Jan 2027.
 * ``currency``: prices come in the currency asked for (INR included), or in USD when TI does not know it.
 """
 
@@ -60,7 +62,7 @@ API_URL = "https://transact.ti.com/v2/store/products"
 TOKEN_URL = "https://transact.ti.com/v1/oauth/accesstoken"
 ALLOWED_HOSTS = ("transact.ti.com",)
 TOKEN_MARGIN_SECONDS = 60
-# Conservative pacing below TI's spike arrest; each gap is jittered around this (see pacing.py).
+# Well below TI's 20 a second and 600 a minute; each gap is jittered around this (see pacing.py).
 PACE_SECONDS = 0.5
 # OpenAPI sizeParameter accepts 1..100 (default 20).
 MAX_MATCHES = 20
@@ -391,7 +393,7 @@ SPEC = ProviderSpec(
         CredentialField("client_secret", "Client secret"),
     ),
     factory=lambda config: TiProvider(config),
-    default_daily_budget=1000,
+    default_daily_budget=10_000,
     search_reads_offers=True,
     standard_packaging=True,
 )

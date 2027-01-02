@@ -49,12 +49,12 @@ developer portal.
 | --- | --- | --- |
 | **TME** | **Token**, **Application secret** | A storefront per country, and prices follow it. |
 | **Mouser** | **Search API key** | No storefront. About 1,000 calls a day. |
-| **DigiKey** | **Client ID**, **Client secret** | A storefront per country site. One part per call, so large lists are slow. 1,000 calls a day; change notices have their own 50 a day and need an administrator to sign in (see below). |
-| **Farnell / Newark / element14** | **API key** | The storefront is the regional site, so choose it carefully: `il.farnell.com` is Israel, `it.farnell.com` is Italy. For a store outside the UK, the euro zone, the US, Canada and India, set the currency, or offers show no price. |
+| **DigiKey** | **Client ID**, **Client secret** | A storefront per country site. One part per call, so large lists are slow. Its day begins at 00:00 UTC. 1,000 calls a day; change notices have their own 50 a day and need an administrator to sign in (see below). |
+| **Farnell / Newark / element14** | **API key** | The storefront is the regional site, so choose it carefully: `il.farnell.com` is Israel, `it.farnell.com` is Italy. For a store outside the UK, the euro zone, the US, Canada and India, set the currency, or offers show no price. Each key has its own daily limit, shown in your element14 account: set **Daily call budget** to it. |
 | **Avnet** | **Client ID**, **Client secret**, **Scope**, **Subscription key** | From the Avnet API portal, once Avnet approves your subscription. Avnet answers by part number only, with one price for the quantity it names (one piece, or its minimum order), so Prism can't price a larger order from it. |
 | **Arrow** | **Login**, **API key**, **Address of this server** | The Pricing & Availability API. The address is the public IP Arrow sees Prism's calls coming from. The storefront picks which regions to keep (ALL keeps every region). Prices stay in each region's currency and Prism converts them. Reads 100 parts a call. |
-| **Samtec** | **Bearer token**, **Client app name** | Samtec parts only, sold by Samtec itself. Samtec issues the token on request (`apionboarding@samtec.com`). The app name is yours to choose, 3 to 100 characters. Prices come in USD, EUR, GBP or CNY; with any other currency Prism asks for USD and converts. |
-| **TI Store** | **Client ID**, **Client secret** | The TI Store Inventory and Pricing API v2 (`transact.ti.com`), available to approved myTI company accounts. One Texas Instruments part per call; set **Currency** to the currency you want prices in (such as `USD`, `EUR` or `INR`). TI limits how many it sells in one order of some parts, often 10; Prism gives no TI price above that. |
+| **Samtec** | **Bearer token**, **Client app name** | Samtec parts only, sold by Samtec itself. Samtec issues the token on request (`apionboarding@samtec.com`). The app name is yours to choose, 3 to 100 characters. Prices come in USD, EUR, GBP or CNY; with any other currency Prism asks for USD and converts. Samtec publishes no daily limit; the budget starts at 10,000. |
+| **TI Store** | **Client ID**, **Client secret** | The TI Store Inventory and Pricing API v2 (`transact.ti.com`), available to approved myTI company accounts. One Texas Instruments part per call; set **Currency** to the currency you want prices in (such as `USD`, `EUR` or `INR`). TI limits how many it sells in one order of some parts, often 10; Prism gives no TI price above that. TI allows 100,000 calls a day; the budget starts at 10,000. |
 | **LCSC** | None | Offers come from a file you upload (see below). Prism makes no calls. |
 | **JLCPCB (assembly)** | None | From an uploaded file or the jlcparts catalogue, read only for projects built at JLCPCB. Its stock is for JLCPCB's own assembly and never counts in a total. |
 | **CSV import** | None | From an uploaded file, for air-gapped installs and distributors without an API. |
@@ -148,7 +148,7 @@ to rest. The card shows **Resting until** a time, and the **Last call** row says
 
 | What the distributor did | What Prism does |
 | --- | --- |
-| Rate-limited the call, or answered `403` because its call quota is used up | Rests until the time the distributor gives, or 15 minutes if it gives none (at most 24 hours), and slows its calls for a day (**Pacing** on the card). |
+| Rate-limited the call, or answered `403` because its call quota is used up | Rests until the time the distributor gives, 15 minutes if it gives none, or an hour when it says the day's calls are used up (at most 24 hours), and slows its calls for a day (**Pacing** on the card). |
 | Answered with a web page or a challenge instead of data | Rests 12 hours and slows its calls for a day. |
 | Rejected the credentials | Pauses the connector (**Paused**) until you replace the credentials and **Resume** it. |
 | Failed in any other way | Rests 5 minutes, doubling with each failure in a row up to 6 hours, plus up to half again at random. |

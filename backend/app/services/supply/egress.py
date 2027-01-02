@@ -27,6 +27,10 @@ class EgressDenied(ValueError):
     """The URL may not be fetched. The message is safe to log."""
 
 
+class Unresolved(EgressDenied):
+    """The name has no address right now: a name service that does not answer, not a rule of this server."""
+
+
 @dataclass(frozen=True, slots=True)
 class ValidatedTarget:
     url: str
@@ -40,7 +44,7 @@ def system_resolver(host: str) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
-        raise EgressDenied(f"cannot resolve {host}") from exc
+        raise Unresolved(f"cannot resolve {host}") from exc
     return sorted({info[4][0] for info in infos})
 
 
@@ -140,7 +144,7 @@ def validate_url(
         return ValidatedTarget(url=url.strip(), host=host, addresses=(), port=port)
     addresses = resolve(host)
     if not addresses:
-        raise EgressDenied(f"cannot resolve {host}")
+        raise Unresolved(f"cannot resolve {host}")
     for address in addresses:
         if not (_is_public(address) or (private_ok and _is_private_network(address))):
             raise EgressDenied(f"{host} resolves to a non-public address")

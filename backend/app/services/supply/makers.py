@@ -65,6 +65,10 @@ SUCCESSORS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Cooper Bussmann", ("Eaton", "Bussmann")),
     ("TE Connectivity", ("Littelfuse",)),  # its circuit protection
     ("IXYS", ("Littelfuse",)),
+    ("Laird", ("Ezurio", "Laird Connectivity")),
+    ("FCI", ("Amphenol Communications Solutions", "Amphenol ICC", "Amphenol FCI")),
+    ("Aavid Thermalloy", ("Boyd", "Boyd Corp")),
+    ("KEMET", ("Yageo",)),
     ("Epcos", ("TDK",)),
     ("acam", ("ScioSense",)),
     ("Nidec Copal", ("Nidec Components",)),

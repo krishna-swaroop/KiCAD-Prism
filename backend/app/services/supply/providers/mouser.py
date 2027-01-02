@@ -11,6 +11,8 @@ api.mouser.com/api/docs/V1 (the page at /api/docs/ui/index renders it).
   One call serves both discovery and polling.
 * Errors come back as HTTP 200 with an ``Errors`` list. An error about the API key
   is treated as rejected credentials; any other is a provider error.
+* Past the day's calls the answer is HTTP 403 with ``TooManyRequests`` ("Maximum calls per day exceeded."): a quota,
+  not a rejected key (``http_client``).
 
 The answer is display text: stock as "1,234 In Stock", prices as currency
 strings, lead time as "84 Days". ``text_values`` reads them. Prices are in the
@@ -37,6 +39,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
+from app.services.supply.http_client import daily_text, quota_text
 from app.services.supply.identity import keep_family, match_key
 from app.services.supply.models import Alternate, Incoming, Offer, PartData, PartMatch, PriceBreak
 from app.services.supply.providers.base import (
@@ -50,6 +53,7 @@ from app.services.supply.providers.base import (
     ProviderConfig,
     ProviderError,
     ProviderSpec,
+    RateLimited,
 )
 from app.services.supply.providers import normalise
 from app.services.supply.providers.http import HttpProvider
@@ -190,6 +194,8 @@ def _raise_for_errors(errors: Sequence[Any]) -> None:
         if not isinstance(error, dict):
             continue
         about = " ".join(str(error.get(field) or "") for field in ("PropertyName", "Code", "Message")).lower()
+        if quota_text(about.encode()):
+            raise RateLimited("Mouser refused the call over its quota", daily=daily_text(about.encode()))
         if "api key" in about or "apikey" in about or "unauthorized" in about:
             raise AuthError("Mouser rejected the API key")
         raise ProviderError(f"Mouser reported an error ({str(error.get('Code') or 'unknown')[:40]})")

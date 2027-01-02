@@ -36,6 +36,7 @@ from app.services.supply.providers.base import (
     ProviderError,
     RequestRefused,
     SupplyProvider,
+    Unavailable,
     calls_made,
 )
 from app.services.supply.store import SupplyStore, supply_store
@@ -51,6 +52,9 @@ STOPPED_UNSUPPORTED = "unsupported"
 STOPPED_BUDGET = "budget"
 
 
+# A search one number can spoil: the service refuses it, or fails on it every time (HTTP 500) while it answers for the rest.
+SPOILED = (RequestRefused, Unavailable)
+
 # The calls one refused group may be split with. Halving 50 numbers reaches a lone one within 12, so every try gets further.
 MAX_SPLIT_CALLS = 24
 
@@ -61,10 +65,15 @@ def _lookup_many(provider: BatchSearch, numbers: list[str]) -> tuple[dict[str, l
 
     try:
         return dict(provider.lookup_mpns(numbers)), set()
-    except RequestRefused:
+    except SPOILED as exc:
+        failed = exc
         _still_answers(provider)
     if len(numbers) == 1:
-        return {}, set()
+        try:
+            # A failure can be a passing one, so a lone number is asked for once more before it has no answer.
+            return dict(provider.lookup_mpns(numbers)) if isinstance(failed, Unavailable) else {}, set()
+        except SPOILED:
+            return {}, set()
     found: dict[str, list[PartMatch]] = {}
     half = len(numbers) // 2
     waiting = [numbers[half:], numbers[:half]]
@@ -75,7 +84,7 @@ def _lookup_many(provider: BatchSearch, numbers: list[str]) -> tuple[dict[str, l
         try:
             for key, matches in provider.lookup_mpns(group).items():
                 found[key] = found.get(key) or matches
-        except RequestRefused:
+        except SPOILED:
             if len(group) > 1:
                 half = len(group) // 2
                 waiting += [group[half:], group[:half]]
@@ -369,8 +378,14 @@ class Discoverer:
 
         if not batched:
             try:
-                return {group[0]: service.discover(group[0], connector_id, spend=spend)}
-            except RequestRefused:
+                try:
+                    return {group[0]: service.discover(group[0], connector_id, spend=spend)}
+                except Unavailable:
+                    # Down, or failing on this one number? A passing failure is asked again; a number it always fails on is done
+                    # with, or it would stay first in line and rest the connector for good.
+                    connector_check.ask_sample(provider)
+                    return {group[0]: service.discover(group[0], connector_id, spend=spend)}
+            except SPOILED:
                 connector_check.ask_sample(provider)
                 with self._store.connection() as conn:
                     part = parts.get_part(conn, group[0])

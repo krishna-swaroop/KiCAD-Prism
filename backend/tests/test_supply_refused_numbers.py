@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.services.supply.identity import match_key  # noqa: E402
 from app.services.supply.models import PartMatch  # noqa: E402
-from app.services.supply.providers.base import ProviderSpec, RequestRefused  # noqa: E402
+from app.services.supply.providers.base import ProviderSpec, RequestRefused, Unavailable  # noqa: E402
 
 POSTGRES_URL = os.environ.get("PRISM_DATABASE_URL", "").strip()
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc)
@@ -175,6 +175,36 @@ class RefusedNumberTests(unittest.TestCase):
         self.assertEqual((stopped, found), (None, {BAD: 0, "AFTER": 1}))
         self.assertEqual(connector["spent"], provider.calls)
         self.assertEqual(self.search(OneByOne(down=True), ["Y1"], key="picky_one")[:2], ("error", {}))
+
+    def test_a_number_the_service_always_fails_on_does_not_rest_it_for_good(self) -> None:
+        class Breaks(Batched):
+            def _answer(self, numbers):
+                try:
+                    return super()._answer(numbers)
+                except RequestRefused:
+                    raise Unavailable("HTTP 500") from None
+
+        for key, provider in (("picky_one", Breaks(BAD)), ("picky", Breaks(BAD))):
+            with self.subTest(key):
+                stopped, found, connector = self.search(provider, [BAD, "AFTER"], key=key)
+                self.assertEqual((stopped, found), (None, {BAD: 0, "AFTER": 1}))
+                self.assertIsNone(connector["cooldown_until"])
+                self.assertEqual(connector["spent"], provider.calls)
+            with self.subTest(key, down=True):
+                stopped, found, connector = self.search(Breaks(down=True), ["Z1", "Z2"], key=key)
+                self.assertEqual((stopped, found, connector["last_error_code"]), ("error", {}, "unavailable"))
+
+    def test_a_passing_failure_does_not_write_a_number_off(self) -> None:
+        class Hiccup(Batched):
+            def _answer(self, numbers):
+                if not self.calls:
+                    self.calls += 1
+                    raise Unavailable("HTTP 503")
+                return super()._answer(numbers)
+
+        for key in ("picky_one", "picky"):
+            with self.subTest(key):
+                self.assertEqual(self.search(Hiccup(), ["ONCE"], key=key)[:2], (None, {"ONCE": 1}))
 
     def test_a_number_a_person_types_does_not_rest_the_distributor(self) -> None:
         from app.services.supply.fill import FillService

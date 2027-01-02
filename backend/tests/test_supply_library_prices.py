@@ -180,7 +180,7 @@ class SearchIsAReadTests(unittest.TestCase):
         from app.services.supply.providers import registry
 
         carrying = {spec.key for spec in registry.list_specs(include_dev=True) if spec.search_reads_offers}
-        self.assertLessEqual({"mouser", "farnell", "ti", "samtec"}, carrying)
+        self.assertLessEqual({"digikey", "mouser", "farnell", "ti", "samtec"}, carrying)
 
 
 if __name__ == "__main__":

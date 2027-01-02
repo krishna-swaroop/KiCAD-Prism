@@ -53,9 +53,11 @@ class AuthError(ProviderError):
 class RateLimited(ProviderError):
     code = "rate_limited"
 
-    def __init__(self, message: str = "", *, retry_after_seconds: int | None = None) -> None:
+    def __init__(self, message: str = "", *, retry_after_seconds: int | None = None, daily: bool = False) -> None:
         super().__init__(message)
         self.retry_after_seconds = retry_after_seconds
+        # The refusal says the day's calls are used up, not that they came too fast.
+        self.daily = daily
 
 
 class Blocked(ProviderError):

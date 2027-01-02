@@ -689,6 +689,18 @@ class PollingTests(unittest.TestCase):
         self.provider_behaviour = None
         self.assertEqual(self.poller().poll_connector(cid).stopped, None)
 
+    def test_a_used_up_day_rests_an_hour_and_says_something_of_the_reset(self) -> None:
+        from app.services.supply.providers.base import RateLimited
+
+        cid = self.connector()
+        self.add_listing(self.watch().part_id, cid, "FAKE-ABC123-CT")
+        self._failing(RateLimited("no more today", daily=True))
+        self.poller().poll_connector(cid)
+        self.assertEqual(self.connectors.get(cid)["paused_reason"], "")
+        self.clock.advance(minutes=59)
+        self.assertEqual(self.poller().poll_connector(cid).stopped, "cooling_down")
+        self.assertEqual([row["kind"] for row in self.rows("SELECT kind FROM supply_limit_marks WHERE connector_id = %s", cid)], ["refused"])
+
     def test_rejected_credentials_pause_the_connector(self) -> None:
         from app.services.supply.providers.base import AuthError
 

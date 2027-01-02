@@ -13,8 +13,7 @@ partner.element14.com/docs/Product_Search_API_REST__Description, and run against
 * ``productURL`` (description version 1.3) comes back null from the live service, so a product link is a search
   on the store for the SKU, which lands on the product page.
 * Search: ``term=manuPartNum:<number>``. Offers: ``term=id:<SKU>``. ``resultsSettings.responseGroup=medium``
-  carries stock, prices, status and RoHS. The description shows several SKUs in one ``id`` term but says
-  nothing about a limit, so one SKU is asked for per call until that is checked against the service.
+  carries stock, prices, status and RoHS, in a search as in a read.
 * The wrapper around a manufacturer-number or SKU answer is not in the description (only the keyword
   search's ``keywordSearchReturn`` is), so the first object holding a ``products`` list is used.
 
@@ -23,7 +22,8 @@ shortest lead time (read as days); ``prices`` is a list of ``from``/``to``/``cos
 is the break and ``cost`` the unit price (inferred from its example); ``translatedMinimumOrderQuality`` is the
 minimum order; ``productStatus`` ``NO_LONGER_MANUFACTURED`` is the manufacturer's end; ``releaseStatusCode``
 6 and 7 (to be discontinued, discontinued) and ``NO_LONGER_STOCKED`` mean Farnell itself is dropping the part.
-No limits are given; one call a second and 1,000 a day are used until they are known. Offers are read ten SKUs
+No limits are given: each key has its own, shown in its element14 account. The default of 1,000 a day is the
+low end; a key with more has taken over 5,700 in a day (2 Jan 2027). Offers are read ten SKUs
 a call (one ``id`` term, SKUs separated by spaces, checked live 2026-10-14); a manufacturer number search takes one
 number, since several in one ``manuPartNum`` term find nothing.
 """
