@@ -52,3 +52,9 @@ it("lists the pins a finding counts once it is opened", () => {
   fireEvent.click(row);
   expect(screen.queryByRole("table")).toBeNull();
 });
+
+it("calls the lowest severity info, not notes, which a harness has its own of", () => {
+  render(<ProblemsPanel canEdit onShow={vi.fn()} onApply={vi.fn()} findings={[{ ...finding("harness.estimated", "B1 is estimated", ["b1"]), severity: "info" }]} />);
+  expect(screen.getByRole("button", { name: /^1 ?info$/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /note/ })).toBeNull();
+});
