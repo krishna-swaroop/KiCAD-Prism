@@ -16,10 +16,10 @@ import { adds, boxOf } from "./select-box";
 import { itemsIn } from "./sheet/box-select";
 import { moveRun, runAt } from "./sheet/shape";
 import {
-  annotationAt, contentBounds, dragSheetGeometry, entryAt, geometryItem, geometryWire, isRough, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
+  annotationAt, dragSheetGeometry, entryAt, geometryItem, geometryWire, isRough, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
 import { buildRuleIndex, connectorOf, refusal } from "./sheet/rules";
-import { HoverMark, SheetSvg } from "./sheet/sheet-svg";
+import { FONT, HoverMark, SheetSvg } from "./sheet/sheet-svg";
 import { SCH } from "./sheet/theme";
 import type { SheetTrace } from "./trace";
 import { useSubportPick } from "./sheet/use-subport-pick";
@@ -132,6 +132,7 @@ export function SystemSheet(props: SystemSheetProps) {
     dragged?.geometry
     ?? (dragged?.base && dragged.movedIds ? dragSheetGeometry(dragged.base, document, view, dragged.movedIds, dragged.settled) : sheetGeometry(document, view))
   ), [document, view, dragged]);
+  const loose = useMemo(() => new Set(freeStretches(stored).map((s) => s.link)), [stored]);
   // On a very large sheet, moved wires are sketched until the pointer rests.
   const sketched = isRough(geometry);
   useEffect(() => {
@@ -143,10 +144,10 @@ export function SystemSheet(props: SystemSheetProps) {
   // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
   const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);
   const frameKey = `${props.fitRequest}:${loaded}`;
-  const [frame, setFrame] = useState(() => ({ key: frameKey, bounds: contentBounds(geometry) }));
-  if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: contentBounds(geometry) });
+  const [frame, setFrame] = useState(() => ({ key: frameKey, bounds: geometry.page }));
+  if (frame.key !== frameKey) setFrame({ key: frameKey, bounds: geometry.page });
   const { host, size, camera, zoomBy, world, viewBox, pan, panning } = useSvgViewport(frame.bounds, {
-    fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.92, maxFitZoom: 9, onMenu: (event) => openMenu(event),
+    fitRequest: props.fitRequest * 2 + Number(loaded), minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM, fitPadding: 0.97, maxFitZoom: 9, above: canEdit ? 52 : 0, below: 52, onMenu: (event) => openMenu(event),
     place: `${systemId} sheet`, reveal: { request: props.zoomRequest, at: () => {
       const box = selectionBox(geometry, several.length ? several : [selected]);
       return box && { x: box.x - 16, y: box.y - 16, w: box.w + 32, h: box.h + 32 };
@@ -350,7 +351,7 @@ export function SystemSheet(props: SystemSheetProps) {
         // Where it cannot go, or would push another off its place, it stays at the last place it could.
         const fits = next.wires.every((w) => (w.id === g.id ? w.held : (w.held || !before.get(w.id)?.held) && (!w.blocked || before.get(w.id)?.blocked)));
         if (!fits) continue;
-        setDragged({ to, geometry: next });
+        setDragged({ to, geometry: { ...next, page: geometry.page } });
         return;
       }
     } else if (!g.moved) {
@@ -450,8 +451,8 @@ export function SystemSheet(props: SystemSheetProps) {
 
   return (
     <div ref={host} role="application" aria-label="Sheet" data-testid="system-sheet"
-      className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden outline-none"
-      style={{ background: SCH.background, cursor: panning ? "grabbing" : placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : runCursor ?? "default" }}
+      className="relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden bg-muted outline-none"
+      style={{ cursor: panning ? "grabbing" : placing || tool !== "select" ? "crosshair" : hover && canEdit ? "crosshair" : runCursor ?? "default" }}
       // The second press of a double-click would select text beside the sheet.
       onMouseDown={(event) => { if (event.detail > 1 && !(event.target as Element).closest("[data-overlay]")) event.preventDefault(); }}
       onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => setPointer(null)}
@@ -467,7 +468,7 @@ export function SystemSheet(props: SystemSheetProps) {
         if (carried || (id && geometryItem(geometry, id))) props.onOpen(id!);
       }}>
       <svg width="100%" height="100%" viewBox={viewBox} className="block">
-        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} selected={box && !box.add ? null : selected} several={marked} trace={props.trace}
+        <SheetSvg geometry={geometry} title={props.name} revision={props.revision} loose={loose} selected={box && !box.add ? null : selected} several={marked} trace={props.trace}
           hot={hover ? endKey(hover) : draft ? endKey(draft.from) : null} drawing={drawing} targets={targets}
           picked={pickedProp} />
         {under ? <HoverMark geometry={geometry} id={under} /> : null}
@@ -621,9 +622,9 @@ function NameBox({ label, action, initial, at, size, focus = false, onSubmit, on
 function PlaceGhost({ at, label }: { at: Point; label: string }) {
   return (
     <g pointerEvents="none">
-      <rect x={snap(at.x)} y={snap(at.y)} width={30.48} height={20.32} fill={SCH.componentBody} fillOpacity={0.6} stroke={SCH.componentOutline}
+      <rect x={snap(at.x)} y={snap(at.y)} width={30.48} height={20.32} fill={SCH.componentBody} fillOpacity={0.6} stroke={SCH.outline}
         strokeWidth={0.25} strokeDasharray="1 0.6" />
-      <text x={snap(at.x)} y={snap(at.y) - 0.8} fontSize={1.6} fill={SCH.reference}>{label}</text>
+      <text x={snap(at.x)} y={snap(at.y) - 0.8} fontSize={1.6} fontFamily={FONT} fill={SCH.name}>{label}</text>
     </g>
   );
 }

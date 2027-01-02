@@ -1,0 +1,3 @@
+/* KiCad's stroke lettering (Newstroke, CC0), cut to Latin, Greek and Cyrillic; other scripts fall back to the app's font. */
+@font-face { font-family: "KiCad Stroke"; font-weight: 100 500; font-display: swap; src: url("./kicad-stroke.woff2") format("woff2"); }
+@font-face { font-family: "KiCad Stroke"; font-weight: 600 900; font-display: swap; src: url("./kicad-stroke-bold.woff2") format("woff2"); }

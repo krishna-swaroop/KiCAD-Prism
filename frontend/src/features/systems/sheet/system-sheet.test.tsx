@@ -288,4 +288,25 @@ describe("SystemSheet interactions", () => {
     expect(wirePoints("l1")).toBe(fmt("l1"));
     expect(wirePoints("l2")).toBe(fmt("l2"));
   });
+
+  it("leaves the paper where it is while a wire is dragged", () => {
+    const boards = [board("a", connector("J1", 2)), board("b", connector("J1", 2))];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [{ id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } }],
+      layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const { container } = render(<SystemSheet {...makeSheetProps(document, view)} />);
+    const host = screen.getByTestId("system-sheet");
+    const [vx, vy, vw, vh] = container.querySelector("svg")!.getAttribute("viewBox")!.split(" ").map(Number);
+    const send = (type: "pointerDown" | "pointerMove", x: number, y: number) => sendPointer(host, type, ((x - vx) / vw) * 800, ((y - vy) / vh) * 600, 0);
+    const paper = () => { const r = container.querySelector('rect[fill="url(#sheet-grid)"]')!; return ["x", "y", "width", "height"].map((k) => r.getAttribute(k)); };
+    const line = () => container.querySelector('g[data-wire="l1"] polyline')!.getAttribute("points");
+    const [paperBefore, lineBefore] = [paper(), line()];
+    send("pointerDown", 60, 2.54);
+    send("pointerMove", 60, -48.26);
+    expect(line()).not.toBe(lineBefore);
+    expect(paper()).toEqual(paperBefore);
+  });
 });

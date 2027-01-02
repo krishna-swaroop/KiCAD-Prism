@@ -7,7 +7,7 @@
  * the mate mark at its middle. Pure: the renderer and the hit tests share it.
  */
 import { patchedLinks } from "../harness/patch";
-import { connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type Via, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
+import { connectionName, connectorKey, readable, snap, type ConnectionEnd, type ConnectionKind, type DocumentSubport, type Face, type SystemDocument, type SystemView, type Via, type ViewConnection, type ViewConnector, type ViewOccurrence } from "../api";
 import { busBox, connectorBus, rowsOf, type Row, type SheetBus, type SheetEntry, type SheetGroup } from "./connectors";
 import { CLEAR, routeAll, type Box } from "./router";
 
@@ -19,6 +19,22 @@ export const PIN_LENGTH = 2.54;
 export const TEXT = 1.27;
 /** Rough advance of one character at `TEXT`: enough to size bodies around their names. */
 const CHAR = 0.8;
+/** A block's name, and a pin's and a wire's. */
+export const NAME = 1.7;
+export const PIN_NAME = 1.4;
+
+/** How wide each letter of KiCad's stroke font is, in thousandths of its size. */
+const ADVANCE = new Map(([
+  [244, "`"], [305, "!',.:;Iij"], [335, "l"], [366, "^ft"], [396, "r"], [427, "()[]{}\\"], [457, "~"], [488, " \"*JT_vy"], [518, "Lksxz"],
+  [549, "?AFVYce"], [579, "Eabdghnopqu"], [610, "$0123456789SXZ|"], [640, "#BCDGKPR"], [670, "/HNOQUw"], [731, "%MW"], [792, "&+-<=>"], [823, "@"], [853, "m"],
+] as const).flatMap(([width, letters]) => [...letters].map((c) => [c, width] as const)));
+
+/** How wide `text` is on the sheet; the bold letters are set a little closer. */
+export function textWidth(text: string, size: number, bold = true): number {
+  let sum = 0;
+  for (const c of text) sum += ADVANCE.get(c) ?? (c > "\u2e7f" ? 1100 : 670);
+  return (sum / 1000) * size * (bold ? 0.9375 : 1);
+}
 
 export type Side = "left" | "right";
 
@@ -44,6 +60,8 @@ export interface SheetPin {
   mount: string | null;
   /** The side of a stack-through connector a mate takes: with a mate on each, it is drawn once for each. */
   face?: Face;
+  /** Something is on it, a mate, a link, a sub-port or an export, or its pins are shown. */
+  used?: boolean;
 }
 
 export interface SheetItem {
@@ -84,6 +102,7 @@ interface SheetGhost {
 
 interface SheetMarker {
   item: string;
+  /** The middle of the triangle. */
   at: Point;
   severity: "error" | "warning";
   /** What is wrong with it, in words. */
@@ -112,8 +131,7 @@ export interface SheetGeometry {
   markers: SheetMarker[];
   /** Connectors something is on that their board has not, or not yet. */
   missing: { occ: string; conn: string; at: Point }[];
-  /** The worksheet: at least A3 landscape, grown to hold everything. */
-  /** The paper: its top left corner goes up and left of the origin with what is drawn there. */
+  /** The paper: it closes round what is drawn. */
   page: Box;
 }
 
@@ -123,49 +141,44 @@ function up(value: number, step = PITCH): number {
   return Math.ceil(value / step - 1e-9) * step;
 }
 
-/** An A3 sheet, and as much more on any side as what is drawn needs. */
-function paper(items: readonly SheetItem[], wires: readonly SheetWire[], branches: SheetGeometry["groups"], buses: SheetGeometry["buses"], hierLabels: SheetGeometry["labels"]): Box {
-  let minX = 0;
-  let minY = 0;
-  let maxX = 0;
-  let maxY = 0;
-  for (const i of items) {
-    const x = i.x + i.w + 25.4;
-    const y = i.y + i.h + 25.4;
-    if (i.x - 12.7 < minX) minX = i.x - 12.7;
-    if (i.y - 12.7 < minY) minY = i.y - 12.7;
+/** From the paper's edge to its frame, and the title block in the frame's corner. */
+export const FRAME = 5;
+export const TITLE = { w: 62, h: 9.4 };
+/** From what is drawn to the paper's edge. */
+const MARGIN = 15.24;
+const LEAST_W = 140;
+/** The paper lies on its side, neither squarer nor longer than this. */
+const RATIO = [1.3, 1.55] as const;
+
+/** A landscape sheet round what is drawn, with room for the title block under it. */
+function paper(items: readonly SheetItem[], wires: readonly { points: Point[] }[], branches: SheetGeometry["groups"], buses: SheetGeometry["buses"], hierLabels: SheetGeometry["labels"]): Box {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity];
+  const add = (x: number, y: number) => {
+    if (x < minX) minX = x;
     if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
     if (y > maxY) maxY = y;
+  };
+  for (const i of items) {
+    add(i.x, i.y - PITCH);
+    add(i.x + Math.max(i.w, textWidth(i.name, NAME)), i.y + i.h + PITCH);
+    for (const p of i.pins) add(p.end.x, p.end.y);
   }
-  for (const w of wires) {
-    for (const p of w.points) {
-      if (p.x - 12.7 < minX) minX = p.x - 12.7;
-      if (p.y - 12.7 < minY) minY = p.y - 12.7;
-      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
-      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
-    }
-  }
-  for (const g of branches) {
-    const x = Math.max(g.tip.x, g.at.x) + 12.7;
-    minX = Math.min(minX, g.tip.x - 12.7, g.at.x - 12.7);
-    if (x > maxX) maxX = x;
-  }
-  for (const b of buses) {
-    for (const e of b.entries) {
-      if (e.outer - 12.7 < minX) minX = e.outer - 12.7;
-      if (e.outer + 12.7 > maxX) maxX = e.outer + 12.7;
-    }
-  }
-  for (const l of hierLabels) {
-    if (l.at.x - l.w - 12.7 < minX && l.side !== "right") minX = l.at.x - l.w - 12.7;
-    if (l.at.x + l.w + 12.7 > maxX) maxX = l.at.x + l.w + 12.7;
-  }
-  const [x, y] = [minX < 0 ? -up(-minX, 10) : 0, minY < 0 ? -up(-minY, 10) : 0];
-  return { x, y, w: Math.max(420, up(maxX, 10)) - x, h: Math.max(297, up(maxY, 10)) - y };
+  for (const w of wires) for (const p of w.points) add(p.x, p.y);
+  for (const g of branches) add(g.tip.x, g.at.y);
+  for (const b of buses) for (const e of b.entries) add(e.outer, e.y);
+  for (const l of hierLabels) add(labelTip(l).x, l.at.y);
+  if (minX === Infinity) [minX, minY, maxX, maxY] = [0, 0, 0, 0];
+  // In steps, so that a small move leaves the paper as it is.
+  const [left, top] = [-up(MARGIN - minX, 5), -up(MARGIN - minY, 5)];
+  const [right, bottom] = [up(maxX + MARGIN, 5), up(maxY + MARGIN + TITLE.h, 5)];
+  const w = Math.max(right - left, LEAST_W, (bottom - top) * RATIO[0]);
+  const h = Math.max(bottom - top, w / RATIO[1]);
+  return { x: left - (w - (right - left)) / 2, y: top - (h - (bottom - top)) / 2, w, h };
 }
 
-/** How far a problem's arrow goes, across and up. */
-const ARROW = 3.2;
+/** Half a problem's triangle, and the room it takes beside a name. */
+const TRIANGLE = 0.9;
 
 /** The line under a block: the part, the board's commit or the package's revision. */
 function valueText(occurrence: ViewOccurrence): string {
@@ -234,14 +247,14 @@ function stackedMates(connections: ViewConnection[], exported: readonly Connecti
 }
 
 /** A connector's row in its block: one, or one for each side of a stacked one. */
-interface PinRow { connector: ViewConnector; name: string; side: Side; face?: Face; /** The second row, with nothing hung under it. */ extra?: boolean }
+interface PinRow { connector: ViewConnector; name: string; side: Side; used: boolean; face?: Face; /** The second row, with nothing hung under it. */ extra?: boolean }
 
-function pinRows(occurrence: ViewOccurrence, side: Map<string, Side>, stacked: Stacked): PinRow[] {
+function pinRows(occurrence: ViewOccurrence, side: Map<string, Side>, stacked: Stacked, used: ReadonlySet<string>): PinRow[] {
   return occurrence.connectors.flatMap((connector): PinRow[] => {
     const { name } = connector;
     const on = stacked.get(connectorKey(occurrence.id, name)) ?? [];
-    if (!on.length) return [{ connector, name, side: side.get(name)! }];
-    return on.map(({ face }, i) => ({ connector, name: `${name} ${face}`, face, side: side.get(`${name}\u0000${face}`)!, ...(i ? { extra: true } : {}) }));
+    if (!on.length) return [{ connector, name, side: side.get(name)!, used: used.has(connectorKey(occurrence.id, name)) }];
+    return on.map(({ face }, i) => ({ connector, name: `${name} ${face}`, face, used: true, side: side.get(`${name}\u0000${face}`)!, ...(i ? { extra: true } : {}) }));
   });
 }
 
@@ -251,10 +264,10 @@ function widthOf(occurrence: ViewOccurrence, rows: PinRow[]): number {
   return up(Math.max(15.24, pins, occurrence.name.length * CHAR * 1.2));
 }
 
-function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, stacked: Stacked, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
+function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, stacked: Stacked, used: ReadonlySet<string>, under: (conn: string, pins: ViewOccurrence["connectors"][number]["pins"]) => number): SheetItem {
   const isSheet = occurrence.kind === "package";
   // The first mate's side is the connector's own row, with what hangs under it; the other side has one more row.
-  const pinned = pinRows(occurrence, given, stacked);
+  const pinned = pinRows(occurrence, given, stacked, used);
   const w = widthOf(occurrence, pinned);
   const left = pinned.filter((r) => r.side === "left");
   const right = pinned.filter((r) => r.side === "right");
@@ -267,14 +280,14 @@ function item(occurrence: ViewOccurrence, at: Point, given: Map<string, Side>, s
   for (const [list, s] of [[left, "left"], [right, "right"]] as const) {
     let row = 0;
     list.forEach((entry) => {
-      const { connector, name, face } = entry;
+      const { connector, name, face, used: taken } = entry;
       row += 1;
       const y = at.y + PITCH * row;
       row += span(entry) - 1;
       const edge = s === "left" ? at.x : at.x + w;
       const stub = isSheet ? 0 : PIN_LENGTH;
       pins.push({
-        occ: occurrence.id, conn: connector.name, side: s, name, ...(face ? { face } : {}), number: String(connector.pinCount),
+        occ: occurrence.id, conn: connector.name, side: s, name, ...(face ? { face } : {}), ...(taken ? { used: true } : {}), number: String(connector.pinCount),
         mount: connector.mount, end: { x: s === "left" ? edge - stub : edge + stub, y },
       });
     });
@@ -298,9 +311,17 @@ function stubOf(pin: Port): Point {
   return { x: pin.end.x + (pin.side === "right" ? PITCH : -PITCH), y: pin.end.y };
 }
 
-/** What a wire's mark and id cover, and with the warning beside it. */
-const MARK: Box = { x: -2, y: -2.3, w: 4, h: 3.2 };
-const MARK_WARNED: Box = { x: -2, y: -4.2, w: 8.8, h: 5.1 };
+/** What a wire's mark and id cover, and with the warning beside it: no taller than the row above it is far. */
+const MARK: Box = { x: -3, y: -2.35, w: 6, h: 3.2 };
+const MARK_WARNED: Box = { x: -3, y: -2.35, w: 8.6, h: 3.2 };
+
+/** A wire's id and its count of pins, above its line: the text, how wide it is and how far up it stands. */
+export function wireText(wire: Pick<SheetWire, "id" | "kind" | "pinCount" | "patched">): { id: string; count: string; idWidth: number; width: number; lift: number } {
+  const id = connectionName(wire.id);
+  const count = wire.kind === "link" && wire.pinCount ? String(wire.pinCount) : "";
+  const idWidth = textWidth(id, PIN_NAME);
+  return { id, count, idWidth, width: idWidth + (count ? 0.7 + textWidth(count, PIN_NAME, false) : 0), lift: wire.kind === "link" && !wire.patched ? 0.85 : 1.2 };
+}
 
 interface MarkSeg {
   wire: number;
@@ -408,7 +429,7 @@ function marksOf(routes: Point[][]): Point[] {
     for (let r = 0; r < runs.length && !at; r += 1) {
       const { from, to, y } = runs[r];
       const x = (from + to) / 2;
-      const reach = Math.max(0, Math.floor(((to - from) / 2 - 2) / GRID));
+      const reach = Math.max(0, Math.floor(((to - from) / 2 - MARK.w / 2) / GRID));
       const count = 2 * reach + 1;
       for (let i = 0; i < count; i += 1) {
         const cx = x + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * GRID;
@@ -477,7 +498,9 @@ function buildItems(document: SystemDocument, view: SystemView | undefined) {
     else subportsOf.set(key, [sp]);
   }
   const rowsByConn = new Map<string, Row[]>();
-  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd, stacked), stacked,
+  const used = new Set([...firstLinkByEnd.keys(), ...subportsOf.keys(), ...(document.exports ?? []).map((e) => connectorKey(e.end.occ, e.end.conn))]);
+  for (const [occ, conns] of openSet) for (const conn of conns) used.add(connectorKey(occ, conn));
+  const items = occurrences.map((o) => item(o, origins.get(o.id)!, sides(o, centres, firstLinkByEnd, stacked), stacked, used,
     (conn, pins) => {
       const key = connectorKey(o.id, conn);
       const subs = subportsOf.get(key);
@@ -501,7 +524,7 @@ function sameItemLayout(a: SheetItem, b: SheetItem): boolean {
   for (let i = 0; i < a.pins.length; i += 1) {
     const pa = a.pins[i], pb = b.pins[i];
     if (pa.side !== pb.side || pa.end.x !== pb.end.x || pa.end.y !== pb.end.y
-      || pa.name !== pb.name || pa.number !== pb.number || pa.mount !== pb.mount || pa.face !== pb.face) return false;
+      || pa.name !== pb.name || pa.number !== pb.number || pa.mount !== pb.mount || pa.face !== pb.face || pa.used !== pb.used) return false;
   }
   return true;
 }
@@ -511,12 +534,17 @@ const geometryMeta = new WeakMap<SheetGeometry, {
   subports: SystemDocument["subports"];
 }>();
 
-/** Beside the mark of a wire, or over it where a block is in the way. */
-function wireMarkerAt({ mark }: SheetWire, items: readonly SheetItem[]): Point {
-  const beside = { x: mark.x + 3.81, y: mark.y - 1.27 };
-  const block = items.find((i) => beside.x + ARROW > i.x && beside.x < i.x + i.w && beside.y > i.y && beside.y - ARROW < i.y + i.h);
-  return block ? { x: Math.min(mark.x, block.x - ARROW), y: beside.y - TEXT } : beside;
+/** After a wire's id, or before it where a block is in the way. */
+function wireMarkerAt(wire: SheetWire, items: readonly SheetItem[]): Point {
+  const { width, lift } = wireText(wire);
+  const away = width / 2 + 0.4 + TRIANGLE;
+  const { x, y } = { x: wire.mark.x + away, y: wire.mark.y - lift - 0.25 };
+  const block = items.some((i) => x + TRIANGLE > i.x && x - TRIANGLE < i.x + i.w && y + TRIANGLE > i.y && y - TRIANGLE < i.y + i.h);
+  return { x: block ? wire.mark.x - away : x, y };
 }
+
+/** After a block's name. */
+const itemMarkerAt = (item: SheetItem): Point => ({ x: item.x + textWidth(item.name, NAME) + 0.7 + TRIANGLE, y: item.y - 1.5 });
 
 function buildMarkers(items: SheetItem[], wires: SheetWire[], findings: SystemView["findings"] | undefined): SheetMarker[] {
   const markerTargets = new Set<string>();
@@ -541,7 +569,7 @@ function buildMarkers(items: SheetItem[], wires: SheetWire[], findings: SystemVi
   for (const i of items) {
     const severity = worst.get(i.id);
     const about = severity ? said.get(i.id) : undefined;
-    if (severity && about) markers.push({ item: i.id, severity, about, at: { x: i.x + i.w, y: i.y } });
+    if (severity && about) markers.push({ item: i.id, severity, about, at: itemMarkerAt(i) });
   }
   for (const wire of wires) {
     const severity = worst.get(wire.id);
@@ -827,7 +855,7 @@ export function dragSheetGeometry(
       if (curItem) {
         if (curItem !== baseItemById.get(m.item)) {
           markersChanged = true;
-          nextMarkers.push({ ...m, at: { x: curItem.x + curItem.w, y: curItem.y } });
+          nextMarkers.push({ ...m, at: itemMarkerAt(curItem) });
         } else nextMarkers.push(m);
         continue;
       }
@@ -848,16 +876,12 @@ export function dragSheetGeometry(
     markers = buildMarkers(items, wires, view?.findings);
   }
 
-  // It only grows while something is dragged, so that the sheet does not move under the pointer.
-  const own = paper(items, wires, branches, buses, hierLabels);
-  const [x, y] = [Math.min(own.x, base.page.x), Math.min(own.y, base.page.y)];
-  const grown = { x, y, w: Math.max(own.x + own.w, base.page.x + base.page.w) - x, h: Math.max(own.y + own.h, base.page.y + base.page.h) - y };
-  const page = grown.x === base.page.x && grown.y === base.page.y && grown.w === base.page.w && grown.h === base.page.h ? base.page : grown;
   const nextMissing = missing.length === 0 && base.missing.length === 0 ? base.missing : missing;
 
   const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing: nextMissing,
-    page,
+    // The paper is cut again on the drop, not under the pointer.
+    page: base.page,
   };
   if (sketched) rough.add(result);
   geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
@@ -953,7 +977,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
   const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
-    page: paper(items, wires, branches, buses, hierLabels),
+    page: paper(items, [...wires, ...ghosts], branches, buses, hierLabels),
   };
   geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
   return result;
@@ -963,6 +987,8 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
 const HIT_CELL = 25.4;
 const HIT_TOL = 1.1;
+/** Round a problem's triangle. */
+const REACH = TRIANGLE + 0.2;
 
 function hitKey(cx: number, cy: number): number {
   return (cx + 0x400000) * 0x1000000 + (cy + 0x400000);
@@ -1053,10 +1079,10 @@ function indexOf(geometry: SheetGeometry): GeometryIndex {
 
   for (let i = 0; i < geometry.markers.length; i += 1) {
     const m = geometry.markers[i];
-    const cx0 = Math.floor((m.at.x - 0.3) / HIT_CELL);
-    const cx1 = Math.floor((m.at.x + 3.2) / HIT_CELL);
-    const cy0 = Math.floor((m.at.y - 3.2) / HIT_CELL);
-    const cy1 = Math.floor((m.at.y + 0.3) / HIT_CELL);
+    const cx0 = Math.floor((m.at.x - REACH) / HIT_CELL);
+    const cx1 = Math.floor((m.at.x + REACH) / HIT_CELL);
+    const cy0 = Math.floor((m.at.y - REACH) / HIT_CELL);
+    const cy1 = Math.floor((m.at.y + REACH) / HIT_CELL);
     for (let cy = cy0; cy <= cy1; cy += 1) {
       for (let cx = cx0; cx <= cx1; cx += 1) {
         const k = hitKey(cx, cy);
@@ -1276,12 +1302,12 @@ export function itemAt(geometry: SheetGeometry, at: Point): string | null {
     }
   }
 
-  // The arrow of a problem stands for what it is about.
+  // The triangle of a problem stands for what it is about.
   const markers = idx.markersByCell.get(cellId);
   if (markers) {
     for (let i = 0; i < markers.length; i += 1) {
       const m = markers[i];
-      if (at.x >= m.at.x - 0.3 && at.x <= m.at.x + 3.2 && at.y >= m.at.y - 3.2 && at.y <= m.at.y + 0.3) return m.item;
+      if (Math.abs(at.x - m.at.x) <= REACH && Math.abs(at.y - m.at.y) <= REACH) return m.item;
     }
   }
 
@@ -1314,23 +1340,4 @@ export function itemAt(geometry: SheetGeometry, at: Point): string | null {
     }
   }
   return bestId;
-}
-
-/** What the sheet holds, with room round it: the frame Fit shows. */
-export function contentBounds(geometry: SheetGeometry): Box {
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  const addX = (x: number) => { if (x < minX) minX = x; if (x > maxX) maxX = x; };
-  const addY = (y: number) => { if (y < minY) minY = y; if (y > maxY) maxY = y; };
-  for (const l of geometry.labels) { addX(l.at.x); addX(l.at.x + (l.side === "right" ? l.w : -l.w)); }
-  for (const i of geometry.items) {
-    addX(i.x); addX(i.x + i.w);
-    addY(i.y - PITCH); addY(i.y + i.h + PITCH);
-    for (const p of i.pins) addX(p.end.x);
-  }
-  for (const b of geometry.buses) for (const e of b.entries) addX(e.outer);
-  for (const g of geometry.groups) addX(g.tip.x);
-  for (const w of geometry.wires) for (const p of w.points) { addX(p.x); addY(p.y); }
-  if (minX === Infinity) return geometry.page;
-  const [x, y] = [minX - 2 * PITCH, minY - PITCH];
-  return { x, y, w: maxX + 2 * PITCH - x, h: maxY + PITCH - y };
 }

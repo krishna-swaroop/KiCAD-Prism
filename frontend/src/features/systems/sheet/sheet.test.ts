@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { dragSheetGeometry, entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, type Point, type Port } from "./geometry";
+import { FRAME, TITLE, dragSheetGeometry, entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, textWidth, wireText, type Point, type Port } from "./geometry";
 import { routeAll, type Box } from "./router";
 import { buildRuleIndex, clearSpot, connectorOf, refusal } from "./rules";
 import { corners, moveRun } from "./shape";
@@ -201,20 +201,48 @@ describe("the paper", () => {
 
   it("holds what is drawn up and left of the origin", () => {
     expect(inside(sheet(around(-60)))).toBe(true);
-    expect(sheet(around(-60)).page.y).toBe(-80);
   });
 
-  it("keeps its height while a block is dragged within it", () => {
+  it("closes round a small drawing, on its side, clear of the title block", () => {
+    const { page, items } = sheet(doc([mate]));
+    expect(page.w).toBeLessThan(200);
+    expect(page.w / page.h).toBeGreaterThan(1.29);
+    expect(page.w / page.h).toBeLessThan(1.56);
+    expect(Math.max(...items.map((i) => i.y + i.h))).toBeLessThan(page.y + page.h - FRAME - TITLE.h);
+  });
+
+  it("stays as it is while a block is dragged, even off it", () => {
     const base = sheet(doc([mate]));
-    const to = { ...doc([mate]), layout: { a: { x: 0, y: 12.7 }, b: { x: 101.6, y: 0 } } } as unknown as SystemDocument;
+    const to = { ...doc([mate]), layout: { a: { x: 0, y: 254 }, b: { x: 101.6, y: 0 } } } as unknown as SystemDocument;
     const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, to);
     expect(dragSheetGeometry(base, to, view, new Set(["a"])).page).toEqual(base.page);
   });
 
-  it("has the arrow of a wire's problem clear of a block beside its mark", () => {
+  it("holds the suggestions too", () => {
+    const document = { ...doc([]), layout: { a: { x: 0, y: 0 }, b: { x: 254, y: 0 } } } as unknown as SystemDocument;
+    const suggestions = [{ key: "sug:1", a: { occ: "b", conn: "J1" }, b: { occ: "a", conn: "J2" }, ambiguous: false }, { key: "sug:2", a: { occ: "b", conn: "J2" }, b: { occ: "a", conn: "J1" }, ambiguous: false }];
+    const { page, ghosts } = sheetGeometry(document, fitView({ occurrences, connections: [], suggestions, subportSuggestions: [], findings: [] } as unknown as SystemView, document));
+    expect(ghosts).toHaveLength(2);
+    expect(ghosts.flatMap((g) => g.points).every((p) => p.x > page.x + 10 && p.x < page.x + page.w - 10 && p.y > page.y + 10 && p.y < page.y + page.h - 10)).toBe(true);
+  });
+
+  it("keeps a mate's name and triangle off the wire one row up", () => {
+    const document = doc([mate]);
+    const { wires: [wire], markers: [marker] } = sheet(document, [{ key: "k", code: "c", severity: "error", message: "m1: no", items: ["m1"], accepted: null }]);
+    const above = wire.mark.y - 2.54 + 0.23;
+    expect(wire.mark.y - wireText(wire).lift - 1.02).toBeGreaterThan(above);
+    expect(marker.at.y - 0.775).toBeGreaterThan(above);
+  });
+
+  it("gives wide letters and scripts their room", () => {
+    expect(textWidth("电源管理控制板", 1)).toBeGreaterThanOrEqual(7);
+    expect(textWidth("WWWW", 1)).toBeGreaterThan(textWidth("aaaa", 1));
+  });
+
+  it("has the triangle of a wire's problem clear of a block beside its mark", () => {
     const document = { ...doc([mate]), layout: { a: { x: 0, y: 0 }, b: { x: 27.94, y: 0 } } } as unknown as SystemDocument;
     const { markers: [marker], items } = sheet(document, [{ key: "k", code: "c", severity: "error", message: "m1: no", items: ["m1"], accepted: null }]);
-    expect(items.some((i) => marker.at.x + 3.2 > i.x && marker.at.x < i.x + i.w && marker.at.y > i.y && marker.at.y - 3.2 < i.y + i.h)).toBe(false);
+    expect(items.some((i) => marker.at.x + 0.75 > i.x && marker.at.x - 0.75 < i.x + i.w && marker.at.y + 0.65 > i.y && marker.at.y - 0.65 < i.y + i.h)).toBe(false);
   });
 });
 
@@ -230,10 +258,10 @@ describe("a connector the board no longer has", () => {
     expect(geometry.missing).toMatchObject([{ occ: "a", conn: "J9" }]);
   });
 
-  it("is what a press on its arrow takes", () => {
+  it("is what a press on its triangle takes", () => {
     const [marker] = geometry.markers;
     expect(marker.about).toEqual(["L2: J9 is missing"]);
-    expect(itemAt(geometry, { x: marker.at.x + 1.5, y: marker.at.y - 1.5 })).toBe("l2");
+    expect(itemAt(geometry, marker.at)).toBe("l2");
   });
 
   it("takes a connector by its name inside the block", () => {
