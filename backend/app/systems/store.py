@@ -64,24 +64,18 @@ def topic(system_id: str) -> str:
     return f"system:{system_id}"
 
 
-def _strip_follow_sql(expr: str) -> str:
-    return (
-        f"CASE WHEN ({expr}) ? 'occurrences' THEN jsonb_set({expr}, '{{occurrences}}', COALESCE(("
-        f" SELECT jsonb_agg(CASE WHEN t.o ->> 'kind' = 'board' AND (t.o -> 'source') ? 'follow'"
-        f" THEN jsonb_set(t.o, '{{source}}', (t.o -> 'source') - 'follow') ELSE t.o END ORDER BY t.ord)"
-        f" FROM jsonb_array_elements(({expr}) -> 'occurrences') WITH ORDINALITY AS t(o, ord)), '[]'::jsonb))"
-        f" ELSE {expr} END"
-    )
-
-
 #: ``document.design`` in SQL.
-_DESIGN_BASE = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in system_document.PRESENTATION) + """]) || COALESCE((
+_DESIGN = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in system_document.PRESENTATION) + """]) || COALESCE((
         SELECT jsonb_build_object('formboard', jsonb_object_agg(
                    l.key, CASE WHEN l.value ? 'lx' THEN jsonb_build_object('lx', l.value -> 'lx', 'ly', l.value -> 'ly')
                                ELSE jsonb_build_object('turn', l.value -> 'turn') END))
-        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb))"""
-_DESIGN = _strip_follow_sql(_DESIGN_BASE)
-_WORKING = _strip_follow_sql("r.working")
+        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb)
+    || CASE WHEN s.document ? 'occurrences' THEN jsonb_build_object('occurrences', COALESCE((
+        SELECT jsonb_agg(CASE WHEN t.o ->> 'kind' = 'board' AND (t.o -> 'source') ? 'follow'
+                              THEN jsonb_set(t.o, '{source}', (t.o -> 'source') - 'follow')
+                              ELSE t.o END ORDER BY t.ord)
+        FROM jsonb_array_elements(s.document -> 'occurrences') WITH ORDINALITY AS t(o, ord)), '[]'::jsonb))
+       ELSE '{}'::jsonb END)"""
 _FROM = """
     FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
     LEFT JOIN LATERAL (
@@ -91,7 +85,7 @@ _FROM = """
 """
 _SUMMARY = f"""
     s.id, s.name, s.folder_id, s.edit, s.created_by, s.created_at, s.updated_by, s.updated_at,
-    r.number, r.label, r.exported_at, (r.number IS NULL OR {_DESIGN} IS DISTINCT FROM {_WORKING}) AS unexported
+    r.number, r.label, r.exported_at, (r.number IS NULL OR {_DESIGN} IS DISTINCT FROM r.working) AS unexported
 """
 _REVISION = "system_id, number, label, contains, exported_by, exported_at"
 

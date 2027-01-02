@@ -674,9 +674,7 @@ class Engine:
             operation["filter"] = wanted
         result = self._ask(operation, gathering.paths)
         view = dict(result["view"])
-        if not gathering.settled:
-            view["status"] = "pending"
-        view["retryAfterSeconds"] = _retry_after(view["status"])
+        view["retryAfterSeconds"] = RETRY_AFTER_SECONDS if (view["status"] == "pending" or not gathering.settled) else None
         if "delta" in result:
             view["delta"] = result["delta"]
         if cache_key is not None and view["status"] == "ready" and gathering.settled:

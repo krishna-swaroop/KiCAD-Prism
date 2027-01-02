@@ -17,6 +17,8 @@ VERSION = 1
 #: not a change to export.
 PRESENTATION = ("layout", "retiredIds", "harnessNumbers", "dismissedSuggestions", "dismissedSubportSuggestions")
 
+#: Ops the engine checks against the boards: they read connectors, their mounts and their reserved pins.
+_READING = ("connect", "set-stack-through", "accept-suggestions", "add-harness", "move-wires")
 #: What an op may set on wires that puts one on a pin, or says why it is there.
 _WIRED = ("a", "b", "note")
 #: Where a harness names a catalog part.
@@ -78,6 +80,18 @@ def _accepts(op: Any) -> bool:
     return isinstance(op, dict) and op.get("op") == "accept-finding" and op.get("fingerprint") is None
 
 
+def _reads(op: Any) -> bool:
+    if not isinstance(op, dict):
+        return False
+    if op.get("op") in _READING or _accepts(op):
+        return True
+    if op.get("list") != "wires":
+        return False
+    changed = op.get("set")
+    return op.get("op") == "add-harness-items" or (
+        op.get("op") == "set-harness-items" and isinstance(changed, dict) and any(key in changed for key in _WIRED))
+
+
 def _readable(op: Any) -> bool:
     if not isinstance(op, dict) or op.get("op") != "add-occurrence" or not isinstance(op.get("id"), str):
         return False
@@ -89,121 +103,17 @@ def _readable(op: Any) -> bool:
     return all(isinstance(source.get(key), int if key == "revision" else str) for key in needed)
 
 
-def _link_id(stretch: Any) -> str | None:
-    if isinstance(stretch, str):
-        return stretch
-    if isinstance(stretch, Mapping) and isinstance(stretch.get("link"), str):
-        return stretch["link"]
-    return None
-
-
 def placed(document: Mapping[str, Any], ops: Iterable[Any]) -> dict[str, Any] | None:
-    """What the engine reads for a batch: only the occurrences the batch's ops inspect,
-    or all occurrences when an op derives the full view (``accept-suggestions`` or
-    ``accept-finding`` without a fingerprint). None when the batch needs nothing read."""
+    """What the engine reads for a batch: the occurrences its connecting ops may name, the document's and each one it
+    adds; and, when it accepts a problem, all the view reads, for the problem to be the one the view tells.
+    None when the batch needs nothing read."""
     batch = list(ops)
-    whole = False
-    accepts = False
-    mate_ops = False
-    harness_ids: set[str] = set()
-    needed_ids: set[str] = set()
-
-    for op in batch:
-        if not isinstance(op, dict):
-            continue
-        name = op.get("op")
-        if name == "accept-suggestions":
-            whole = True
-        elif _accepts(op):
-            whole = True
-            accepts = True
-        elif name == "connect" and op.get("kind") == "mate":
-            mate_ops = True
-            for side in ("a", "b"):
-                end = op.get(side)
-                if isinstance(end, dict) and isinstance(end.get("occ"), str):
-                    needed_ids.add(end["occ"])
-        elif name == "set-stack-through":
-            mate_ops = True
-            items = op.get("items")
-            if isinstance(items, dict):
-                for key in items:
-                    if isinstance(key, str) and "/" in key:
-                        needed_ids.add(key.split("/", 1)[0])
-        elif name == "add-harness":
-            content = op.get("content")
-            if isinstance(content, dict) and content.get("wires") and isinstance(op.get("id"), str):
-                harness_ids.add(op["id"])
-        elif name == "move-wires":
-            if isinstance(op.get("harness"), str):
-                harness_ids.add(op["harness"])
-        elif name == "add-harness-items" and op.get("list") == "wires":
-            if isinstance(op.get("harness"), str):
-                harness_ids.add(op["harness"])
-        elif name == "set-harness-items" and op.get("list") == "wires":
-            changed = op.get("set")
-            if isinstance(changed, dict) and any(key in changed for key in _WIRED) and isinstance(op.get("harness"), str):
-                harness_ids.add(op["harness"])
-
-    if not whole and not mate_ops and not harness_ids:
+    if not any(_reads(op) for op in batch):
         return None
     added = [{"id": op["id"], "kind": op["kind"], "source": op["source"]} for op in batch if _readable(op)]
-    all_occurrences = [*(document.get("occurrences") or []), *added]
-    if whole:
-        return {"occurrences": all_occurrences, "newer": accepts,
-                "harness": harness_parts(document) if accepts else None}
-
-    if mate_ops:
-        for conn in document.get("connections") or []:
-            if conn.get("kind") == "mate":
-                for side in ("a", "b"):
-                    end = conn.get(side)
-                    if isinstance(end, dict) and isinstance(end.get("occ"), str):
-                        needed_ids.add(end["occ"])
-    if harness_ids:
-        link_occs: dict[str, set[str]] = {}
-        for conn in document.get("connections") or []:
-            cid = conn.get("id")
-            if isinstance(cid, str):
-                link_occs[cid] = {
-                    end["occ"] for side in ("a", "b")
-                    for end in [conn.get(side)] if isinstance(end, dict) and isinstance(end.get("occ"), str)
-                }
-        for op in batch:
-            if isinstance(op, dict) and op.get("op") == "connect" and isinstance(op.get("id"), str):
-                link_occs[op["id"]] = {
-                    end["occ"] for side in ("a", "b")
-                    for end in [op.get(side)] if isinstance(end, dict) and isinstance(end.get("occ"), str)
-                }
-        for harness in document.get("harnesses") or []:
-            if harness.get("id") not in harness_ids:
-                continue
-            for end in harness.get("ends") or []:
-                if isinstance(end, dict) and isinstance(end.get("occ"), str):
-                    needed_ids.add(end["occ"])
-            for stretch in harness.get("links") or []:
-                lid = _link_id(stretch)
-                if lid:
-                    needed_ids.update(link_occs.get(lid, ()))
-        for op in batch:
-            if not isinstance(op, dict) or op.get("op") not in ("add-harness", "set-harness"):
-                continue
-            if op.get("id") not in harness_ids:
-                continue
-            links = op.get("links")
-            if isinstance(links, list):
-                for stretch in links:
-                    lid = _link_id(stretch)
-                    if lid:
-                        needed_ids.update(link_occs.get(lid, ()))
-            holder = op.get("content") if op.get("op") == "add-harness" else op
-            if isinstance(holder, dict) and isinstance(holder.get("ends"), list):
-                for end in holder["ends"]:
-                    if isinstance(end, dict) and isinstance(end.get("occ"), str):
-                        needed_ids.add(end["occ"])
-
-    occurrences = [occ for occ in all_occurrences if occ.get("id") in needed_ids]
-    return {"occurrences": occurrences, "newer": False, "harness": None}
+    accepts = any(_accepts(op) for op in batch)
+    return {"occurrences": [*(document.get("occurrences") or []), *added], "newer": accepts,
+            "harness": harness_parts(document) if accepts else None}
 
 
 __all__ = ["PRESENTATION", "SCHEMA", "VERSION", "design", "empty", "harness_parts", "placed"]

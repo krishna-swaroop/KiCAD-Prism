@@ -7,8 +7,7 @@ send the file itself posts it to ``/systems/{id}/models`` or ``/systems/{id}/ass
 
 from __future__ import annotations
 
-import hashlib
-from pathlib import Path
+import tempfile
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -19,7 +18,7 @@ from app.api._blocking import run_import, run_large_read
 from app.core import errors
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer
-from app.services.catalog.staged_uploads import StagedUploadError, StagedUploads
+from app.services.catalog.staged_uploads import StagedUploads
 from app.services.supply import spreadsheet
 from app.systems import assembly as system_assembly, models as system_models
 
@@ -111,43 +110,18 @@ def open_system_upload(system_id: str, body: SystemUploadRequest, request: Reque
 async def write_system_upload(upload_id: str, request: Request, exp: int = Query(), sig: str = Query(max_length=400)):
     """The signature in the URL is its only credential."""
     uploads = _uploads()
-
-    def _prepare() -> tuple[Path, Path, int]:
-        uploads.check(upload_id, expires_at=exp, signature=sig)
-        meta = uploads._meta(upload_id)
-        slot = uploads._slot(upload_id)
-        payload_path = slot / "payload"
-        partial = slot / "payload.partial"
-        if payload_path.exists():
-            raise StagedUploadError("This upload was already written", status_code=409)
-        return payload_path, partial, _max_bytes_for(str(meta["file_name"]))
-
-    payload_path, partial, limit = await run_in_threadpool(_prepare)
-    try:
-        handle = await run_in_threadpool(partial.open, "xb")
-    except FileExistsError:
-        raise StagedUploadError("This upload was already written", status_code=409) from None
-    digest = hashlib.sha256()
-    size = 0
-    try:
+    await run_in_threadpool(uploads.check, upload_id, expires_at=exp, signature=sig)
+    staging = await run_in_threadpool(systems_assembly._assemblies().staging)
+    with tempfile.NamedTemporaryFile(dir=staging) as held:
+        size = 0
         async for chunk in request.stream():
-            if not chunk:
-                continue
             size += len(chunk)
-            if size > limit:
-                raise errors.BadRequest(f"The file is over {limit // 2**20} MiB", status_code=413)
-            digest.update(chunk)
-            await run_in_threadpool(handle.write, chunk)
-        await run_in_threadpool(handle.close)
-        if size == 0:
-            raise StagedUploadError("Upload was empty")
-        await run_in_threadpool(partial.rename, payload_path)
-    except BaseException:
-        if not handle.closed:
-            await run_in_threadpool(handle.close)
-        await run_in_threadpool(partial.unlink, missing_ok=True)
-        raise
-    return {"uploadId": upload_id, "sizeBytes": size, "sha256": digest.hexdigest()}
+            if size > system_assembly.MAX_BYTES:
+                raise errors.BadRequest(f"The file is over {system_assembly.MAX_BYTES // 2**20} MiB", status_code=413)
+            await run_in_threadpool(held.write, chunk)
+        await run_in_threadpool(held.seek, 0)
+        receipt = await run_in_threadpool(uploads.write, upload_id, expires_at=exp, signature=sig, stream=held)
+    return {"uploadId": upload_id, "sizeBytes": receipt["size_bytes"], "sha256": receipt["sha256"]}
 
 
 @router.post("/{system_id}/uploads/{upload_id}/model", response_model=systems.SystemModel, status_code=201,

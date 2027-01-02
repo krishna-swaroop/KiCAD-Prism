@@ -185,12 +185,11 @@ class SystemAssemblyTests(StoreCase):
         self.assertEqual(glb_slot["maxBytes"], system_models.MAX_BYTES["glb"])
         step_slot = client.post(f"{url}/uploads", json={"fileName": "assy.stp"}).json()
         self.assertEqual(step_slot["maxBytes"], systems_assembly.system_assembly.MAX_BYTES)
-        # Enforce the per-kind cap during streaming.
+        # An oversized or unreadable payload is refused on attach and its slot is discarded immediately.
         with patch.dict(system_models.MAX_BYTES, {"glb": 10}):
-            opened = client.post(f"{url}/uploads", json={"fileName": "big.glb"}).json()
-            path = opened["uploadPath"].replace("/api/v1/", "/api/")
-            self.assertEqual(client.put(path, content=b"x" * 11).status_code, 413)
-        # A rejected attach discards the slot immediately so broken payloads do not linger on disk.
+            big_model = self.upload(client, url, "big.glb", b"x" * 11)
+            self.assertEqual(client.post(f"{big_model}/model").status_code, 413)
+            self.assertEqual(client.post(f"{big_model}/model").status_code, 404)
         bad_model = self.upload(client, url, "bad.glb", b"not a glb")
         self.assertEqual(client.post(f"{bad_model}/model").status_code, 422)
         self.assertEqual(client.post(f"{bad_model}/model").status_code, 404)

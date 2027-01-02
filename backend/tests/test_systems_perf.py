@@ -17,7 +17,7 @@ from app.api import systems as systems_api
 from app.services.catalog.part_relations_facade import CatalogPartRelationsFacade
 from app.services.design_bundle import cli as bundle_cli
 from app.services.design_bundle.errors import DesignDataPending
-from app.systems import document as system_document, scene as system_scene
+from app.systems import scene as system_scene
 from app.systems.engine import Engine
 from app.systems.models import SystemModels
 from app.systems.store import SystemStore
@@ -212,19 +212,20 @@ class SystemScalingTests(StoreCase):
         system = self.make(ops=[board("u1", "board_00"), {"op": "add-harness", "id": "h1", "name": "Main", "links": []}])
         client = self.client("designer")
 
-        # While tall parts are pending, GET /view returns 202 with Retry-After and does not cache.
+        # While tall parts are pending, GET /view stays 200 ready with retryAfterSeconds set and does not cache.
         first = client.get(f"/api/systems/{system['id']}/view")
-        self.assertEqual(first.status_code, 202, first.text)
-        self.assertEqual(first.json()["status"], "pending")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["status"], "ready")
         self.assertIsNotNone(first.json()["retryAfterSeconds"])
-        self.assertIn("retry-after", first.headers)
+        self.assertNotIn("retry-after", first.headers)
         self.assertEqual(calls, 1)
 
-        # Once terminal "no 3D model" (None), result [] is cached for full commits.
+        # Once terminal "no 3D model" (None), result [] is cached for full commits and retryAfterSeconds clears.
         pending = False
         second = client.get(f"/api/systems/{system['id']}/view")
         self.assertEqual(second.status_code, 200, second.text)
         self.assertEqual(second.json()["status"], "ready")
+        self.assertIsNone(second.json()["retryAfterSeconds"])
         self.assertEqual(calls, 2)
 
         third = client.get(f"/api/systems/{system['id']}/view")
@@ -278,56 +279,6 @@ class SystemScalingTests(StoreCase):
             after = len(self.worker.operations("view"))
         self.assertEqual((first.status_code, second.status_code), (200, 200))
         self.assertEqual(after - before, 1)
-
-
-class DocumentPlacedNarrowingTests(unittest.TestCase):
-    def _doc_40(self) -> dict:
-        occs = [
-            {"id": f"u{i}", "name": f"B{i}", "kind": "board", "source": {"projectId": f"p{i}", "commit": COMMIT_A}}
-            for i in range(40)
-        ]
-        return {
-            "occurrences": occs,
-            "connections": [
-                {"id": "l1", "kind": "link", "a": {"occ": "u0", "conn": "J1"}, "b": {"occ": "u1", "conn": "J1"}},
-                {"id": "m1", "kind": "mate", "a": {"occ": "u2", "conn": "J1"}, "b": {"occ": "u3", "conn": "J1"}},
-            ],
-            "harnesses": [
-                {"id": "h1", "name": "Main", "links": ["l1"], "ends": [
-                    {"id": "c1", "occ": "u0", "conn": "J1"}, {"id": "c2", "occ": "u1", "conn": "J1"},
-                ], "wires": []},
-            ],
-        }
-
-    def test_placed_narrows_to_only_required_occurrences(self) -> None:
-        doc = self._doc_40()
-        # Link connect and empty add-harness need no board reads at all.
-        self.assertIsNone(system_document.placed(doc, [
-            {"op": "connect", "id": "l2", "kind": "link", "a": {"occ": "u4", "conn": "J1"}, "b": {"occ": "u5", "conn": "J1"}},
-        ]))
-        self.assertIsNone(system_document.placed(doc, [
-            {"op": "add-harness", "id": "h2", "name": "Aux", "links": ["l1"]},
-        ]))
-
-        # Harness wire edit reads only the 2 boards on that harness's ends.
-        wired = system_document.placed(doc, [
-            {"op": "add-harness-items", "harness": "h1", "list": "wires", "items": [{"a": {"at": "c1", "cavity": "1"}, "b": {"at": "c2", "cavity": "1"}}]},
-        ])
-        assert wired is not None
-        self.assertEqual([o["id"] for o in wired["occurrences"]], ["u0", "u1"])
-
-        # Mate connect / set-stack-through reads only occurrences involved in mates.
-        mated = system_document.placed(doc, [
-            {"op": "connect", "id": "m2", "kind": "mate", "a": {"occ": "u4", "conn": "J1"}, "b": {"occ": "u5", "conn": "J1"}},
-        ])
-        assert mated is not None
-        self.assertEqual([o["id"] for o in mated["occurrences"]], ["u2", "u3", "u4", "u5"])
-
-        # accept-suggestions and accept-finding without fingerprint read all 40 occurrences.
-        for op in ({"op": "accept-suggestions", "all": True}, {"op": "accept-finding", "key": "harness.no-gauge:h1", "note": "ok"}):
-            whole = system_document.placed(doc, [op])
-            assert whole is not None
-            self.assertEqual(len(whole["occurrences"]), 40)
 
 
 class SystemWorkerUnitTests(unittest.TestCase):
