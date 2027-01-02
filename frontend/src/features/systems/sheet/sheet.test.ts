@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
 import { fitView } from "../use-system";
-import { entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, type Point, type Port } from "./geometry";
+import { dragSheetGeometry, entryAt, itemAt, nameAt, sheetGeometry, sheetItems, sourceAt, type Point, type Port } from "./geometry";
 import { routeAll, type Box } from "./router";
 import { buildRuleIndex, clearSpot, connectorOf, refusal } from "./rules";
 import { corners, moveRun } from "./shape";
@@ -329,5 +329,92 @@ describe("indexed rules, layout boxes, hit tests, and incremental routing", () =
     const markerA = geometry.markers.find((m) => m.item === "a");
     expect(markerA?.severity).toBe("error");
     expect(markerA?.about).toHaveLength(21);
+  });
+
+  it("keeps unattached wires in place during live drag and matches a cold sheetGeometry on drop", () => {
+    const boards = [
+      board("a", connector("J1"), connector("J2")),
+      board("b", connector("J1"), connector("J2")),
+      board("c", connector("J1"), connector("J2")),
+      board("d", connector("J1"), connector("J2")),
+    ];
+    const baseDoc = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l_ab", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+        { id: "l_bc", kind: "link", a: { occ: "b", conn: "J2" }, b: { occ: "c", conn: "J1" } },
+        { id: "l_cd", kind: "link", a: { occ: "c", conn: "J2" }, b: { occ: "d", conn: "J1" } },
+      ],
+      layout: { a: { x: 0, y: 0 }, b: { x: 76.2, y: 0 }, c: { x: 152.4, y: 0 }, d: { x: 228.6, y: 25.4 } },
+    } as unknown as SystemDocument;
+    const findings = [
+      { key: "fa", code: "c", severity: "warning" as const, message: "on a", items: ["a", "l_ab"], accepted: null },
+      { key: "fd", code: "c", severity: "error" as const, message: "on d", items: ["d", "l_cd"], accepted: null },
+    ];
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings } as unknown as SystemView, baseDoc);
+    const base = sheetGeometry(baseDoc, view);
+
+    // 1. Single-block drag: move `a` by (+12.7, +25.4).
+    const movedOneDoc = { ...baseDoc, layout: { ...baseDoc.layout, a: { x: 12.7, y: 25.4 } } } as unknown as SystemDocument;
+    const dragOne = dragSheetGeometry(base, movedOneDoc, view, new Set(["a"]));
+    expect(dragOne.wires.find((w) => w.id === "l_bc")).toBe(base.wires.find((w) => w.id === "l_bc"));
+    expect(dragOne.wires.find((w) => w.id === "l_cd")).toBe(base.wires.find((w) => w.id === "l_cd"));
+    const draggedAB = dragOne.wires.find((w) => w.id === "l_ab")!;
+    const movedPinA = dragOne.items.find((i) => i.id === "a")!.pins.find((p) => p.conn === "J1")!;
+    const pinB = dragOne.items.find((i) => i.id === "b")!.pins.find((p) => p.conn === "J1")!;
+    expect(draggedAB.points[0]).toEqual(movedPinA.end);
+    expect(draggedAB.points[draggedAB.points.length - 1]).toEqual(pinB.end);
+    for (let i = 1; i < draggedAB.points.length; i += 1) {
+      const p = draggedAB.points[i - 1], q = draggedAB.points[i];
+      expect(p.x === q.x || p.y === q.y).toBe(true);
+    }
+    expect(dragOne.markers.find((m) => m.item === "d")).toBe(base.markers.find((m) => m.item === "d"));
+    expect(dragOne.markers.find((m) => m.item === "l_cd")).toBe(base.markers.find((m) => m.item === "l_cd"));
+    expect(dragOne.markers.find((m) => m.item === "a")?.at).not.toEqual(base.markers.find((m) => m.item === "a")?.at);
+
+    // 2. Multi-block drag: move `a` and `b` together by (+12.7, +12.7).
+    const movedTwoDoc = {
+      ...baseDoc,
+      layout: { ...baseDoc.layout, a: { x: 12.7, y: 12.7 }, b: { x: 88.9, y: 12.7 } },
+    } as unknown as SystemDocument;
+    const dragTwo = dragSheetGeometry(base, movedTwoDoc, view, new Set(["a", "b"]));
+    expect(dragTwo.wires.find((w) => w.id === "l_cd")).toBe(base.wires.find((w) => w.id === "l_cd"));
+    const baseAB = base.wires.find((w) => w.id === "l_ab")!;
+    const shiftedAB = dragTwo.wires.find((w) => w.id === "l_ab")!;
+    expect(shiftedAB.points).toHaveLength(baseAB.points.length);
+    shiftedAB.points.forEach((p, i) => {
+      expect(p.x).toBeCloseTo(baseAB.points[i].x + 12.7, 6);
+      expect(p.y).toBeCloseTo(baseAB.points[i].y + 12.7, 6);
+    });
+    expect(shiftedAB.mark.x).toBeCloseTo(baseAB.mark.x + 12.7, 6);
+    expect(shiftedAB.mark.y).toBeCloseTo(baseAB.mark.y + 12.7, 6);
+
+    // 3. On drop, normal sheetGeometry matches a cold uncached sheetGeometry bit-for-bit.
+    const drop = sheetGeometry(movedOneDoc, view);
+    const emptyDoc = { occurrences: [], connections: [], layout: {} } as unknown as SystemDocument;
+    const emptyView = { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView;
+    sheetGeometry(emptyDoc, emptyView);
+    const cold = sheetGeometry(movedOneDoc, view);
+    expect(drop).toEqual(cold);
+    expect(meetings(drop.wires.map((w) => w.points))).toEqual([]);
+  });
+
+  it("prefix cache matches cold routeAll on unchanged, appended, and stub-colliding calls", () => {
+    const walls: Box[] = [{ x: 0, y: 0, w: 12.7, h: 25.4 }, { x: 50.8, y: 0, w: 12.7, h: 25.4 }];
+    const p1: [Port, Port] = [{ end: { x: 15.24, y: 5.08 }, side: "right" }, { end: { x: 48.26, y: 5.08 }, side: "left" }];
+    const p2: [Port, Port] = [{ end: { x: 15.24, y: 10.16 }, side: "right" }, { end: { x: 48.26, y: 10.16 }, side: "left" }];
+    // Third wire whose right-facing pin stub sits directly on p1's horizontal path (x=30.48..33.02, y=5.08).
+    const p3: [Port, Port] = [{ end: { x: 30.48, y: 5.08 }, side: "right" }, { end: { x: 48.26, y: 15.24 }, side: "left" }];
+
+    // Cold baseline for [p1, p2]
+    routeAll([], []);
+    const first = routeAll([p1, p2], walls);
+    // Unchanged call hits prefix cache
+    expect(routeAll([p1, p2], walls)).toEqual(first);
+    // Appending p3 whose stub collides with p1's cached path must trim prefix and match cold
+    const cachedWithP3 = routeAll([p1, p2, p3], walls);
+    routeAll([], []);
+    const coldWithP3 = routeAll([p1, p2, p3], walls);
+    expect(cachedWithP3).toEqual(coldWithP3);
   });
 });

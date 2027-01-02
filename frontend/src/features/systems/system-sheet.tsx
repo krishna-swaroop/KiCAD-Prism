@@ -16,7 +16,7 @@ import { adds, boxOf } from "./select-box";
 import { itemsIn } from "./sheet/box-select";
 import { moveRun, runAt } from "./sheet/shape";
 import {
-  annotationAt, contentBounds, entryAt, geometryItem, geometryWire, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
+  annotationAt, contentBounds, dragSheetGeometry, entryAt, geometryItem, geometryWire, itemAt, nameAt, route, sheetGeometry, sourceAt, type Point, type Port, type SheetGeometry, type Source,
 } from "./sheet/geometry";
 import { buildRuleIndex, connectorOf, refusal } from "./sheet/rules";
 import { HoverMark, SheetSvg } from "./sheet/sheet-svg";
@@ -48,8 +48,8 @@ interface Draft { kind: ConnectionKind; from: ConnectionEnd; port: Port }
 type Gesture =
   /** On the empty sheet; `selects` with the Select tool. */
   | { kind: "box"; from: Point; moved: boolean; selects: boolean }
-  /** `alone` is what is selected instead when it was a click after all. */
-  | { kind: "move"; origins: Record<string, Point>; from: Point; moved: boolean; alone: string | null }
+  /** `alone` is what is selected instead when it was a click after all; `base` is the sheet when the drag started. */
+  | { kind: "move"; origins: Record<string, Point>; movedIds: ReadonlySet<string>; base: SheetGeometry; from: Point; moved: boolean; alone: string | null }
   /** One run of a mate's or link's line; `line` is how it lay when it was taken. */
   | { kind: "run"; id: string; line: Point[]; index: number; from: Point; by: Point; moved: boolean; alone: string | null }
   | { kind: "wire"; from: Point; source: Source; moved: boolean };
@@ -111,7 +111,7 @@ export function SystemSheet(props: SystemSheetProps) {
   const gesture = useRef<Gesture | null>(null);
   /** Pointer offset from host centre in CSS pixels; derives world `cursor` from current camera so zoom/pan never leave it stale. */
   const [pointer, setPointer] = useState<{ dx: number; dy: number } | null>(null);
-  const [dragged, setDragged] = useState<{ to: Moved; /** Worked out already, for a line. */ geometry?: SheetGeometry } | null>(null);
+  const [dragged, setDragged] = useState<{ to: Moved; /** Worked out already, for a line. */ geometry?: SheetGeometry; /** Base geometry and moved blocks for live block drags. */ base?: SheetGeometry; movedIds?: ReadonlySet<string> } | null>(null);
   const [box, setBox] = useState<{ from: Point; x: number; y: number; add: boolean } | null>(null);
   const [heldDraft, setDraft] = useState<Draft | null>(null);
   const [partsOf, setPartsOf] = useState<{ occ: string; at: Point } | null>(null);
@@ -128,7 +128,10 @@ export function SystemSheet(props: SystemSheetProps) {
   const document = useMemo(() => (dragged
     ? { ...stored, layout: { ...stored.layout, ...Object.fromEntries(Object.entries(dragged.to).map(([id, at]) => [id, { ...stored.layout?.[id], ...at }])) } }
     : stored), [stored, dragged]);
-  const geometry = useMemo(() => dragged?.geometry ?? sheetGeometry(document, view), [document, view, dragged]);
+  const geometry = useMemo(() => (
+    dragged?.geometry
+    ?? (dragged?.base && dragged.movedIds ? dragSheetGeometry(dragged.base, document, view, dragged.movedIds) : sheetGeometry(document, view))
+  ), [document, view, dragged]);
 
   // Fit when asked, and once when the boards' connectors first arrive; never because a block moved.
   const loaded = view.status === "ready" || view.occurrences.some((o) => o.connectors.length > 0);
@@ -168,8 +171,8 @@ export function SystemSheet(props: SystemSheetProps) {
     return () => clearTimeout(timer);
   }, [said]);
 
-  const ruleIndex = useMemo(() => buildRuleIndex(document, view.occurrences), [document, view.occurrences]);
-  const rules = useMemo(() => ({ document, occurrences: view.occurrences, index: ruleIndex }), [document, view.occurrences, ruleIndex]);
+  const ruleIndex = useMemo(() => buildRuleIndex(stored, view.occurrences), [stored, view.occurrences]);
+  const rules = useMemo(() => ({ document: stored, occurrences: view.occurrences, index: ruleIndex }), [stored, view.occurrences, ruleIndex]);
   const grab = camera ? Math.min(2.54, Math.max(1.27, GRAB / camera.zoom)) : 1.27;
   const wiring = canEdit && !placing && (tool === "link" || tool === "mate") ? tool : null;
   const drawKind = draft?.kind ?? wiring;
@@ -287,7 +290,8 @@ export function SystemSheet(props: SystemSheetProps) {
         return;
       }
       const blocks = geometry.items.filter((i) => (among ? several.includes(i.id) : i.id === hit));
-      gesture.current = { kind: "move", origins: canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {}, from: at, moved: false, alone: among ? pressed : null };
+      const origins = canEdit ? Object.fromEntries(blocks.map((i) => [i.id, { x: i.x, y: i.y }])) : {};
+      gesture.current = { kind: "move", origins, movedIds: new Set(Object.keys(origins)), base: geometry, from: at, moved: false, alone: among ? pressed : null };
       return;
     }
     onSheet(false);
@@ -320,7 +324,7 @@ export function SystemSheet(props: SystemSheetProps) {
         const own = stored.layout?.[c.id]?.route;
         if (own && to[c.a.occ] && to[c.b.occ]) to[c.id] = { route: own.map((v) => ({ ...v, x: v.x + to[one].x! - g.origins[one].x, y: v.y + to[one].y! - g.origins[one].y })) };
       }
-      setDragged({ to });
+      setDragged({ to, base: g.base, movedIds: g.movedIds });
     } else if (g.kind === "run") {
       g.moved = true;
       const by = { x: snap(dx), y: snap(dy) };

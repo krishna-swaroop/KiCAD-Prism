@@ -450,6 +450,217 @@ export function sheetItems(document: SystemDocument, view: SystemView | undefine
   return buildItems(document, view).items;
 }
 
+function sameItemLayout(a: SheetItem, b: SheetItem): boolean {
+  if (a.x !== b.x || a.y !== b.y || a.w !== b.w || a.h !== b.h || a.pins.length !== b.pins.length) return false;
+  for (let i = 0; i < a.pins.length; i += 1) {
+    const pa = a.pins[i], pb = b.pins[i];
+    if (pa.side !== pb.side || pa.end.x !== pb.end.x || pa.end.y !== pb.end.y || pa.name !== pb.name || pa.face !== pb.face) return false;
+  }
+  return true;
+}
+
+function markOnLine(points: Point[]): Point {
+  let bestLen = -1;
+  let best: Point = points[0];
+  for (let i = 1; i < points.length; i += 1) {
+    const p = points[i - 1], q = points[i];
+    if (q.y !== p.y) continue;
+    const len = Math.abs(q.x - p.x);
+    if (len > bestLen) { bestLen = len; best = { x: (p.x + q.x) / 2, y: q.y }; }
+  }
+  return best;
+}
+
+function samePoint(a: Point, b: Point): boolean {
+  return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+}
+
+/**
+ * Live block drag geometry: keeps every wire not attached to a moved block exactly as it was when
+ * the drag started (including its mark and object identity), translates wires whose both ends moved
+ * together by the same delta, and draws newly stretched attached wires as simple orthogonal paths.
+ * On drop, the caller switches back to exact `sheetGeometry`.
+ */
+export function dragSheetGeometry(
+  base: SheetGeometry,
+  document: SystemDocument,
+  view: SystemView | undefined,
+  movedIds: ReadonlySet<string>,
+): SheetGeometry {
+  const { occurrences, connections, stacked, items: nextItems, subportsOf, isOpen, rowsByConn } = buildItems(document, view);
+  const baseItemById = new Map(base.items.map((it) => [it.id, it]));
+  const items = nextItems.map((it) => {
+    const prev = baseItemById.get(it.id);
+    return prev && sameItemLayout(prev, it) ? prev : it;
+  });
+  const itemById = new Map(items.map((i) => [i.id, i]));
+
+  const allPins = items.flatMap((i) => i.pins);
+  const pins = new Map<string, SheetPin>();
+  for (let i = allPins.length - 1; i >= 0; i -= 1) {
+    const p = allPins[i];
+    pins.set(connectorKey(p.occ, p.conn), p);
+  }
+
+  // Rebuild buses/groups only when open connectors or subports exist.
+  const buses: SheetBus[] = rowsByConn.size === 0 && base.buses.length === 0 ? base.buses : [];
+  const branches: SheetGroup[] = rowsByConn.size === 0 && base.groups.length === 0 ? base.groups : [];
+  if (rowsByConn.size > 0) {
+    const baseBusByKey = new Map(base.buses.map((b) => [connectorKey(b.occ, b.conn), b]));
+    const baseGroupsByKey = new Map<string, SheetGroup[]>();
+    for (const g of base.groups) {
+      const k = connectorKey(g.occ, g.conn);
+      const list = baseGroupsByKey.get(k);
+      if (list) list.push(g); else baseGroupsByKey.set(k, [g]);
+    }
+    for (const o of occurrences) {
+      const unchangedItem = !movedIds.has(o.id) && baseItemById.get(o.id) === itemById.get(o.id);
+      for (const c of o.connectors) {
+        const key = connectorKey(o.id, c.name);
+        const rows = rowsByConn.get(key);
+        if (!rows?.length) continue;
+        const prevBus = unchangedItem ? baseBusByKey.get(key) : undefined;
+        if (prevBus) {
+          buses.push(prevBus);
+          const prevGroups = baseGroupsByKey.get(key);
+          if (prevGroups) branches.push(...prevGroups);
+          continue;
+        }
+        const pin = pins.get(key);
+        const drawn = pin && connectorBus(pin, c.pins, subportsOf.get(key) ?? [], isOpen(o.id, c.name), rows);
+        if (!drawn) continue;
+        buses.push(drawn.bus);
+        branches.push(...drawn.groups);
+      }
+    }
+  }
+
+  const freeRow = (end: ConnectionEnd) => {
+    const face = stacked.get(connectorKey(end.occ, end.conn))?.find((s) => s.free)?.face;
+    return face && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+  };
+  const hierLabels = document.exports?.length
+    ? labels(document, new Map([...pins].map(([key, pin]) => [key, freeRow(pin) ?? pin])), branches)
+    : base.labels;
+
+  const missing: SheetGeometry["missing"] = [];
+  const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
+    const first = pins.get(connectorKey(end.occ, end.conn));
+    if (face) {
+      const own = allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+      if (own && (own !== first || freeRow(end))) return own;
+    } else if (!end.subport && !hierLabels.some((l) => !l.end.subport && l.end.occ === end.occ && l.end.conn === end.conn)) {
+      const own = freeRow(end);
+      if (own) return own;
+    }
+    const at = attachment(end, pins, branches, hierLabels);
+    if (at) return at;
+    const box = itemById.get(end.occ);
+    if (!box) return undefined;
+    const known = missing.find((m) => m.occ === end.occ && m.conn === end.conn);
+    if (known) return { end: known.at, side: "right" };
+    const point = { x: snap(box.x + box.w) + PITCH, y: snap(box.y + box.h) + GRID * (1 + missing.filter((m) => m.occ === end.occ).length) };
+    missing.push({ occ: end.occ, conn: end.conn, at: point });
+    return { end: point, side: "right" };
+  };
+
+  const baseWireById = new Map(base.wires.map((w) => [w.id, w]));
+  const updatedWireById = new Map<string, SheetWire>();
+  const wires: SheetWire[] = [];
+  for (const c of connections) {
+    const prev = baseWireById.get(c.id);
+    const a = portOf(c.a, c.faces?.a);
+    const b = portOf(c.b, c.faces?.b);
+    if (!a || !b) continue;
+    if (prev && !movedIds.has(c.a.occ) && !movedIds.has(c.b.occ)
+      && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+      wires.push(prev);
+      continue;
+    }
+    if (prev && movedIds.has(c.a.occ) && movedIds.has(c.b.occ)) {
+      const dx = a.end.x - prev.points[0].x;
+      const dy = a.end.y - prev.points[0].y;
+      const last = prev.points[prev.points.length - 1];
+      if (Math.abs((b.end.x - last.x) - dx) < 1e-6 && Math.abs((b.end.y - last.y) - dy) < 1e-6) {
+        const shifted: SheetWire = {
+          ...prev,
+          points: prev.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+          mark: { x: prev.mark.x + dx, y: prev.mark.y + dy },
+        };
+        wires.push(shifted);
+        updatedWireById.set(shifted.id, shifted);
+        continue;
+      }
+    }
+    const points = route(a, b);
+    const next: SheetWire = prev
+      ? { ...prev, points, mark: markOnLine(points), blocked: undefined, held: false }
+      : { id: c.id, kind: c.kind, points, mark: markOnLine(points), status: c.status, pinCount: c.pins.length };
+    wires.push(next);
+    updatedWireById.set(next.id, next);
+  }
+
+  const suggestions = view?.suggestions ?? [];
+  const ghosts: SheetGhost[] = suggestions.length === 0 && base.ghosts.length === 0 ? base.ghosts : [];
+  if (suggestions.length > 0) {
+    const baseGhostByKey = new Map(base.ghosts.map((g) => [g.key, g]));
+    for (const s of suggestions) {
+      const prev = baseGhostByKey.get(s.key);
+      const a = pins.get(connectorKey(s.a.occ, s.a.conn));
+      const b = pins.get(connectorKey(s.b.occ, s.b.conn));
+      if (!a || !b) continue;
+      if (prev && !movedIds.has(s.a.occ) && !movedIds.has(s.b.occ)
+        && samePoint(prev.points[0], a.end) && samePoint(prev.points[prev.points.length - 1], b.end)) {
+        ghosts.push(prev);
+        continue;
+      }
+      const points = route(a, b);
+      ghosts.push({ key: s.key, points, mark: markOnLine(points), ambiguous: s.ambiguous });
+    }
+  }
+
+  let markersChanged = false;
+  const nextMarkers = base.markers.map((m) => {
+    const curItem = itemById.get(m.item);
+    if (curItem && curItem !== baseItemById.get(m.item)) {
+      markersChanged = true;
+      return { ...m, at: { x: curItem.x + curItem.w, y: curItem.y } };
+    }
+    const updatedWire = updatedWireById.get(m.item);
+    if (updatedWire) {
+      markersChanged = true;
+      return { ...m, at: { x: updatedWire.mark.x + 3.81, y: updatedWire.mark.y - 1.27 } };
+    }
+    return m;
+  });
+  const markers = markersChanged ? nextMarkers : base.markers;
+
+  let maxX = base.page.w;
+  let maxY = base.page.h;
+  for (const id of movedIds) {
+    const it = itemById.get(id);
+    if (!it) continue;
+    if (it.x + it.w + 25.4 > maxX) maxX = it.x + it.w + 25.4;
+    if (it.y + it.h + 25.4 > maxY) maxY = it.y + it.h + 25.4;
+  }
+  for (const w of updatedWireById.values()) {
+    for (const p of w.points) {
+      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
+      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
+    }
+  }
+
+  const nextW = Math.max(420, up(maxX, 10));
+  const nextH = Math.max(297, up(maxY, 10));
+  const page = nextW === base.page.w && nextH === base.page.h ? base.page : { w: nextW, h: nextH };
+  const nextMissing = missing.length === 0 && base.missing.length === 0 ? base.missing : missing;
+
+  return {
+    items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing: nextMissing,
+    page,
+  };
+}
+
 export function sheetGeometry(document: SystemDocument, view: SystemView | undefined): SheetGeometry {
   const patched = patchedLinks(document);
   const { occurrences, connections, stacked, items, subportsOf, isOpen, rowsByConn } = buildItems(document, view);

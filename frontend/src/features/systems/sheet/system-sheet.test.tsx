@@ -3,6 +3,7 @@ import { cleanup, createEvent, fireEvent, render, screen } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SystemDocument, SystemView, ViewConnector, ViewOccurrence } from "../api";
+import { sheetGeometry } from "./geometry";
 import { SystemSheet } from "../system-sheet";
 import { fitView } from "../use-system";
 
@@ -141,5 +142,69 @@ describe("SystemSheet interactions", () => {
     const afterZoom = ghostPoints();
     expect(afterZoom).toBeTruthy();
     expect(afterZoom).not.toBe(beforeZoom);
+  });
+
+  it("leaves unattached wires untouched during live block drag and restores exact sheetGeometry on drop", () => {
+    const boards = [
+      board("a", connector("J1", 2)),
+      board("b", connector("J1", 2), connector("J2", 2)),
+      board("c", connector("J1", 2)),
+    ];
+    const document = {
+      occurrences: boards.map(({ id, name, kind, source }) => ({ id, name, kind, source })),
+      connections: [
+        { id: "l1", kind: "link", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" } },
+        { id: "l2", kind: "link", a: { occ: "b", conn: "J2" }, b: { occ: "c", conn: "J1" } },
+      ],
+      layout: { a: { x: 0, y: 0 }, b: { x: 76.2, y: 0 }, c: { x: 152.4, y: 0 } },
+    } as unknown as SystemDocument;
+    const view = fitView({ occurrences: boards, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, document);
+    const onMove = vi.fn();
+    const props = { ...makeSheetProps(document, view), onMove };
+    const { rerender, container } = render(<SystemSheet {...props} />);
+    const host = screen.getByTestId("system-sheet");
+    const svg = container.querySelector("svg")!;
+    const [vx, vy, vw, vh] = svg.getAttribute("viewBox")!.split(" ").map(Number);
+    const toScreen = (wx: number, wy: number) => ({
+      x: ((wx - vx) / vw) * 800,
+      y: ((wy - vy) / vh) * 600,
+    });
+    const wirePoints = (id: string) => container.querySelector(`g[data-wire="${id}"] polyline`)?.getAttribute("points");
+
+    const beforeL1 = wirePoints("l1");
+    const beforeL2 = wirePoints("l2");
+    expect(beforeL1).toBeTruthy();
+    expect(beforeL2).toBeTruthy();
+
+    // Drag board `a` from the left side of its body (clear of pin `J1` and its name) by (25.4, 25.4) mm.
+    const boxA = container.querySelector('g[data-item="a"] rect')!;
+    const ax = Number(boxA.getAttribute("x")) + 2;
+    const ay = Number(boxA.getAttribute("y")) + Number(boxA.getAttribute("height")) / 2;
+    const start = toScreen(ax, ay);
+    const dest = toScreen(ax + 25.4, ay + 25.4);
+    sendPointer(host, "pointerDown", start.x, start.y, 0);
+    sendPointer(host, "pointerMove", dest.x, dest.y, 0);
+
+    // During live drag: unattached wire `l2` stays exactly where it was; attached wire `l1` updates live.
+    expect(wirePoints("l2")).toBe(beforeL2);
+    expect(wirePoints("l1")).not.toBe(beforeL1);
+
+    // On drop: onMove is invoked, and rendering the moved document produces the exact cold sheetGeometry routes.
+    sendPointer(host, "pointerUp", dest.x, dest.y, 0);
+    expect(onMove).toHaveBeenCalledTimes(1);
+    const patch = onMove.mock.calls[0][0] as Record<string, { x?: number; y?: number }>;
+    expect(patch.a).toBeDefined();
+    const movedDoc = {
+      ...document,
+      layout: { ...document.layout, a: { ...document.layout?.a, ...patch.a } },
+    } as unknown as SystemDocument;
+    rerender(<SystemSheet {...props} document={movedDoc} />);
+
+    // Flush router cache then compute cold sheetGeometry to compare against the rendered drop.
+    sheetGeometry({ occurrences: [], connections: [], layout: {} } as unknown as SystemDocument, { occurrences: [], connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView);
+    const cold = sheetGeometry(movedDoc, view);
+    const fmt = (id: string) => cold.wires.find((w) => w.id === id)!.points.map((p) => `${p.x},${p.y}`).join(" ");
+    expect(wirePoints("l1")).toBe(fmt("l1"));
+    expect(wirePoints("l2")).toBe(fmt("l2"));
   });
 });
