@@ -40,9 +40,10 @@ _MOST_ROWS, _MOST_COLUMNS, _MOST_TEXT = 20_000, 256, 8_000_000
 
 
 def _rows(sheet: Any, left: list[int]) -> list[list[str]] | None:
-    """The sheet's rows that hold any text, taking its length from ``left``; None, and nothing taken, when it is too much.
-    Nothing is looked for beyond a gap as long as the longest sheet: one formatted cell can be a million rows down."""
-    out, width, room, gap = [], 0, left[0], 0
+    """The sheet's rows that hold any text, taking its text and padded cell counts from ``left``; None, and nothing taken,
+    when it is too much. Nothing is looked for beyond a gap as long as the longest sheet: one formatted cell can be a
+    million rows down."""
+    out, width, text_used, gap = [], 0, 0, 0
     columns = min(sheet.max_column or _MOST_COLUMNS, _MOST_COLUMNS)
     for cells in sheet.iter_rows(values_only=True, max_col=columns):
         row = [_text(cell) for cell in cells] if any(cell is not None for cell in cells) else []
@@ -53,12 +54,13 @@ def _rows(sheet: Any, left: list[int]) -> list[list[str]] | None:
                 break
             continue
         gap, width = 0, max(width, used)
-        left[0] -= sum(map(len, row))
+        text_used += sum(map(len, row))
         out.append(row[:used])
-        # A row is as long as the longest, which counts too.
-        if len(out) > _MOST_ROWS or left[0] < 0 or len(out) * width > _MOST_TEXT:
-            left[0] = room
+        # A row is as long as the longest, which counts too, across all sheets together.
+        if len(out) > _MOST_ROWS or text_used > left[0] or len(out) * width > left[1]:
             return None
+    left[0] -= text_used
+    left[1] -= len(out) * width
     return [row + [""] * (width - len(row)) for row in out]
 
 
@@ -80,7 +82,7 @@ def sheet_rows(data: bytes, *, max_bytes: int, max_unpacked: int, sheets: int) -
                 raise SpreadsheetError("The spreadsheet is too large once unpacked.")
         book = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
-            left = [_MOST_TEXT]
+            left = [_MOST_TEXT, _MOST_TEXT]
             read = [(sheet.title, _rows(sheet, left)) for sheet in book.worksheets[:sheets]]
             if not read:
                 raise SpreadsheetError("The spreadsheet has no sheet with cells.")
