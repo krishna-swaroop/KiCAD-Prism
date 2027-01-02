@@ -105,6 +105,9 @@ Any other connector still takes one mate.
 - A mate has `faces`: the side, `top` or `bottom`, it takes at each end. A connector can have one mate on each.
 - A new mate takes the free side, and keeps it if another mate is removed. **Top** and **Bottom** in the mate's
   side panel turn it over, where the other side is free.
+- Known gap: sides are stored when a mate is added or a connector is marked. A stack drawn before its catalog
+  part was marked, or before an ordinary connector on it had its pins joined, keeps none until the next
+  such edit. Removing a mate before that can turn the rest over.
 - Pins join by number when both connectors are stack-through and the catalog says nothing else. Nets
   go through without new code, because it is one connector with one set of pins.
 - The sides say which board is above in 3D. **Board gap** sets the space between the two boards, else 10 mm as before.

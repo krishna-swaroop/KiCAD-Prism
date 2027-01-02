@@ -128,11 +128,12 @@ pub(crate) fn faces(cx: &Context<'_>, connections: &[ConnectionOut]) -> HashMap<
 }
 
 /// Whether the sides of a mate with an ordinary connector are still a guess: a board of it cannot be
-/// read here, or no pins are joined yet, so that its pads cannot show whether it is turned over.
+/// read here, or the pads of the pins joined so far cannot show whether it is turned over.
 fn guessed(cx: &Context<'_>, mate: &Connection, out: Option<&ConnectionOut>) -> bool {
     let ends = [&mate.a, &mate.b];
     let pads = ends.iter().all(|e| cx.underneath(e).is_some());
-    ends.iter().any(|e| !cx.ready(&e.occ)) || (pads && out.is_none_or(|c| c.pins.is_empty()))
+    ends.iter().any(|e| !cx.ready(&e.occ))
+        || (pads && out.and_then(|c| super::place::turned_over(cx, c)).is_none())
 }
 
 /// The sides worth keeping, of the mates between two stack-through connectors that have none stored:

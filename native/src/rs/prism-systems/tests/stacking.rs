@@ -530,6 +530,13 @@ fn no_side_is_kept_that_rests_on_a_guess() {
         "{:?}",
         doc.connections
     );
+    // One pin, or three in a row, fit either way up.
+    for some in [json!({ "1": "1" }), json!({ "1": "1", "2": "2", "3": "3" })] {
+        let part = json!({ "op": "set-mapping", "id": "m1", "mapping": some });
+        let mark = json!({ "op": "set-stack-through", "items": { "two/J1": true } });
+        let doc = apply(&doc, &sources, json!([part, mark])).unwrap();
+        assert!(doc.connections.iter().all(|c| c.faces.is_none()), "{some}");
+    }
     let doc = apply(&doc, &sources, json!([by_number])).unwrap();
     let view = prism_systems::view(&doc, &sources);
     assert_eq!(sides(&view, "m1"), json!({ "a": "top" }));
