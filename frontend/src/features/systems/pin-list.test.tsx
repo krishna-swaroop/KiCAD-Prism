@@ -28,6 +28,8 @@ it("reads a table without headings by its shape", () => {
 it("leaves out a title over the headings, and only there", () => {
   expect(parsePinList("Motor controller pinout\t\t\nRev B\nConnector\tPin\tSignal\nP1\t1\tVBUS")).toEqual([pin("P1", "1", "VBUS")]);
   expect(parsePinList("VBUS\n2\tRTN")).toEqual([pin(null, "VBUS", ""), pin(null, "2", "RTN")]);
+  expect(parsePinList("Motor controller, rev B\nPin,Signal\n1,VBUS")).toEqual([pin(null, "1", "VBUS")]);
+  expect(parsePinList("1,VBUS\nNo,Signal")).toHaveLength(2);
   expect(parsePinList("SIGNAL\nPIN")).toHaveLength(1);
 });
 

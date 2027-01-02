@@ -204,6 +204,13 @@ describe("the paper", () => {
     expect(sheet(around(-60)).page.y).toBe(-80);
   });
 
+  it("keeps its height while a block is dragged within it", () => {
+    const base = sheet(doc([mate]));
+    const to = { ...doc([mate]), layout: { a: { x: 0, y: 12.7 }, b: { x: 101.6, y: 0 } } } as unknown as SystemDocument;
+    const view = fitView({ occurrences, connections: [], suggestions: [], subportSuggestions: [], findings: [] } as unknown as SystemView, to);
+    expect(dragSheetGeometry(base, to, view, new Set(["a"])).page).toEqual(base.page);
+  });
+
   it("has the arrow of a wire's problem clear of a block beside its mark", () => {
     const document = { ...doc([mate]), layout: { a: { x: 0, y: 0 }, b: { x: 27.94, y: 0 } } } as unknown as SystemDocument;
     const { markers: [marker], items } = sheet(document, [{ key: "k", code: "c", severity: "error", message: "m1: no", items: ["m1"], accepted: null }]);

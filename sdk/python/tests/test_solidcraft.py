@@ -109,6 +109,16 @@ class SolidCraftTests(unittest.TestCase):
         with self.assertRaisesRegex(solidcraft.SolidCraftError, "Let AI agents connect"):
             cad.designs()
 
+    def test_a_connection_that_is_refused_leaves_no_process(self) -> None:
+        script = self.folder / "refuses.py"
+        script.write_text("import json, sys, time\nask = json.loads(sys.stdin.readline())\n"
+                          "print(json.dumps({'jsonrpc': '2.0', 'id': ask['id'], 'error': {'message': 'no'}}), flush=True)\ntime.sleep(60)\n")
+        real, started = solidcraft.subprocess.Popen, []
+        with (patch.object(solidcraft.subprocess, "Popen", lambda *args, **options: started.append(real(*args, **options)) or started[-1]),
+              self.assertRaises(solidcraft.SolidCraftError)):
+            solidcraft.SolidCraft([sys.executable, str(script)])
+        self.assertIsNotNone(started[0].poll())
+
     def test_link_once_sends_the_active_design(self) -> None:
         calls = []
 

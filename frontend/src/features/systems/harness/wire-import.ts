@@ -87,7 +87,7 @@ const colourOf = (word: string): string | null => (WIRE_COLOURS[word] ? word : C
 
 /** `red`, `RD`, `WHT/BLK` or `Red w/ white stripe`. */
 export function readColour(text: string): { color: string; stripe: string | null } | null {
-  const words = text.toLowerCase().replace(/\bw\/|\bwith\b|\bstripe\b/g, " ").split(/[^a-z]+/).filter(Boolean);
+  const words = text.toLowerCase().replace(/(?<=[a-z]\s+)w\/|\bwith\b|\bstripe\b/g, " ").split(/[^a-z]+/).filter(Boolean);
   const [color, stripe] = words.map(colourOf);
   return words.length > 2 || !color || (words.length === 2 && !stripe) ? null : { color, stripe: stripe ?? null };
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import type { ViewFinding } from "./api";
 import { Head, Issues, Title, shortly } from "./rail-parts";
@@ -23,11 +23,19 @@ it("shows two voltages joined on whatever joins them, and only there", () => {
 });
 
 it("opens the rest of a long problem with a press", () => {
+  vi.stubGlobal("ResizeObserver", class { constructor(private readonly tell: () => void) {} observe() { this.tell(); } disconnect() {} });
+  const tall = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(400);
   const long = `Ground meets another net: ${Array.from({ length: 30 }, (_, i) => `GND on board-${i}`).join(", ")}`;
   render(<Issues findings={[finding("electrical.ground", "u1", long, ["h1"])]} match={{ exact: "h1" }} />);
   expect(screen.getByText(long).className).toContain("line-clamp");
   fireEvent.click(screen.getByRole("button", { name: "More" }));
   expect(screen.getByText(long).className).not.toContain("line-clamp");
+  cleanup();
+  tall.mockReturnValue(0);
+  render(<Issues findings={[finding("electrical.ground", "u1", long, ["h1"])]} match={{ exact: "h1" }} />);
+  expect(screen.queryByRole("button", { name: "More" })).toBeNull();
+  tall.mockRestore();
+  vi.unstubAllGlobals();
 });
 
 it("gives someone who may not edit a name to read, not a field", () => {

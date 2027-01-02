@@ -50,7 +50,7 @@ export function parseCell(h: ViewHarness, wire: ViewWire | null, column: Column,
     return length !== null && length >= 0 ? { set: { lengthMm: length } } : { error: `${value} is not a length` };
   }
   if (column === "color" || column === "stripe") {
-    const read = readColour(value);
+    const read = value.startsWith("/") ? null : readColour(value);
     if (!read || (read.stripe && column === "stripe")) return { error: `${value} is not a color` };
     return { set: { [column]: read.color, ...(read.stripe ? { stripe: read.stripe } : {}) } };
   }

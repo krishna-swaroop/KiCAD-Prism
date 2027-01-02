@@ -58,6 +58,7 @@ it("finds the columns of other people's lists", () => {
 it("reads colours and lengths as they are written", () => {
   expect(["red", "RD", "WHT/BLK", "Red w/ White stripe", "gray"].map(readColour)).toEqual(
     [["red", null], ["red", null], ["white", "black"], ["red", "white"], ["grey", null]].map(([color, stripe]) => ({ color, stripe })));
+  expect(["W/BK", "w/r", "R/W"].map(readColour)).toEqual([{ color: "white", stripe: "black" }, { color: "white", stripe: "red" }, { color: "red", stripe: "white" }]);
   expect([readColour("turquoise"), readColour("red/mauve"), readColour("")]).toEqual([null, null, null]);
   expect([readLength("300", "mm"), readLength("12,5 cm", "mm"), readLength("12", "in"), readLength("1.5 ft", "mm"), readLength("long", "mm"), readLength("-3", "mm")]).toEqual([300, 125, 304.8, 457.2, null, null]);
 });

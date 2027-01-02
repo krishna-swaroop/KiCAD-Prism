@@ -124,7 +124,42 @@ function up(value: number, step = PITCH): number {
 }
 
 /** An A3 sheet, and as much more on any side as what is drawn needs. */
-function paper(minX: number, minY: number, maxX: number, maxY: number): Box {
+function paper(items: readonly SheetItem[], wires: readonly SheetWire[], branches: SheetGeometry["groups"], buses: SheetGeometry["buses"], hierLabels: SheetGeometry["labels"]): Box {
+  let minX = 0;
+  let minY = 0;
+  let maxX = 0;
+  let maxY = 0;
+  for (const i of items) {
+    const x = i.x + i.w + 25.4;
+    const y = i.y + i.h + 25.4;
+    if (i.x - 12.7 < minX) minX = i.x - 12.7;
+    if (i.y - 12.7 < minY) minY = i.y - 12.7;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  }
+  for (const w of wires) {
+    for (const p of w.points) {
+      if (p.x - 12.7 < minX) minX = p.x - 12.7;
+      if (p.y - 12.7 < minY) minY = p.y - 12.7;
+      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
+      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
+    }
+  }
+  for (const g of branches) {
+    const x = Math.max(g.tip.x, g.at.x) + 12.7;
+    minX = Math.min(minX, g.tip.x - 12.7, g.at.x - 12.7);
+    if (x > maxX) maxX = x;
+  }
+  for (const b of buses) {
+    for (const e of b.entries) {
+      if (e.outer - 12.7 < minX) minX = e.outer - 12.7;
+      if (e.outer + 12.7 > maxX) maxX = e.outer + 12.7;
+    }
+  }
+  for (const l of hierLabels) {
+    if (l.at.x - l.w - 12.7 < minX && l.side !== "right") minX = l.at.x - l.w - 12.7;
+    if (l.at.x + l.w + 12.7 > maxX) maxX = l.at.x + l.w + 12.7;
+  }
   const [x, y] = [minX < 0 ? -up(-minX, 10) : 0, minY < 0 ? -up(-minY, 10) : 0];
   return { x, y, w: Math.max(420, up(maxX, 10)) - x, h: Math.max(297, up(maxY, 10)) - y };
 }
@@ -719,10 +754,11 @@ export function dragSheetGeometry(
       }
       const curWire = wireById.get(m.item);
       if (curWire) {
-        const updatedWire = updatedWireById.get(m.item);
-        if (updatedWire) {
+        // A block can come to lie beside the mark of a wire that stays as it is.
+        const at = wireMarkerAt(curWire, items);
+        if (at.x !== m.at.x || at.y !== m.at.y) {
           markersChanged = true;
-          nextMarkers.push({ ...m, at: wireMarkerAt(updatedWire, items) });
+          nextMarkers.push({ ...m, at });
         } else nextMarkers.push(m);
         continue;
       }
@@ -733,28 +769,10 @@ export function dragSheetGeometry(
     markers = buildMarkers(items, wires, view?.findings);
   }
 
-  let minX = base.page.x;
-  let minY = base.page.y;
-  let maxX = base.page.x + base.page.w;
-  let maxY = base.page.y + base.page.h;
-  for (const id of movedIds) {
-    const it = itemById.get(id);
-    if (!it) continue;
-    if (it.x - 12.7 < minX) minX = it.x - 12.7;
-    if (it.y - 12.7 < minY) minY = it.y - 12.7;
-    if (it.x + it.w + 25.4 > maxX) maxX = it.x + it.w + 25.4;
-    if (it.y + it.h + 25.4 > maxY) maxY = it.y + it.h + 25.4;
-  }
-  for (const w of updatedWireById.values()) {
-    for (const p of w.points) {
-      if (p.x - 12.7 < minX) minX = p.x - 12.7;
-      if (p.y - 12.7 < minY) minY = p.y - 12.7;
-      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
-      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
-    }
-  }
-
-  const grown = paper(minX, minY, maxX, maxY);
+  // It only grows while something is dragged, so that the sheet does not move under the pointer.
+  const own = paper(items, wires, branches, buses, hierLabels);
+  const [x, y] = [Math.min(own.x, base.page.x), Math.min(own.y, base.page.y)];
+  const grown = { x, y, w: Math.max(own.x + own.w, base.page.x + base.page.w) - x, h: Math.max(own.y + own.h, base.page.y + base.page.h) - y };
   const page = grown.x === base.page.x && grown.y === base.page.y && grown.w === base.page.w && grown.h === base.page.h ? base.page : grown;
   const nextMissing = missing.length === 0 && base.missing.length === 0 ? base.missing : missing;
 
@@ -865,44 +883,9 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
 
   const markers = buildMarkers(items, wires, view?.findings);
 
-  let minX = 0;
-  let minY = 0;
-  let maxX = 0;
-  let maxY = 0;
-  for (const i of items) {
-    const x = i.x + i.w + 25.4;
-    const y = i.y + i.h + 25.4;
-    if (i.x - 12.7 < minX) minX = i.x - 12.7;
-    if (i.y - 12.7 < minY) minY = i.y - 12.7;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
-  for (const w of wires) {
-    for (const p of w.points) {
-      if (p.x - 12.7 < minX) minX = p.x - 12.7;
-      if (p.y - 12.7 < minY) minY = p.y - 12.7;
-      if (p.x + 12.7 > maxX) maxX = p.x + 12.7;
-      if (p.y + 12.7 > maxY) maxY = p.y + 12.7;
-    }
-  }
-  for (const g of branches) {
-    const x = Math.max(g.tip.x, g.at.x) + 12.7;
-    minX = Math.min(minX, g.tip.x - 12.7, g.at.x - 12.7);
-    if (x > maxX) maxX = x;
-  }
-  for (const b of buses) {
-    for (const e of b.entries) {
-      if (e.outer - 12.7 < minX) minX = e.outer - 12.7;
-      if (e.outer + 12.7 > maxX) maxX = e.outer + 12.7;
-    }
-  }
-  for (const l of hierLabels) {
-    if (l.at.x - l.w - 12.7 < minX && l.side !== "right") minX = l.at.x - l.w - 12.7;
-    if (l.at.x + l.w + 12.7 > maxX) maxX = l.at.x + l.w + 12.7;
-  }
   const result: SheetGeometry = {
     items, wires, ghosts, buses, groups: branches, labels: hierLabels, markers, missing,
-    page: paper(minX, minY, maxX, maxY),
+    page: paper(items, wires, branches, buses, hierLabels),
   };
   geometryMeta.set(result, { findings: view?.findings, subports: document.subports });
   return result;

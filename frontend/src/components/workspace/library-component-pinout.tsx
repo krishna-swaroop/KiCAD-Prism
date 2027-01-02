@@ -107,7 +107,7 @@ function Editor({ page, kind, pins, onSave, onCancel }: { page: Pinout; kind?: P
                 <td><TextField bare label={`Pin of wire ${i + 1}`} invalid={wrong?.at.has(w)} value={w.pin || undefined} missing="No pin" disabled={false} onSave={(pin) => put(i, { pin: pin ?? "" })} /></td>
                 {cable ? <td><TextField bare label={`To pin of wire ${i + 1}`} invalid={wrong?.at.has(w)} value={w.to || undefined} missing="No pin" disabled={false} onSave={(to) => put(i, { to: to ?? "" })} /></td> : null}
                 <td><ColourField bare label={`Color of wire ${i + 1}`} value={w.color ?? undefined} disabled={false} onSave={(color) => put(i, { color, ...(color ? {} : { stripe: null }) })} /></td>
-                <td><ColourField bare label={`Stripe of wire ${i + 1}`} value={w.stripe ?? undefined} disabled={!w.color} onSave={(stripe) => put(i, { stripe })} /></td>
+                <td><ColourField bare label={`Stripe of wire ${i + 1}`} value={w.stripe ?? undefined} disabled={false} waiting={!w.color} onSave={(stripe) => put(i, { stripe })} /></td>
                 <td><TextField bare label={`Size of wire ${i + 1}`} value={sizeText(w.awg, w.mm2)} disabled={false} refusal="Not a wire size"
                   parse={(text) => { const size = readSize(text); return size ? sizeText(size.awg, size.mm2)! : null; }} onSave={(text) => put(i, (text && readSize(text)) || { awg: null, mm2: null })} /></td>
                 <td><Button size="icon-xs" variant="ghost" title="Delete" aria-label={`Delete wire ${i + 1}`} onClick={() => edit((all) => all.filter((_, j) => j !== i))}><Trash2 /></Button></td>

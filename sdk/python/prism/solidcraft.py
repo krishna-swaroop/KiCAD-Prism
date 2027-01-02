@@ -88,9 +88,14 @@ class SolidCraft:
                                          stderr=subprocess.DEVNULL, bufsize=0,
                                          # Ctrl-C stops the link, which still has to tidy up through this.
                                          start_new_session=True)
-        self._ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                 "clientInfo": {"name": "prism-link", "version": "1"}})
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        try:
+            self._ask("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                     "clientInfo": {"name": "prism-link", "version": "1"}})
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            # Nobody has it yet to close it.
+            self.close()
+            raise
 
     def close(self) -> None:
         self._process.terminate()

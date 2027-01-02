@@ -1,6 +1,6 @@
 /** What the side panel is made of. Each panel opens with a `Head` that says what is shown and what it is part of, then draws
  *  it (`rail-figures.tsx`), then says what is wrong, what it joins, what can be set and what is in it. */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowRightFromLine, Box, Boxes, Cable, Check, ChevronRight, CircleAlert, CircleDot, CircuitBoard, Component, Cpu, FileBox, GitFork, Group, Layers, Link2, Merge, Network, Plug, Plus, Spline, Trash2,
   TriangleAlert, Unplug, type LucideIcon,
@@ -171,18 +171,24 @@ function PinsIssue({ finding, pins }: { finding: ViewFinding; pins: NonNullable<
 }
 
 const EMPTY_SKIP: readonly string[] = [];
-/** Characters that fill the lines a finding gets. */
-const LONG = 200;
 
 /** A finding in a few lines; the rest of a long one opens with a press. */
 function Said({ finding }: { finding: ViewFinding }) {
   const [open, setOpen] = useState(false);
-  const text = shortly(finding);
-  if (text.length <= LONG) return <span className="min-w-0 [overflow-wrap:anywhere]" title={finding.message}>{text}</span>;
+  const [cut, setCut] = useState(false);
+  const said = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const element = said.current;
+    if (!element || open) return;
+    // Whether it is cut depends on how wide the panel is.
+    const observer = new ResizeObserver(() => setCut(element.scrollHeight > element.clientHeight + 1));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [open]);
   return (
     <div className="min-w-0">
-      <span className={cn("[overflow-wrap:anywhere]", !open && "line-clamp-4")}>{text}</span>
-      <Button size="xs" variant="ghost" className="-ml-2 text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Less" : "More"}</Button>
+      <span ref={said} className={cn("[overflow-wrap:anywhere]", open ? "block" : "line-clamp-4")} title={finding.message}>{shortly(finding)}</span>
+      {cut ? <Button size="xs" variant="ghost" className="-ml-2 text-muted-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Less" : "More"}</Button> : null}
     </div>
   );
 }

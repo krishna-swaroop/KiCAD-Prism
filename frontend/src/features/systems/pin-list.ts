@@ -35,12 +35,13 @@ function cells(text: string): string[][] {
 
 const plainWords = (row: string[]) => row.map((c) => c.toLowerCase().replace(/[.:_-]+/g, " ").trim());
 
-/** How many rows are a title over the headings: each says one thing, and the row under them is headings for sure. */
+/** How many rows are a title over the headings: none starts with a pin, and the row under them is headings for sure. */
 function titleRows(rows: string[][]): number {
-  const at = rows.findIndex((row) => row.filter(Boolean).length > 1);
-  if (at < 1) return 0;
-  const words = plainWords(rows[at]);
-  return [CONN_WORDS, PIN_WORDS].some((what) => words.some((w) => what.test(w))) && NAME_WORDS.some((what) => words.some((w) => what.test(w))) ? at : 0;
+  const at = rows.slice(0, 6).findIndex((row) => {
+    const words = plainWords(row);
+    return [CONN_WORDS, PIN_WORDS].some((what) => words.some((w) => what.test(w))) && NAME_WORDS.some((what) => words.some((w) => what.test(w)));
+  });
+  return at > 0 && !rows.slice(0, at).some((row) => /^[a-z]{0,2}\d+$/i.test(row[0])) ? at : 0;
 }
 
 /** The pins a pasted table lists. `known` are the unit's connectors, by which a first column of names is told apart. */
