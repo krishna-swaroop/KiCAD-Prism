@@ -13,7 +13,11 @@ import re
 from typing import Any, Iterable, Mapping
 
 from app.core import errors
+from app.services.catalog.metadata_csv import CSV_SPREADSHEET_TEXT_GUARD
 from app.services.design_query.index import unescape_net_name
+
+#: Leading characters spreadsheets interpret as a formula when a CSV is opened.
+_FORMULA_LEADS = ("=", "+", "-", "@", "\t", "\r")
 
 WIRE_COLUMNS = (
     "wire", "signal", "from", "from_connector", "from_pin", "from_pin_name", "to", "to_connector", "to_pin", "to_pin_name",
@@ -154,10 +158,10 @@ def _shared_strips(cores: list[tuple[Mapping[str, Any], Row]]) -> Row:
     return {key: next(iter(found), None) if len(found) < 2 else MIXED for key, found in out.items()}
 
 
-def cut_rows(h: Mapping[str, Any]) -> list[Row]:
+def cut_rows(h: Mapping[str, Any], *, wired: list[Row] | None = None) -> list[Row]:
     """One row for each cut a machine makes: loose wires that are cut alike together, then each cable, whose cores are
     not cut alone, with the strip length they share. What is bought with its wires is not cut."""
-    rows, found = {w["id"]: row for w, row in zip(h["wires"], wire_rows(h))}, {}
+    rows, found = {w["id"]: row for w, row in zip(h["wires"], wire_rows(h) if wired is None else wired)}, {}
     for w in h["wires"]:
         if w.get("cable") or w.get("comesWith"):
             continue
@@ -287,12 +291,20 @@ def system_bom_rows(view: Mapping[str, Any]) -> list[Row]:
 
 
 def _cell(value: Any, column: str = "") -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        if column == "mm2":
+            # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
+            return f"{value:g}"
+        return number(value) if isinstance(value, float) else str(value)
     if isinstance(value, list):
-        return (" / " if column == "markers" else "; " if column in ("not_in_catalog", "unknown") else " ").join(str(v) for v in value)
-    if column == "mm2" and isinstance(value, (int, float)):
-        # 0.35 and 0.75 mm² are sizes of their own, not 0.4 and 0.8.
-        return f"{value:g}"
-    return number(value) if isinstance(value, float) else "" if value is None else str(value)
+        text = (" / " if column == "markers" else "; " if column in ("not_in_catalog", "unknown") else " ").join(str(v) for v in value)
+    else:
+        text = str(value)
+    return f"{CSV_SPREADSHEET_TEXT_GUARD}{text}" if text.startswith(_FORMULA_LEADS) else text
 
 
 def csv_text(columns: Iterable[str], rows: Iterable[Row], about: Mapping[str, Any] | None = None) -> str:

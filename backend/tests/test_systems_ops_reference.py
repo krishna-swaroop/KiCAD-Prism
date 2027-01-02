@@ -39,6 +39,16 @@ class OpsReferenceTests(unittest.TestCase):
         listed = tools_systems_files._ops({}, ops_reference.read()).render()
         self.assertIn("ops 51\n", listed)
 
+    def test_mcp_file_output_reports_files_left_out_of_zip(self) -> None:
+        with_missing = tools_systems_files._file(
+            {}, {"file": "all.zip", "url": "https://prism.example/all.zip", "bytes": 1234, "leftOut": ["formboard.pdf", "continuity.pdf"]},
+        ).render()
+        self.assertIn("left_out: formboard.pdf,continuity.pdf", with_missing)
+        complete = tools_systems_files._file(
+            {}, {"file": "all.zip", "url": "https://prism.example/all.zip", "bytes": 1234},
+        ).render()
+        self.assertNotIn("left_out", complete)
+
     def test_the_docs_page_is_current(self) -> None:
         spec = importlib.util.spec_from_file_location("export_system_ops_page", ROOT / "backend/scripts/export_system_ops_page.py")
         script = importlib.util.module_from_spec(spec)
