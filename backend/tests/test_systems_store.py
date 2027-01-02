@@ -691,6 +691,9 @@ class SystemStoreTests(StoreCase):
         self.assertEqual(after.status_code, 200)
         self.assertFalse(after.json()["unexportedChanges"])
         self.assertEqual(after.json()["latestRevision"]["number"], 1)
+        # The etag alone follows the document, for those who may see the system.
+        self.assertEqual(client.get(f"{url}/etag").json(), {"etag": etag})
+        self.assertEqual(client.get("/api/systems/sys_none/etag").status_code, 404)
 
     def test_view_cache_isolates_roles_and_live_folder_changes(self) -> None:
         cached = Engine(

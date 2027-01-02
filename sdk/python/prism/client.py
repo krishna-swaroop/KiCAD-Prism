@@ -240,6 +240,14 @@ class Client(GeneratedClient):
 
     def get_system_if_changed(self, system_id: str, etag: str | None) -> dict[str, Any] | None:
         """The system's document, or ``None`` while it still has this ``etag``."""
+        if etag:
+            try:
+                if self.get_system_etag(system_id)["etag"] == etag:
+                    return None
+            except PrismError as failure:
+                # An older server cannot tell; where the system is gone, reading it says so.
+                if failure.status != 404:
+                    raise
         system = self.get_system(system_id)
         if etag and system.get("etag") == etag:
             return None

@@ -373,6 +373,8 @@ _HELD = {"not-joined": "a connector is not joined", "loose-end": "a curve ends o
 
 #: Seconds between looks at the design, which cost a millisecond, and at Prism.
 _LOOK_S, _ASK_S, _DRAG_DEBOUNCE_S, _IDLE_RESET_S = 0.03, 0.1, 0.12, 0.2
+#: The longest a harness waits for the design to be still before its curves are read point by point.
+_LONGEST_WAIT_S = 15.0
 
 
 def _link(client: Any, args: argparse.Namespace) -> int:
@@ -392,7 +394,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
     # After the first connection only the same design will do, whichever tab is in front.
     wanted = (args.design,) if args.design else ()
     said, body, revision, sent, asked, etag, view, layout = "", None, None, 0.0, 0.0, None, None, {}
-    last_change, pending_follow, redraw = 0.0, False, args.redraw
+    last_change, glimpsed, redraw = 0.0, None, args.redraw
 
     def say(text: str) -> None:
         nonlocal said
@@ -411,7 +413,7 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                     design = _design(cad, wanted)
                     wanted = tuple(filter(None, (design.get("path"), design["document_id"])))
                     drawing, revision, etag = Drawing(cad, design, args.system, args.harness, cache=cache), None, None
-                    view, pending_follow = None, False
+                    view = None
                 # Said again every few seconds, so that Prism knows the design is still open.
                 due = time.monotonic() - sent >= 3 or not sent
                 if (due or time.monotonic() - asked >= _ASK_S) and not args.read_only:
@@ -441,28 +443,28 @@ def _link(client: Any, args: argparse.Namespace) -> int:
                             drawn_rev = cad.revision(drawing.document)
                             if drawn_rev != revision:
                                 body = read()
-                                revision, due, pending_follow = drawn_rev, True, False
+                                revision, due = drawn_rev, True
                 now = cad.revision(drawing.document)
                 now_t = time.monotonic()
-                if now != revision:
+                if now not in (revision, glimpsed):
+                    glimpsed = now
                     quiet_before = now_t - last_change >= _IDLE_RESET_S
                     last_change = now_t
-                    if args.once or quiet_before:
+                    # Where a look takes long, it waits until the design has been still for as long.
+                    if args.once or quiet_before and drawing.slow_s < _DRAG_DEBOUNCE_S:
                         if view is not None and not args.read_only and not drawing.busy():
                             for line in drawing.follow(view, layout):
                                 say(f"{drawing.design['name']}: {line}")
                             now = cad.revision(drawing.document)
                         body = read()
-                        revision, due, pending_follow = now, True, False
-                    else:
-                        pending_follow = True
-                elif pending_follow and now_t - last_change >= _DRAG_DEBOUNCE_S:
+                        revision, due = now, True
+                elif now != revision and now_t - last_change >= max(_DRAG_DEBOUNCE_S, min(drawing.slow_s, _LONGEST_WAIT_S)):
                     if view is not None and not args.read_only and not drawing.busy():
                         for line in drawing.follow(view, layout):
                             say(f"{drawing.design['name']}: {line}")
                         now = cad.revision(drawing.document)
                     body = read()
-                    revision, due, pending_follow = now, True, False
+                    revision, due = now, True
                 if due and body is not None:
                     found = client.put_harness_cad(args.system, args.harness, body=body)
                     sent = time.monotonic()

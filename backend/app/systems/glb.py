@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 from typing import Any, Iterator, Mapping, Sequence
 
 import numpy as np
@@ -217,8 +218,32 @@ def bounds_mm(data: bytes, to: Sequence[float]) -> dict[str, list[float]]:
     return {"minMm": [round(float(v) * 1000, 4) for v in low], "maxMm": [round(float(v) * 1000, 4) for v in high]}
 
 
-def merged(data: bytes, to: Sequence[float]) -> bytes:
-    """The whole model as one node, a primitive per colour, its metres through ``to``."""
+#: The furthest a point may be from the origin, in steps of the detail, to fit three to a 64-bit key.
+_REACH = 1 << 20
+
+
+def _welded(points: np.ndarray, faces: np.ndarray, detail_mm: float) -> tuple[np.ndarray, np.ndarray]:
+    """The mesh with its points on a grid that moves none by more than ``detail_mm``, each there once, and without the
+    triangles that leaves flat. A mesh that is all smaller than that, or too far out, stays as it is."""
+    # Halfway across a cell, corner to corner, is as far as a point goes.
+    step = detail_mm / 1000 * 2 / math.sqrt(3)
+    cells = np.round(points.astype(np.float64) / step)
+    if not np.abs(cells).max() < _REACH:
+        return points, faces
+    x, y, z = (cells.astype(np.int64) + _REACH).T
+    _, first, cell = np.unique(x << 42 | y << 21 | z, return_index=True, return_inverse=True)
+    corners = cell[faces]
+    a, b, c = corners.T
+    corners = corners[(a != b) & (b != c) & (a != c)]
+    if not len(corners):
+        return points, faces
+    used, order = np.unique(corners, return_inverse=True)
+    return (cells[first[used]] * step).astype("<f4"), order.reshape(-1, 3).astype("<u4")
+
+
+def merged(data: bytes, to: Sequence[float], *, detail_mm: float = 0.0) -> bytes:
+    """The whole model as one node, a primitive per colour, its metres through ``to``. With ``detail_mm``,
+    points may move by that much, and those that meet become one."""
     chunks: list[bytes] = []
     views: list[dict[str, Any]] = []
     accessors: list[dict[str, Any]] = []
@@ -242,7 +267,10 @@ def merged(data: bytes, to: Sequence[float]) -> bytes:
             points = np.concatenate([p for p, _ in parts]).astype("<f4")
             if len(points) == 0:
                 raise ValueError("primitive has no points")
-            faces = np.concatenate([f.astype("<u4") + np.uint32(s) for (_, f), s in zip(parts, starts)]).reshape(-1)
+            faces = np.concatenate([f.astype("<u4") + np.uint32(s) for (_, f), s in zip(parts, starts)])
+            if detail_mm and len(faces):
+                points, faces = _welded(points, faces, detail_mm)
+            faces = faces.reshape(-1)
             at = add(points, 34962, componentType=5126, type="VEC3", min=points.min(axis=0).tolist(), max=points.max(axis=0).tolist())
             order = add(faces, 34963, componentType=5125, type="SCALAR")
             primitives.append({"attributes": {"POSITION": at}, "indices": order, "material": len(materials)})

@@ -8406,6 +8406,10 @@ class SystemCreate(TypedDict, total=False):
     name: str
 
 
+class SystemEtag(TypedDict, total=True):
+    etag: str
+
+
 class SystemExport(TypedDict, total=False):
     label: str
 
@@ -11813,6 +11817,14 @@ class GeneratedClient:
             "/api/v1/systems/{system_id}/changes",
             path_params={"system_id": system_id},
             query={"occurrence": occurrence},
+        )
+
+    def get_system_etag(self, system_id: str) -> SystemEtag:
+        """Read only the etag of a system's working copy"""
+        return self._request(
+            "GET",
+            "/api/v1/systems/{system_id}/etag",
+            path_params={"system_id": system_id},
         )
 
     def get_system_model(self, system_id: str, file: str) -> Any:

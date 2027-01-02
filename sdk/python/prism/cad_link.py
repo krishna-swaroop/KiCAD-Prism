@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import math
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any, Mapping
@@ -48,6 +49,8 @@ class Drawing:
         self._seen: dict[str, list[float]] = {}
         # The curves as they were when last read point by point, and those points.
         self._read: tuple[list[dict[str, Any]], dict[str, list[list[float]]]] = ([], {})
+        #: How long reading those points last took. It copies the whole design, which with its boards in it is gigabytes.
+        self.slow_s = 0.0
         self._parts = Placement(cad, design, system, cache=cache, download=lambda *_: None, upload=lambda *_: "", read_only=True)
 
     def _state(self, *, sketches: bool) -> dict[str, Any]:
@@ -187,10 +190,13 @@ class Drawing:
         """The curves with the points along them, cut wherever another one ends partway."""
         # Reading the points takes a copy of the whole design.
         if self._read[0] != pieces:
+            began = time.monotonic()
             try:
                 self._read = (pieces, self.cad.paths(self.document, sketch, self._cache, wires=wires))
             except (SolidCraftError, OSError, ValueError):
                 return pieces
+            finally:
+                self.slow_s = time.monotonic() - began
         paths = self._read[1]
         ends = [(p["curve"], p[side]) for p in pieces for side in ("from", "to")]
         out = []

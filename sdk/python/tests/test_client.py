@@ -224,15 +224,20 @@ class PerfTransportTests(unittest.TestCase):
         client._request("PUT", "/api/systems/sys_1/harnesses/h1/cad", body={"routes": []})
         self.assertNotIn("Idempotency-Key", transport.call["headers"])
 
-    def test_get_system_if_changed_compares_etag_without_stale_304(self) -> None:
-        same = response({"id": "sys_1", "etag": '"system:sys_1:2"', "unexportedChanges": False})
+    def test_get_system_if_changed_reads_the_document_only_when_it_has_changed(self) -> None:
         changed = response({"id": "sys_1", "etag": '"system:sys_1:3"', "unexportedChanges": True})
-        transport = FakeTransport(same, changed)
+        transport = FakeTransport(response({"etag": '"system:sys_1:2"'}), response({"etag": '"system:sys_1:3"'}), changed)
         client = Client("https://prism.example", transport=transport)
         self.assertIsNone(client.get_system_if_changed("sys_1", '"system:sys_1:2"'))
         self.assertNotIn("If-None-Match", transport.calls[0]["headers"])
         self.assertEqual(transport.calls[0]["headers"]["Accept-Encoding"], "gzip")
         self.assertEqual(client.get_system_if_changed("sys_1", '"system:sys_1:2"')["etag"], '"system:sys_1:3"')
+        self.assertEqual([c["url"].rsplit("/", 1)[1] for c in transport.calls], ["etag", "etag", "sys_1"])
+
+    def test_get_system_if_changed_on_a_server_that_only_sends_it_whole(self) -> None:
+        whole = response({"id": "sys_1", "etag": '"system:sys_1:2"'})
+        client = Client("https://prism.example", transport=FakeTransport(response({"detail": "Not Found"}, status=404), whole))
+        self.assertIsNone(client.get_system_if_changed("sys_1", '"system:sys_1:2"'))
 
 
 if __name__ == "__main__":
