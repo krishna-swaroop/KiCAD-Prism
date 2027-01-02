@@ -426,6 +426,7 @@ class Drawing:
             was = own.get("agreed") or {}
             # One moved since Prism was told of it is not what Prism took.
             now = {c: at for c, at in now.items() if _same(self._told.get(c, at), at)}
+            now = {c: now[c] for b in same if b in drawn and b in from_cad and all(c in now for c in drawn[b]["curves"]) for c in drawn[b]["curves"]}
             # Which path Prism has of each, noted only with the curve it is of: one may change without the other.
             paths = {b: path for b in same if b in drawn and b in from_cad and (path := bundles[b]["run"].get("pathId")) and all(c in now for c in drawn[b]["curves"])}
             if any(not _same(was.get(c), at) for c, at in now.items()) or any((own.get("taken") or {}).get(b) != path for b, path in paths.items()):

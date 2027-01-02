@@ -515,6 +515,20 @@ class SeatTests(unittest.TestCase):
         self.drawing.draw(self.shaped(cad={"b3": "a1"}), {}, same=["b3"])
         self.assertEqual(self.drawing.read()["agreed"], {})
 
+    def test_a_bundle_drawn_in_two_pieces_is_taken_whole_or_not_at_all(self) -> None:
+        self.drawing.draw(self.see(), {})
+        note, = self.cad.notes.values()
+        note["bundles"]["b3"]["curves"] += note["bundles"]["b1"]["curves"]
+        self.hand("b3", 4, [0, 280, 10])
+        self.drawing.draw(self.shaped(cad={"b3": "a1"}), {}, same=["b3"])
+        self.hand("b3", 4, [0, 250, 10])
+        self.hand("b1", 0, [0, 5, 10])
+        self.drawing.read()
+        # One piece is put back after Prism was told of both.
+        self.hand("b1", 0, [0, 0, 10])
+        self.drawing.draw(self.shaped(cad={"b3": "a2"}), {}, same=["b3"])
+        self.assertEqual(self.drawing.read()["agreed"], {})
+
     def test_the_same_length_by_chance_is_no_agreement(self) -> None:
         self.drawing.draw(self.see(), {})
         self.hand("b3", 4, [0, 280, 10])
