@@ -790,3 +790,37 @@ fn a_bundle_turns_before_what_its_connector_faces() {
     // No room for the connector itself.
     assert_eq!(run(8.0).0, 1);
 }
+
+#[test]
+fn a_cable_is_as_thick_in_a_cross_section_as_its_part_says() {
+    let (doc, _) = system(
+        &[
+            ("a", board([10.0, 20.0], "top", false)),
+            ("b", board([50.0, 30.0], "top", false)),
+        ],
+        &[],
+    );
+    let sources = json!({
+        "boards": { "a@abcdef1": board([10.0, 20.0], "top", false), "b@abcdef1": board([50.0, 30.0], "top", false) },
+        "catalog": { "parts": { "cable": { "componentId": "k", "mpn": "CABLE", "harness": { "role": "cable", "odMm": 7.5 } } } },
+    });
+    let sources: Sources = serde_json::from_value(sources).expect("sources");
+    let pose = json!({ "translationMm": [200.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] });
+    let wire = |n: &str| json!({ "a": { "at": "c1", "cavity": n }, "b": { "at": "c2", "cavity": n }, "cable": "cb1", "core": n });
+    let doc = apply(
+        &doc,
+        &json!([
+            { "op": "set-poses", "items": { "b": pose } },
+            { "op": "connect", "id": "l1", "kind": "link", "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } },
+            { "op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"] },
+            { "op": "add-harness-items", "harness": "h1", "list": "cables", "items": [{ "kind": "cable", "part": "CABLE" }] },
+            { "op": "add-harness-items", "harness": "h1", "list": "wires", "items": [wire("1"), wire("2")] },
+            { "op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{ "a": "c1", "b": "c2" }] },
+        ]),
+    )
+    .expect("a cable");
+    let view = json!(prism_systems::view(&doc, &sources));
+    let section = &view["harnesses"][0]["bundles"][0]["run"]["section"];
+    assert_eq!(section.as_array().map(Vec::len), Some(1), "{section}");
+    assert_eq!(section[0]["d"], 7.5);
+}

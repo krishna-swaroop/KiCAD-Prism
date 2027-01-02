@@ -116,6 +116,17 @@ fn outputs_on_two_boards_fight() {
         found(&[J, u], &[J, u]),
         ["outputs-joined: S: outputs joined: A U1.4, B U1.4"]
     );
+    // Two nets of one board that only the other board joins.
+    let (own, other): (&[_], &[_]) = (
+        &[("1", "S", "passive"), ("2", "T", "passive")],
+        &[("1", "N", "passive"), ("2", "N", "passive")],
+    );
+    let two: (&str, &[(&str, &str, &str)]) = ("U1", &[("4", "S", "output"), ("5", "T", "output")]);
+    let joined = found(&[("J1", own), two], &[("J1", other)]);
+    assert!(
+        joined.iter().any(|f| f.starts_with("outputs-joined")),
+        "{joined:?}"
+    );
     // An FPGA symbol that calls even its grounds outputs says nothing about its pins.
     let untyped: (&str, &[(&str, &str, &str)]) =
         ("U1", &[("4", "S", "output"), ("9", "GND", "output")]);

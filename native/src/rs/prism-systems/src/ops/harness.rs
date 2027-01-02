@@ -532,19 +532,14 @@ impl Batch<'_> {
     }
 
     /// Refuse a wire onto a pin its board keeps unconnected, unless the wire says why.
-    fn reserved(&self, harness: &Harness, touched: impl Fn(&Wire) -> bool) -> Step {
-        let Some(sources) = self.sources else {
-            return Ok(());
-        };
-        let mut wires = harness
-            .wires
-            .iter()
-            .filter(|w| w.note.is_none() && touched(w))
-            .peekable();
-        if wires.peek().is_none() {
+    fn reserved(&mut self, harness: &Harness, touched: impl Fn(&Wire) -> bool) -> Step {
+        if self.sources.is_none() {
             return Ok(());
         }
-        let interfaces = crate::sources::interfaces(&self.doc, sources);
+        let wires = harness
+            .wires
+            .iter()
+            .filter(|w| w.note.is_none() && touched(w));
         for wire in wires {
             for end in wire.ends() {
                 let Some((occ, conn)) = harness
@@ -553,9 +548,8 @@ impl Batch<'_> {
                 else {
                     continue;
                 };
-                let pin = interfaces
-                    .get(occ)
-                    .and_then(|i| i.connector(conn))
+                let pin = self
+                    .connector(occ, conn)
                     .zip(end.cavity.as_deref())
                     .and_then(|(c, cavity)| c.pin(cavity));
                 if pin.is_some_and(is_reserved) {

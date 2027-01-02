@@ -56,27 +56,35 @@ impl<'a> Context<'a> {
         interfaces: &'a Interfaces,
         catalog: &'a Catalog,
     ) -> Self {
-        let mut carried = HashMap::new();
+        let mut cx = Self::of_mates(document, interfaces, catalog);
         for patch in &document.patches {
             for (number, on) in &patch.pins {
                 for p in on {
                     let pin = [patch.id.as_str(), p.link.as_str(), p.pin.as_str()];
-                    carried.entry(pin).or_insert(number.as_str());
+                    cx.carried.entry(pin).or_insert(number.as_str());
                 }
             }
         }
-        let mut cx = Self {
-            document,
-            interfaces,
-            catalog,
-            intents: HashMap::new(),
-            carried,
-        };
         let links = document.connections.iter().filter(|c| c.kind == "link");
         cx.intents = links
             .filter_map(|link| Some((link.id.as_str(), Intent::of(&cx, link)?)))
             .collect();
         cx
+    }
+
+    /// For work on mates alone: it knows nothing of what links are meant to join.
+    pub(crate) fn of_mates(
+        document: &'a Document,
+        interfaces: &'a Interfaces,
+        catalog: &'a Catalog,
+    ) -> Self {
+        Self {
+            document,
+            interfaces,
+            catalog,
+            intents: HashMap::new(),
+            carried: HashMap::new(),
+        }
     }
 
     /// What a link is meant to join; None when a connector of it is not there.

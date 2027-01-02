@@ -99,6 +99,7 @@ pub fn apply_checked(
         now,
         nesting,
         sources,
+        reading: Reading::default(),
     };
     for (index, raw) in ops.iter().enumerate() {
         let index = i64::try_from(index).unwrap_or(i64::MAX);
@@ -126,6 +127,9 @@ pub fn apply_checked(
             return Err(refuse(name, "unknown-op", format!("unknown op {name}")));
         };
         handler(&mut batch, op).map_err(|r| refuse(name, r.reason, r.detail))?;
+        if !matches!(name, "accept-finding" | "unaccept-finding") {
+            batch.reading.findings = None;
+        }
     }
     if document_chars(&batch.doc) > MAX_DOCUMENT_CHARS {
         let last = i64::try_from(ops.len()).unwrap_or(i64::MAX) - 1;
@@ -201,7 +205,10 @@ mod harness;
 mod mapping;
 mod patch;
 mod place;
+mod reading;
 mod stack;
+
+use reading::Reading;
 
 /// The name of every op this engine applies.
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -418,20 +425,17 @@ struct Batch<'a> {
     now: &'a str,
     nesting: Option<&'a Nesting>,
     sources: Option<&'a Sources>,
+    reading: Reading,
 }
 
 impl Batch<'_> {
     /// Refuse a mate end on a connector whose mount is `cable`. Unread mounts pass.
-    fn rigid(&self, ends: [&End; 2]) -> Step {
+    fn rigid(&mut self, ends: [&End; 2]) -> Step {
         let Some(sources) = self.sources else {
             return Ok(());
         };
-        let interfaces = crate::sources::interfaces(&self.doc, sources);
         for end in ends {
-            let Some(conn) = interfaces
-                .get(&end.occ)
-                .and_then(|i| i.connector(&end.conn))
-            else {
+            let Some(conn) = self.connector(&end.occ, &end.conn) else {
                 continue;
             };
             let mount = conn.mount.clone().filter(|m| !m.is_empty()).or_else(|| {
@@ -993,11 +997,8 @@ fn accept_finding(b: &mut Batch<'_>, op: &Op) -> Step {
     // Kept with what it accepts, so that it opens again when that changes.
     let fingerprint = match (explicit_fp, b.sources) {
         (None, Some(sources)) => {
-            let now = crate::view(&b.doc, sources).findings;
-            let found = now.into_iter().find(|f| f.key == key);
-            found
-                .ok_or_else(|| reject("not-found", format!("there is no problem {key}")))?
-                .fingerprint
+            let found = b.fingerprint(sources, &key);
+            found.ok_or_else(|| reject("not-found", format!("there is no problem {key}")))?
         }
         (given, _) => given,
     };

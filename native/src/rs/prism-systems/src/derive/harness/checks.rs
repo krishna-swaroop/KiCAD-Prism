@@ -2,7 +2,7 @@
 
 use super::clear::{Solid, through};
 use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
-use super::parts::{combined, on_cavity};
+use super::parts::{combined, on_cavity, seals};
 use super::ratings;
 use super::size::{Size, takes};
 use super::{Findings, Shared, Work, bought, is_reserved, name_pairs, point_at};
@@ -616,8 +616,11 @@ fn unsealed(work: &Work<'_>, end: &EndOut, findings: &mut Findings<'_>) {
     let unsealed: Vec<String> = end
         .pins
         .iter()
-        .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
-        .filter(|p| item.finish_at(&p.number).is_none())
+        .filter(|p| !p.wires.is_empty() && item.finish_at(&p.number).is_none())
+        .filter(|p| match &p.seal {
+            Some(own) => seals(work, own, &on_cavity(work, &item.id, &p.number)) == Some(false),
+            None => !item.seals.is_empty(),
+        })
         .map(|p| p.number.clone())
         .collect();
     if !unsealed.is_empty() {

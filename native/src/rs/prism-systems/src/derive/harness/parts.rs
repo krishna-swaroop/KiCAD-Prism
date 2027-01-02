@@ -79,19 +79,16 @@ pub(super) fn contact(
     if end.finish_at(cavity).is_some_and(|f| !f.gripped()) {
         return None;
     }
+    let load = combined(work, wires);
+    let fits = |mpn: &str| load?.taken_by(work.cx.catalog.facts(mpn));
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.contact.clone()) {
-        return Some(Choice {
-            mpn: own,
-            checked: true,
-        });
+        let checked = fits(&own).is_some();
+        return Some(Choice { mpn: own, checked });
     }
     if !end.chooses(cavity) {
         return None;
     }
-    let load = combined(work, wires);
-    choose(&end.contacts, |mpn| {
-        load?.taken_by(work.cx.catalog.facts(mpn))
-    })
+    choose(&end.contacts, fits)
 }
 
 pub(super) fn seal(
@@ -103,19 +100,18 @@ pub(super) fn seal(
     if end.finish_at(cavity).is_some() {
         return None;
     }
+    let fits = |mpn: &str| seals(work, mpn, wires);
     if let Some(own) = end.cavities.get(cavity).and_then(|c| c.seal.clone()) {
-        return Some(Choice {
-            mpn: own,
-            checked: true,
-        });
+        let checked = fits(&own).is_some();
+        return Some(Choice { mpn: own, checked });
     }
-    let mm = match wires {
-        [one] => work.diameter(one),
-        _ => None,
-    };
-    choose(&end.seals, |mpn| {
-        takes_diameter(work.cx.catalog.facts(mpn), mm?)
-    })
+    choose(&end.seals, fits)
+}
+
+/// Whether the seal `mpn` fits what is on its cavity; None when that is not known.
+pub(super) fn seals(work: &Work<'_>, mpn: &str, wires: &[&Wire]) -> Option<bool> {
+    let [one] = wires else { return None };
+    takes_diameter(work.cx.catalog.facts(mpn), work.diameter(one)?)
 }
 
 /// The wires on a cavity, in the harness's order.

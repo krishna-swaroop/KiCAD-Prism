@@ -101,6 +101,14 @@ fn sources() -> Sources {
             json!({ "role": "contact", "contactFamily": "F", "gaugeMinAwg": "30", "gaugeMaxAwg": "20",
                     "stripMm": 4.0, "insertionMm": 4.5 }),
         ),
+        part(
+            "SMALL",
+            json!({ "role": "seal", "diameterMinMm": 0.5, "diameterMaxMm": 1.5 }),
+        ),
+        part(
+            "BIG",
+            json!({ "role": "seal", "diameterMinMm": 4.0, "diameterMaxMm": 6.0 }),
+        ),
         part("SHELL", json!({ "role": "backshell", "entryMm": 12.0 })),
         part(
             "RATED",
@@ -2446,4 +2454,52 @@ fn a_harness_carries_notes_and_pictures_for_the_workshop() {
     ] {
         assert!(apply(&noted, &set(bad)).is_err());
     }
+}
+
+#[test]
+fn a_seal_or_contact_chosen_for_one_pin_is_checked_like_any_other() {
+    let doc = done(
+        &wired(),
+        &json!([
+            set(
+                "wires",
+                &json!(["w1", "w2", "w3"]),
+                &json!({ "part": "WIRE", "awg": 24 })
+            ),
+            set(
+                "ends",
+                &json!(["c1"]),
+                &json!({ "cavities": {
+                "1": { "seal": "BIG" }, "2": { "seal": "SMALL" },
+                "3": { "seal": "NOBODY KNOWS", "contact": "NOR THIS" } } })
+            )
+        ]),
+    );
+    let view = view(&doc);
+    let seals: Vec<&str> = view
+        .findings
+        .iter()
+        .filter(|f| f.code == "harness.seal-size")
+        .map(|f| f.message.as_str())
+        .collect();
+    assert_eq!(seals.len(), 1, "{seals:?}");
+    assert!(seals[0].ends_with("on pin 1"), "{seals:?}");
+    let pins = json!(view.harnesses[0].ends[0].pins);
+    assert_eq!(pins[1]["unchecked"], Value::Null);
+    assert_eq!(pins[2]["unchecked"], json!(["contact", "seal"]));
+}
+
+#[test]
+fn a_wire_on_a_wrong_pin_at_both_ends_is_two_findings() {
+    let wire = json!([{ "a": cav("c1", "99"), "b": cav("c2", "99") }]);
+    let doc = done(&base(), &json!([add("wires", &wire)]));
+    let view = view(&doc);
+    let wrong: Vec<&str> = view
+        .findings
+        .iter()
+        .filter(|f| f.code == "harness.pin-missing")
+        .map(|f| f.key.as_str())
+        .collect();
+    assert_eq!(wrong.len(), 2, "{wrong:?}");
+    assert_ne!(wrong[0], wrong[1]);
 }

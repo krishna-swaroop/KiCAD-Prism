@@ -409,3 +409,19 @@ fn a_new_version_that_joins_other_pins_says_so() {
         ]
     );
 }
+
+#[test]
+fn every_problem_of_a_device_is_listed() {
+    let device = json!({ "op": "add-occurrence", "id": "radio", "name": "Radio", "kind": "device",
+        "source": { "componentId": "c1", "revisionId": "r1" } });
+    let doc = with(&Document::empty(), json!([device])).expect("it applies");
+    let sources: Sources = serde_json::from_value(json!({ "catalog": { "devices": { "c1|r1": {
+        "found": true, "isDevice": true, "connectors": [],
+        "errors": [{ "code": "x", "message": "no connectors" }, { "code": "y", "message": "no model" }] } } } }))
+    .expect("sources");
+    let view = json!(prism_systems::view(&doc, &sources));
+    let findings = view["findings"].as_array().unwrap().iter();
+    let errors = findings.filter(|f| f["code"] == "device.not-ready");
+    let said: Vec<&str> = errors.filter_map(|f| f["message"].as_str()).collect();
+    assert_eq!(said, ["Radio: no connectors", "Radio: no model"]);
+}

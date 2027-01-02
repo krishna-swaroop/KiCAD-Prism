@@ -119,7 +119,7 @@ fn reused(cx: &Context<'_>, faces: &HashMap<String, Faces>, findings: &mut Findi
     }
 }
 
-fn connection(
+pub(super) fn connection(
     cx: &Context<'_>,
     connection: &Connection,
     findings: &mut Findings<'_>,

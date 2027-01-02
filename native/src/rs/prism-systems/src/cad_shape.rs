@@ -113,12 +113,12 @@ struct Edge {
     pieces: Vec<usize>,
 }
 
-fn reach(edges: &[(usize, usize)], start: usize, without: Option<usize>) -> BTreeSet<usize> {
+fn reach(edges: &[(usize, usize)], start: usize) -> BTreeSet<usize> {
     let mut seen = BTreeSet::from([start]);
     let mut left = vec![start];
     while let Some(here) = left.pop() {
-        for (i, (a, b)) in edges.iter().enumerate() {
-            if Some(i) != without && (*a == here || *b == here) {
+        for (a, b) in edges {
+            if *a == here || *b == here {
                 let far = if *a == here { *b } else { *a };
                 if seen.insert(far) {
                     left.push(far);
@@ -130,8 +130,21 @@ fn reach(edges: &[(usize, usize)], start: usize, without: Option<usize>) -> BTre
 }
 
 fn splits(edges: &[(usize, usize)], fixed: &BTreeMap<usize, String>) -> Vec<Split> {
-    let side = |start, i| -> BTreeSet<String> {
-        let seen = reach(edges, start, Some(i));
+    let mut on: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+    for (i, (a, b)) in edges.iter().enumerate() {
+        on.entry(*a).or_default().push((i, *b));
+        on.entry(*b).or_default().push((i, *a));
+    }
+    let side = |start: usize, without: usize| -> BTreeSet<String> {
+        let mut seen = BTreeSet::from([start]);
+        let mut left = vec![start];
+        while let Some(here) = left.pop() {
+            for (i, far) in on.get(&here).into_iter().flatten() {
+                if *i != without && seen.insert(*far) {
+                    left.push(*far);
+                }
+            }
+        }
         seen.iter().filter_map(|v| fixed.get(v).cloned()).collect()
     };
     edges
@@ -237,7 +250,7 @@ impl Drawing {
         // What touches none of the harness is something else someone drew.
         let pairs = |edges: &[Edge]| edges.iter().map(|e| (e.a, e.b)).collect::<Vec<_>>();
         let all = pairs(&edges);
-        edges.retain(|e| reach(&all, e.a, None).iter().any(|v| fixed.contains_key(v)));
+        edges.retain(|e| reach(&all, e.a).iter().any(|v| fixed.contains_key(v)));
         // A point two curves meet at is only a joint in one bundle.
         loop {
             let ways = |v: usize| -> Vec<usize> {
@@ -279,7 +292,7 @@ impl Drawing {
         }
         let own = pairs(&edges);
         let parts = |edges: &[(usize, usize)], points: BTreeSet<usize>| {
-            let sets = points.iter().map(|p| reach(edges, *p, None));
+            let sets = points.iter().map(|p| reach(edges, *p));
             sets.collect::<BTreeSet<_>>().len()
         };
         let used = own.iter().flat_map(|(a, b)| [*a, *b]);
@@ -290,7 +303,7 @@ impl Drawing {
         }
         if count > parts(&tree.edges, (0..tree.names.len()).collect()) {
             let first = fixed.keys().next().copied().unwrap_or_default();
-            let with = reach(&own, first, None);
+            let with = reach(&own, first);
             let away = fixed.iter().find(|(v, _)| !with.contains(v));
             return Err(("not-joined", away.map(|(_, name)| name.clone())));
         }

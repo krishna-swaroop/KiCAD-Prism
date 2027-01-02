@@ -141,13 +141,21 @@ fn guessed(cx: &Context<'_>, mate: &Connection, out: Option<&ConnectionOut>) -> 
 /// The sides worth keeping, of the mates between two stack-through connectors that have none stored:
 /// those that no guess had a part in.
 pub(crate) fn settled(cx: &Context<'_>) -> HashMap<String, Faces> {
-    let mut findings = super::findings::Findings::new(&[]);
-    let (connections, _) = super::mates::connections(cx, &mut findings);
-    let out: HashMap<&str, &ConnectionOut> =
-        connections.iter().map(|c| (c.id.as_str(), c)).collect();
-    let mates = cx.document.connections.iter().filter(|c| c.kind == "mate");
+    let mates = || cx.document.connections.iter().filter(|c| c.kind == "mate");
+    let stacks = |c: &Connection| [cx.stacks(&c.a), cx.stacks(&c.b)];
     let (mut open, others): (Vec<_>, Vec<_>) =
-        mates.partition(|c| c.faces.is_none() && cx.stacks(&c.a) && cx.stacks(&c.b));
+        mates().partition(|c| c.faces.is_none() && stacks(c) == [true, true]);
+    if open.is_empty() {
+        return HashMap::new();
+    }
+    // The pins joined say something only of a mate with an ordinary connector.
+    let mut findings = super::findings::Findings::new(&[]);
+    let mut union = super::nets::Union::default();
+    let mixed: Vec<ConnectionOut> = mates()
+        .filter(|c| stacks(c) != [true, true])
+        .map(|c| super::mates::connection(cx, c, &mut findings, &mut union))
+        .collect();
+    let out: HashMap<&str, &ConnectionOut> = mixed.iter().map(|c| (c.id.as_str(), c)).collect();
     let ends = |c: &Connection| {
         [
             (c.a.occ.clone(), c.a.conn.clone()),
@@ -174,9 +182,10 @@ pub(crate) fn settled(cx: &Context<'_>) -> HashMap<String, Faces> {
             break;
         }
     }
+    let faces = faces(cx, &mixed);
     let sides = open
         .into_iter()
-        .filter_map(|c| Some((c.id.clone(), out.get(c.id.as_str())?.faces?)));
+        .filter_map(|c| Some((c.id.clone(), *faces.get(&c.id)?)));
     sides.filter(|(_, f)| *f != Faces::default()).collect()
 }
 
