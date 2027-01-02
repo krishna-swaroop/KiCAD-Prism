@@ -192,7 +192,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
   const facing = (id: string): Through => { const [a] = endsOf(document, h, crossing.find((s) => s.link === id)!); return { patch, half: isFar(a!.id) ? "b" : "a" }; };
   const ops: Op[] = [
     ...mappings,
-    { op: "add-patch", id: patch, name: patchName(document, patch), pinCount: Math.max(1, cavity), cut: { harness: h.id, items: went, lengths } },
+    { op: "add-patch", id: patch, name: patchName(document, patch), pinCount: Math.max(1, cavity), cut: { harness: h.id, other: far, items: went, lengths } },
     ...crossing.map((s): Op => {
       const through = [...(linkOf(document, s.link)!.through ?? [])];
       through.splice(s.from === undefined ? 0 : through.findIndex((x) => x.patch === s.from) + 1, 0, facing(s.link));
@@ -288,7 +288,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   // What was cut off this harness takes the numbers it had here again. Anything else gets a new one: its own may have
   // been another item's here.
   const before = document.patches?.find((x) => x.id === patch)?.cut;
-  const was = before?.harness === own.id ? before : undefined;
+  const was = before?.harness === own.id && before.other === far?.h.id ? before : undefined;
   const used = new Set(HARNESS_LISTS.flatMap((list) => (own[list] ?? []).map((x) => x.id)));
   const ours = (id: string) => !!was?.items?.includes(id) && !used.has(id);
   const stop = (e: HarnessEnd) => (e.patch ? `${e.patch} ${e.half}` : e.occ ? `${e.occ}/${e.conn}` : null);
@@ -349,7 +349,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   for (const w of mine) {
     const twin = twins.get(w);
     if (!twin) { if (w.core !== "S") lost.push(designator(w.id)); continue; }
-    const mm = w.lengthMm === undefined && twin.lengthMm === undefined && untouched ? was?.lengths?.[w.id] : sum(w.lengthMm, twin.lengthMm);
+    const mm = w.lengthMm === undefined && twin.lengthMm === undefined && twin.id === w.id && untouched ? was?.lengths?.[w.id] : sum(w.lengthMm, twin.lengthMm);
     const { lengthMm: _, ...rest } = bare(w);
     back.push({ ...rest, [onPatch(near, w)!]: over(twin[onPatch(far!, twin) === "a" ? "b" : "a"]), ...(mm === undefined ? {} : { lengthMm: mm }) });
   }

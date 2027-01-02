@@ -754,7 +754,7 @@ fn moving_a_patch_pin_moves_the_wires_of_both_harnesses() {
     assert_eq!(found.patches[0].pins[4].b, ["h2/w2"]);
     let onto = json!([{ "op": "move-patch-pins", "id": "pc1", "moves": { "1": "2" } }]);
     assert_eq!(refused(&patched(), &onto).0, "cavity-taken");
-    let cut = |mm: f64| json!({ "harness": "h1", "items": ["c2"], "lengths": { "b1": mm } });
+    let cut = |mm: f64| json!({ "harness": "h1", "other": "h2", "items": ["c2"], "lengths": { "b1": mm } });
     let put = |mm: f64| json!([{ "op": "set-patch", "id": "pc1", "set": { "cut": cut(mm) } }]);
     assert_eq!(done(&doc, &put(0.0))["patches"][0]["cut"], cut(0.0));
     assert_eq!(refused(&doc, &put(-1.0)).0, "invalid");

@@ -57,6 +57,8 @@ impl Half {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Cut {
     pub harness: String,
+    /// The harness made of what was beyond it.
+    pub other: String,
     /// The items that went to the other harness, by the ids they had here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,

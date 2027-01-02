@@ -215,7 +215,7 @@
     {"name": "mounting", "required": false, "description": "`loose` (the default) or `panel`."},
     {"name": "pinCount", "required": true, "description": "How many pins, numbered from 1."},
     {"name": "part", "required": false, "description": "A feed-through's part number."},
-    {"name": "cut", "required": false, "description": "What it was put in, so that taking it out gives that back: `harness`, the `items` that went to the other harness, and the known `lengths` in mm of the bundle and wires it cuts, by id."},
+    {"name": "cut", "required": false, "description": "What it was put in, so that taking it out gives that back: `harness`, the `other` harness made of what was beyond it, the `items` that went there, and the known `lengths` in mm of the bundle and wires it cuts, by id."},
     {"name": "at", "required": false, "description": "A `spot`: where half `a`'s harness plugs in, on its 3D shape.", "shapes": ["spot"]}],
    "example": {"op": "add-patch", "id": "pc-door", "name": "Door", "kind": "plug-socket", "mounting": "panel", "pinCount": 9}},
   {"op": "set-patch", "group": "Patch connectors", "description": "Change a patch connector.",

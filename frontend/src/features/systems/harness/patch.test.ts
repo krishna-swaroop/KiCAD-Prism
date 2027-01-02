@@ -32,7 +32,7 @@ const at = (h: ViewHarness) => h.wires.map((w) => `${w.id} ${[w.a, w.b].map((e) 
 it("cuts a harness in two, each wire on through its own pin and shields shell to shell", () => {
   const cut = cutAt(0, 0.25);
   const [near, far] = all(cut);
-  expect(cut.patches).toEqual([{ id: "pc1", name: "PC1", pinCount: 3, cut: { harness: "h1", items: ["c2", "c3", "bp1", "b2", "b3"], lengths: { b1: 200, w2: 320 } } }]);
+  expect(cut.patches).toEqual([{ id: "pc1", name: "PC1", pinCount: 3, cut: { harness: "h1", other: "h2", items: ["c2", "c3", "bp1", "b2", "b3"], lengths: { b1: 200, w2: 320 } } }]);
   expect(cut.connections!.map((c) => c.through)).toEqual([[{ patch: "pc1", half: "a" }], [{ patch: "pc1", half: "a" }]]);
   expect([near.name, near.links, far.name, far.links]).toEqual(["Main", [{ link: "l1", to: "pc1" }, { link: "l2", to: "pc1" }], "Main 2", [{ link: "l1", from: "pc1" }, { link: "l2", from: "pc1" }]]);
   expect([near, far].map((h) => h.bundles.map((b) => [b.a, b.b, b.lengthMm, b.coverings?.length ?? 0]))).toEqual([
@@ -90,6 +90,23 @@ it("does not give a number back to something else", () => {
   const [near, far] = all(cut);
   const edited = preview(cut, [item(near.id), { op: "remove-harness-items", harness: near.id, list: "nodes", ids: ["s1"] }, item(far.id)]);
   expect(all(made(edited, joinOps(edited, "pc1")))[0].nodes.map((n) => n.id).sort()).toEqual(["bp1", "s2"]);
+});
+
+it("takes nothing back from a harness that was not cut off it", () => {
+  // Another harness, with its own c2, is put on the far half in place of the one that was there.
+  const cut = preview(cutAt(0), [{ op: "remove-harness", id: "h2" }, { op: "add-harness", id: "h3", name: "Other", links: [{ link: "l1", from: "pc1" }], content: {
+    ends: [{ id: "c1", kind: "patch", patch: "pc1", half: "b" }, { id: "c2", kind: "connector", occ: "b", conn: "J1" }], wires: [{ id: "w2", a: cav("c1", "2"), b: cav("c2", "1") }],
+  } }]);
+  const [h] = all(made(cut, joinOps(cut, "pc1")));
+  expect(h.ends.map((e) => [e.id, e.occ])).toEqual([["c1", "a"], ["c5", "b"], ["c6", "c"]]);
+  expect(h.wires.map((w) => [w.b.at, w.lengthMm])).toEqual([["c5", undefined]]);
+  // A wire drawn anew beyond the cut is not as long as the one before it.
+  const again = cutAt(0);
+  const far = all(again)[1];
+  const old = far.wires.find((w) => w.id === "w2")!;
+  const redrawn = preview(again, [{ op: "remove-harness-items", harness: far.id, list: "wires", ids: ["w2"] },
+    { op: "add-harness-items", harness: far.id, list: "wires", items: [{ a: { at: old.a.at, cavity: old.a.cavity }, b: cav("c3", "2") }] }]);
+  expect(all(made(redrawn, joinOps(redrawn, "pc1")))[0].wires.find((w) => w.id === "w2")!.lengthMm).toBeUndefined();
 });
 
 it("cuts a bundle of no length, and a link whose pins share one", () => {
