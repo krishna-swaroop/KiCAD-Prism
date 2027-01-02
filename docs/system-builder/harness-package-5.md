@@ -1,9 +1,14 @@
 # Package 5: variants, and connectors that mate more than once
 
-Status: proposed, no code yet. It answers the last two points of issue #1520 and follows
+Status: **variants are parked** (2027-01-02) until the harness workflow has settled. Connectors that mate
+more than once are proposed, with no code yet.
+
+It answers the last two points of issue #1520 and follows
 [the harness plan](harness-plan.md).
 
-## Variants
+## Variants (parked)
+
+Kept as a starting point for when this is taken up again. Nothing here is agreed.
 
 A variant is one way to build the system: another cable length, a sensor left out. Today that
 takes a copy of the system, and the copies drift apart.
@@ -108,7 +113,7 @@ One long connector takes two or more parts, each on some of its pins.
 - Two mates on one connector are fine if they share no pin. If they do, the error names the pins.
 - Each group has its own row on the sheet.
 - The pin count check compares the group with the part.
-- Two parts on the **same** pins stay an error. If they are alternatives, they belong in two variants.
+- Two parts on the **same** pins stay an error. Showing them as alternatives needs variants.
 
 ## Order of work
 
@@ -116,13 +121,13 @@ One long connector takes two or more parts, each on some of its pins.
 | --- | --- | --- |
 | H5.1 | Faces, board gap, parts that mate with themselves | – |
 | H5.2 | Mates on sub-ports | – |
-| H5.3 | Variants in the engine: the stored form, `for_variant`, ops, checks per variant | – |
-| H5.4 | Variants on screen: picker, edit switch, differences, **Compare variants** | H5.3 |
-| H5.5 | Files per variant, revisions, packages, command line and MCP | H5.3 |
+| H5.3 (parked) | Variants in the engine: the stored form, `for_variant`, ops, checks per variant | – |
+| H5.4 (parked) | Variants on screen: picker, edit switch, differences, **Compare variants** | H5.3 |
+| H5.5 (parked) | Files per variant, revisions, packages, command line and MCP | H5.3 |
 
-H5.1 and H5.2 come first: they are small, and they remove errors people hit today.
+H5.1 and H5.2 do not depend on variants.
 
-## Risks
+## Risks of variants
 
 - **Editing the wrong scope.** The switch is always visible in a variant, starts at **All variants**,
   and everything that differs is marked with its Standard value and **Reset**.
