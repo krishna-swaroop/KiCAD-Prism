@@ -566,7 +566,7 @@ export function DcDropStudio({ projectId, canMutate, active, setupId, tab, headC
                             canEdit={canMutate}
                             active={active && tab === "setup" && !creating}
                             selected={selected}
-                            onSelect={(node) => { setSelected(node); setFactFocus(null); }}
+                            onSelect={(node) => { setSelected(node); setFactFocus(null); setFocus(null); }}
                             onEdit={edit}
                             onInfer={(mode) => void infer(mode)}
                             inferring={inferring}

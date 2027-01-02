@@ -228,7 +228,7 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
             raw_loads,
             key=lambda item: (-(item.current_a * rails[item.rail].voltage_v if item.rail in rails else 0.0), item.id),
         )
-        nodes = list(dict.fromkeys([*(f"converter:{c.id}" for c in convs), *(f"load:{l.id}" for l in loads)]))
+        nodes = list(dict.fromkeys([*(f"converter:{conv.id}" for conv in convs), *(f"load:{load.id}" for load in loads)]))
         node = nodes[0]
         part = _part_name(ref, ref)
         rail_shares: list[tuple[str, float]] = []

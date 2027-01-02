@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { CheckCircle2, ChevronRight, TriangleAlert, XCircle } from "lucide-react";
 import { toast } from "sonner";
 
@@ -24,7 +24,15 @@ export function WarningRow({ warning, onOpen, onSecondary }: {
     const [confirming, setConfirming] = useState(false);
     const [note, setNote] = useState("");
     const noteId = useId();
+    const rowRef = useRef<HTMLLIElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
+    const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+    useEffect(() => {
+        if (!confirming) return;
+        textareaRef.current?.focus({ preventScroll: true });
+        rowRef.current?.scrollIntoView({ block: "nearest" });
+    }, [confirming]);
 
     const isError = warning.severity === "error";
     const confirmable = warning.confirmable !== false;
@@ -72,7 +80,7 @@ export function WarningRow({ warning, onOpen, onSecondary }: {
     const iconTone = isError ? "text-destructive" : "text-warning";
 
     return (
-        <li className="space-y-1">
+        <li ref={rowRef} className="space-y-1">
             <div className="flex items-start gap-2">
                 <Icon className={cn("mt-0.5 size-3.5 shrink-0", iconTone)} aria-hidden />
                 {onOpen ? (
@@ -115,24 +123,27 @@ export function WarningRow({ warning, onOpen, onSecondary }: {
                 <form
                     className="space-y-1.5 pl-[22px] pt-0.5"
                     onSubmit={(event) => { event.preventDefault(); submitConfirm(); }}
+                    onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeConfirm();
+                        }
+                    }}
                 >
                     <label htmlFor={noteId} className="block text-[11px] font-medium text-muted-foreground">
                         Reason
                     </label>
                     <textarea
+                        ref={textareaRef}
                         id={noteId}
-                        autoFocus
                         rows={2}
                         className="w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         placeholder="Why this value is right"
                         value={note}
                         onChange={(event) => setNote(event.target.value)}
                         onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                closeConfirm();
-                            } else if (event.key === "Enter" && !event.shiftKey) {
+                            if (event.key === "Enter" && !event.shiftKey) {
                                 event.preventDefault();
                                 submitConfirm();
                             }

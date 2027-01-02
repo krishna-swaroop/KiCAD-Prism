@@ -100,7 +100,13 @@ export function ElementInspector({ element, setup, board, candidates, canEdit, c
                         className={cn("space-y-2 border-b px-3 py-2 text-xs", hasError ? "bg-destructive/10" : "bg-warning/10")}
                         aria-label="Element warnings"
                     >
-                        {warnings.map((warning) => <WarningRow key={warning.key} warning={warning} onSecondary={onSecondary} />)}
+                        {warnings.map((warning) => (
+                            <WarningRow
+                                key={warning.key}
+                                warning={warning}
+                                onSecondary={warning.secondary?.node === element.node ? undefined : onSecondary}
+                            />
+                        ))}
                     </ul>
                 )}
                 <ConfirmedWarningsSection items={confirmedWarnings} compact />
@@ -217,13 +223,16 @@ function LoadFacts({ element }: { element: TreeElement }) {
     const component = load.component;
     const current = factKey("load", load.id, "current_a");
     let partWatts = 0;
+    let loadCount = 0;
     if (component) {
         const railVolts = new Map(setup.rails.map((rail) => [rail.id, rail.voltage_v]));
         for (const item of setup.loads) {
-            if (item.component !== component || item.current_a <= 0) continue;
-            partWatts += item.current_a * (railVolts.get(item.rail) ?? 0);
+            if (item.component !== component) continue;
+            loadCount += 1;
+            if (item.current_a > 0) partWatts += item.current_a * (railVolts.get(item.rail) ?? 0);
         }
     }
+    const powerLabel = component && loadCount > 1 ? `Power, ${component.slice(component.indexOf(":") + 1)} total` : "Power";
     const analysis = setup.analyses.find((item): item is PiAcAnalysis => item.kind === "pi-ac" && item.loads.some((entry) => entry.id === load.id));
     const own = analysis?.loads.find((entry) => entry.id === load.id)?.target;
     const target = setup.targets?.find((item) => item.id === own) ?? null;
@@ -240,7 +249,7 @@ function LoadFacts({ element }: { element: TreeElement }) {
                     </MoreFacts>
                 )}
             </FactSection>
-            {component && <HeatFields component={component} computed={partWatts > 0 ? String(+partWatts.toPrecision(3)) : "Not set"} />}
+            {component && <HeatFields component={component} computed={partWatts > 0 ? String(+partWatts.toPrecision(3)) : "Not set"} powerLabel={powerLabel} />}
             {analysis && (
                 <FactSection title="Impedance">
                     <MoreFacts title="Own target" facts={[]}>

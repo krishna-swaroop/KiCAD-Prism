@@ -89,11 +89,11 @@ export function SeriesFields({ component }: { component: string }) {
 }
 
 /** What a part turns into heat and how hot it may get. `computed` is what the run uses while no heat is given. */
-export function HeatFields({ component, computed }: { component: string; computed: string }) {
+export function HeatFields({ component, computed, powerLabel = "Power" }: { component: string; computed: string; powerLabel?: string }) {
     const key = (field: string) => `part_facts/${component}/${field}`;
     return (
         <FactSection title="Heat">
-            <FactNumber label="Power" keys={[key("dissipation_w")]} unit="W" min={0} placeholder={computed} />
+            <FactNumber label={powerLabel} keys={[key("dissipation_w")]} unit="W" min={0} placeholder={computed} />
             <FactNumber label="Highest junction" keys={[key("max_junction_c")]} unit="°C" />
             <MoreFacts title="Case and thermal model" facts={["max_case_c", "body", "emissivity", "heat_capacity_j_per_k", "thermal"].map(key)}>
                 <FactNumber label="Highest case" keys={[key("max_case_c")]} unit="°C" />

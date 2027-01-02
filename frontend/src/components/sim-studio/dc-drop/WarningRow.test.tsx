@@ -4,8 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunResult } from "../run-overlay";
 import type { ConfirmedWarning, SetupReadiness, SetupWarning, SimSetup } from "../types";
 
+import { NO_CANDIDATES } from "./candidates";
+import { ElementInspector } from "./ElementInspector";
 import { FactProvider, type FactEditing } from "./fact-context";
 import { MissingPanel } from "./MissingPanel";
+import { treeOf } from "./power-tree-model";
 import { LoadPanel } from "./results/load-panel";
 import { buildResultsModel } from "./results/results-model";
 import { SetupPanel } from "./SetupPanel";
@@ -190,6 +193,57 @@ describe("setup warnings UI", () => {
         expect(screen.getByText("Reason: External heatsink fitted")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
         expect(current.provenance?.["confirmed/outlier-heat/U1@99887766"]).toBeUndefined();
+    });
+
+    it("closes only the Reason form when pressing Escape with focus on Cancel", () => {
+        const parentEscape = vi.fn();
+        const onWindowKeyDown = (event: KeyboardEvent) => {
+            if (!event.defaultPrevented && event.key === "Escape") parentEscape();
+        };
+        window.addEventListener("keydown", onWindowKeyDown);
+        try {
+            render(wrap(true)(
+                <MissingPanel
+                    report={report} error={null} stale={false} onRetry={vi.fn()} onOpen={vi.fn()}
+                    onAccept={vi.fn()} onIssue={vi.fn()} onWarning={vi.fn()}
+                />,
+            ));
+            fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+            const cancel = screen.getByRole("button", { name: "Cancel" });
+            cancel.focus();
+            fireEvent.keyDown(cancel, { key: "Escape" });
+            expect(screen.queryByLabelText("Reason")).toBeNull();
+            expect(parentEscape).not.toHaveBeenCalled();
+        } finally {
+            window.removeEventListener("keydown", onWindowKeyDown);
+        }
+    });
+
+    it("labels multi-load Heat Power with part total and hides self-targeting secondary link in ElementInspector", () => {
+        const multiSetup: SimSetup = {
+            ...setup,
+            rails: [{ id: "5v", net: "main:+5V", voltage_v: 5 }, { id: "3v3", net: "main:+3V3", voltage_v: 3.3 }],
+            terminals: [
+                ...setup.terminals,
+                { id: "u5-5v-t", positive: ["main:U5.1"], reference: ["main:U5.3"] },
+                { id: "u5-3v3-t", positive: ["main:U5.2"], reference: ["main:U5.3"] },
+            ],
+            loads: [
+                { id: "u5-5v", rail: "5v", terminal: "u5-5v-t", current_a: 0.2, distribution: "uniform", component: "main:U5" },
+                { id: "u5-3v3", rail: "3v3", terminal: "u5-3v3-t", current_a: 0.1, distribution: "uniform", component: "main:U5" },
+            ],
+        };
+        const u5Element = treeOf({ setup: multiSetup, layout: { version: 1, positions: {}, pending: [] } })
+            .elements.find((item) => item.node === "load:u5-5v")!;
+        render(wrap(true, vi.fn(), multiSetup)(
+            <ElementInspector
+                element={u5Element} setup={multiSetup} board={null} candidates={NO_CANDIDATES} canEdit
+                checks={[]} warnings={[ratingWarning]} onSecondary={vi.fn()}
+                onCheck={vi.fn()} onPatch={vi.fn()} onSolved={vi.fn()} onRemove={vi.fn()} onClose={vi.fn()}
+            />,
+        ));
+        expect(screen.getByText("Power, U5 total")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "U5 rating" })).toBeNull();
     });
 
     it("shows warning count separately from missing count on the SetupPanel tab from any active tab", () => {

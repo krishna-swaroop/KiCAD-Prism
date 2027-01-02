@@ -157,7 +157,7 @@ function Canvas({ state, board, candidates, canEdit, active, selected, onSelect,
             }),
             ...[...folds.values()].flatMap(({ fold }) => (fold ? [{
                 ...common(fold.node), type: "fold", position: placeOf(fold.node),
-                data: { loads: fold.loads.map(dataOf), selected, onSelect: pickNode } satisfies FoldNodeData,
+                data: { loads: fold.loads.map(dataOf), selected, highlighted, onSelect: pickNode } satisfies FoldNodeData,
             }] : [])),
         ];
     }, [elements, folds, foldOf, flows, channels, away, spans, placeOf, board, gaps, nodeWarnings, checks, openCheck, pickNode, selected, highlighted, canEdit, measured]);

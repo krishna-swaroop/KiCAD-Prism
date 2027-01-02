@@ -50,6 +50,7 @@ export interface ElementNodeData extends Record<string, unknown> {
 export interface FoldNodeData extends Record<string, unknown> {
     loads: ElementNodeData[];
     selected: string | null;
+    highlighted?: ReadonlySet<string>;
     onSelect: (node: string) => void;
 }
 
@@ -227,7 +228,8 @@ export const LoadNode = memo(function LoadNode({ data, selected }: NodeProps) {
 });
 
 export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
-    const { loads, selected, onSelect } = data as FoldNodeData;
+    const { loads, selected, highlighted, onSelect } = data as FoldNodeData;
+    const isPicked = (nodeId: string) => nodeId === selected || Boolean(highlighted?.has(nodeId));
     const [open, setOpen] = useState(false);
     const flow = loads.reduce<Flow>((sum, { flow: own }) => ({ amps: sum.amps + (own?.amps ?? 0), known: sum.known && !!own?.known }), { amps: 0, known: true });
     // Per question the load that fares worst.
@@ -246,7 +248,7 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
         <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
                 <button type="button" style={SIZE.load} data-kind="fold"
-                    className={cn("bg-background text-left text-foreground hover:bg-muted", LINE, picked(loads.some((load) => load.element.node === selected)))}>
+                    className={cn("bg-background text-left text-foreground hover:bg-muted", LINE, picked(loads.some((load) => isPicked(load.element.node))))}>
                     <Handle type="target" position={Position.Left} isConnectable={false} className="!opacity-0" />
                     <span className="flex min-w-0 flex-1 items-center gap-0.5 text-muted-foreground"><span className="truncate">{foldText(loads.map((load) => load.element))}</span> <ChevronRight className="size-3.5 shrink-0" aria-hidden /></span>
                     <span className={cn("shrink-0 tabular-nums", !flow.known && !flow.amps && "text-muted-foreground")}>{flowText(flow)}</span>
@@ -265,7 +267,7 @@ export const FoldNode = memo(function FoldNode({ data }: NodeProps) {
             <PopoverContent side="right" align="start" className="nowheel max-h-96 w-72 gap-0 overflow-y-auto p-1">
                 {loads.map((load) => (
                     <button key={load.element.node} type="button" onClick={() => { setOpen(false); onSelect(load.element.node); }}
-                        className={cn("h-7 w-full text-left hover:bg-muted", LINE, load.element.node === selected && "bg-muted")}>
+                        className={cn("h-7 w-full text-left hover:bg-muted", LINE, isPicked(load.element.node) && "bg-muted")}>
                         <LoadLine node={load} />
                     </button>
                 ))}
