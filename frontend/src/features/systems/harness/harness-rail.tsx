@@ -53,15 +53,17 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** What is selected in the harness; the harness itself when nothing is. */
 export function HarnessRail(props: RailProps) {
   const { document, harness, selected, pin } = props;
-  const wires = harness.wires.filter((w) => selected.includes(w.id));
-  const key = selected.join();
+  const chosen = new Set(selected);
+  const wires = harness.wires.filter((w) => chosen.has(w.id));
+  // Two harnesses number their things alike, and a panel keeps what is being typed.
+  const key = `${harness.id}/${selected.join()}`;
   if (wires.length && wires.length === selected.length) return <WiresPanel key={key} {...props} wires={wires} />;
   if (selected.length > 1) return <ManyPanel {...props} />;
   const [id] = selected;
   const [end, node, bundle, cable] = [endOf(harness, id), nodeOf(harness, id), harness.bundles.find((b) => b.id === id), harness.cables.find((c) => c.id === id)];
   if (end) {
     const number = pin?.startsWith(`${end.id}/`) ? pin.slice(end.id.length + 1) : null;
-    if (end.pins.some((p) => p.number === number)) return <PinPanel key={pin} {...props} end={end} number={number!} />;
+    if (end.pins.some((p) => p.number === number)) return <PinPanel key={`${harness.id}/${pin}`} {...props} end={end} number={number!} />;
     const patch = document.patches?.find((p) => p.id === end.patch);
     return patch ? <PatchPanel key={key} {...props} patch={patch} onDelete={() => props.onDelete([end.id])} onHarness={props.onOpenHarness} onLink={props.onOpenLink} /> : <EndPanel key={key} {...props} end={end} />;
   }

@@ -17,7 +17,7 @@ import { dropOnto, legsOf, reroute, takeOut, waysOnto, type LinkPins, type Route
 import { linkOf } from "./stretches";
 import { missingIn } from "./missing";
 import { linkTitle } from "./system-wiring";
-import { wiredIn } from "./system-wiring-geometry";
+import { runsByHarness, runsByLink, wiredIn } from "./system-wiring-geometry";
 import { EndWires, WireThese, netTitle } from "./wire-lines";
 
 interface RailProps extends Wired {
@@ -49,7 +49,7 @@ export function SystemWiringRail(props: RailProps) {
 }
 
 function LinkItem({ document, model, link, onSelect }: Pick<RailProps, "document" | "model" | "onSelect"> & { link: string }) {
-  return <Item wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={<State>{linkState(model.runs.filter((r) => r.link === link))}</State>}><Between>{linkTitle(document, link)}</Between></Item>;
+  return <Item wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={<State>{linkState(runsByLink(model).get(link) ?? [])}</State>}><Between>{linkTitle(document, link)}</Between></Item>;
 }
 
 function FreePanel(props: RailProps) {
@@ -69,14 +69,14 @@ function FreePanel(props: RailProps) {
       {free.length ? (
         <Section title="Without a harness" count={free.length} action={free.length > 1 ? <Button size="xs" variant="ghost" onClick={() => onSelect(free)}>Select all</Button> : null}>
           {free.map((link) => (
-            <Item key={link} wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={linkState(model.runs.filter((r) => r.link === link)) === "Not mapped" ? <State>Not mapped</State> : null}><Between>{linkTitle(document, link)}</Between></Item>
+            <Item key={link} wrap code={connectionName(link)} onClick={() => onSelect([link])} detail={linkState(runsByLink(model).get(link) ?? []) === "Not mapped" ? <State>Not mapped</State> : null}><Between>{linkTitle(document, link)}</Between></Item>
           ))}
         </Section>
       ) : null}
       {document.harnesses?.length ? (
         <Section title="Harnesses" count={document.harnesses.length}>
           {document.harnesses.map((h) => (
-            <Item key={h.id} type="harness" code={h.id.toUpperCase()} onClick={() => onSelect([h.id])} detail={<State>{harnessState(view.harnesses.find((x) => x.id === h.id), model.runs.filter((r) => r.harness === h.id))}</State>}><span className="font-medium">{h.name}</span></Item>
+            <Item key={h.id} type="harness" code={h.id.toUpperCase()} onClick={() => onSelect([h.id])} detail={<State>{harnessState(view.harnesses.find((x) => x.id === h.id), runsByHarness(model).get(h.id) ?? [])}</State>}><span className="font-medium">{h.name}</span></Item>
           ))}
         </Section>
       ) : null}
@@ -143,7 +143,7 @@ function LinkPanel(props: RailProps & { id: string }) {
   const { document, view, model, pins, id, canEdit, onApply, onDelete, onTrace, onOpen, onSheet, onSelect } = props;
   const link = linkOf(document, id)!;
   const own = pins.get(id)!;
-  const runs = model.runs.filter((r) => r.link === id);
+  const runs = runsByLink(model).get(id) ?? [];
   const legs = legsOf(document, link);
   const through = link.through ?? [];
   const carriers = legs.map((l) => l.harness);
@@ -200,10 +200,10 @@ function ConnectorPanel(props: RailProps & { id: string }) {
   const { document, view, model, pins, id, canEdit, onApply, onOpen } = props;
   const [occ, conn] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
   const links = [...new Set(model.runs.filter((r) => [r.a, r.b].includes(`c:${id}`)).map((r) => r.link))];
-  const ends = view.harnesses.flatMap((h) => h.ends.filter((e) => e.occ === occ && e.conn === conn).map((end) => ({ h, end })));
+  const ends = view.harnesses.flatMap((h) => h.ends.filter((e) => e.occ === occ && e.conn === conn).map((end) => ({ h, end, missing: missingIn(document, h, runsByHarness(model).get(h.id) ?? [], pins) })));
   const all = view.occurrences.find((o) => o.id === occ)?.connectors.find((c) => c.name === conn)?.pins ?? [];
   const used = new Set(ends.flatMap(({ end }) => end.pins.filter((p) => p.wires.length).map((p) => p.number)));
-  const asked = new Set(ends.flatMap(({ h, end }) => missingIn(document, h, model.runs, pins).flatMap((m) => [m.a, m.b]).filter((e) => e.at === end.id).map((e) => e.cavity)));
+  const asked = new Set(ends.flatMap(({ end, missing }) => missing.flatMap((m) => [m.a, m.b]).filter((e) => e.at === end.id).map((e) => e.cavity)));
   const toWire = all.filter((p) => used.has(p.number) || asked.has(p.number)).length;
   return (
     <>
@@ -214,8 +214,8 @@ function ConnectorPanel(props: RailProps & { id: string }) {
       </Figure>
       {links.length ? <Section title="Links" count={links.length}>{links.map((link) => <LinkItem key={link} {...props} link={link} />)}</Section> : null}
       {ends.map(({ h, end }, i) => <EndParts key={h.id} document={document} view={view} harness={h} end={end} title={`${h.name} · ${end.designator}`} saver={i === 0} canEdit={canEdit} onApply={onApply} />)}
-      {ends.map(({ h, end }) => (
-        <EndWires key={h.id} document={document} pins={pins} harness={h.id} end={end.id} wires={h.wires} missing={missingIn(document, h, model.runs, pins)} canEdit={canEdit}
+      {ends.map(({ h, end, missing }) => (
+        <EndWires key={h.id} document={document} pins={pins} harness={h.id} end={end.id} wires={h.wires} missing={missing} canEdit={canEdit}
           title={ends.length > 1 ? `Wires · ${h.name}` : "Wires"} onPick={(wires) => onOpen(h.id, wires)} onMissing={() => onOpen(h.id, [end.id])} onApply={onApply} />
       ))}
       {ends.length ? null : (
