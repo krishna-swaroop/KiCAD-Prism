@@ -185,11 +185,15 @@ class SystemAssemblyTests(StoreCase):
         self.assertEqual(glb_slot["maxBytes"], system_models.MAX_BYTES["glb"])
         step_slot = client.post(f"{url}/uploads", json={"fileName": "assy.stp"}).json()
         self.assertEqual(step_slot["maxBytes"], systems_assembly.system_assembly.MAX_BYTES)
-        # An oversized or unreadable payload is refused on attach and its slot is discarded immediately.
-        with patch.dict(system_models.MAX_BYTES, {"glb": 10}):
-            big_model = self.upload(client, url, "big.glb", b"x" * 11)
-            self.assertEqual(client.post(f"{big_model}/model").status_code, 413)
-            self.assertEqual(client.post(f"{big_model}/model").status_code, 404)
+        # Wrong-route refusals (size or kind) keep the slot so the client can attach to the right route.
+        glb_for_wrong_route = self.upload(client, url, "box.glb", make_glb((0.01, 0.02, 0.03)))
+        self.assertEqual(client.post(f"{glb_for_wrong_route}/assembly").status_code, 422)
+        self.assertEqual(client.post(f"{glb_for_wrong_route}/model").status_code, 201)
+        with patch.dict(system_models.MAX_BYTES, {"step": 5}):
+            big_step = self.upload(client, url, "sat.stp", b"ISO-10303-21;")
+            self.assertEqual(client.post(f"{big_step}/model").status_code, 413)
+            self.assertEqual(client.post(f"{big_step}/assembly").status_code, 201)
+        # Unreadable file content discards the slot immediately so broken payloads do not linger on disk.
         bad_model = self.upload(client, url, "bad.glb", b"not a glb")
         self.assertEqual(client.post(f"{bad_model}/model").status_code, 422)
         self.assertEqual(client.post(f"{bad_model}/model").status_code, 404)

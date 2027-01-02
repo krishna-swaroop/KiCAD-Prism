@@ -131,8 +131,9 @@ async def add_uploaded_system_model(system_id: str, upload_id: str, user: Authen
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
+    # Keep the slot on size/kind refusals: a large STEP refused here is still valid for /assembly.
+    system_models.SystemModels.check_size(system_models.kind_of(name), file.stat().st_size)
     try:
-        system_models.SystemModels.check_size(system_models.kind_of(name), file.stat().st_size)
         model = await run_large_read(lambda: systems._models.add(system_id, name, file.read_bytes(), actor=user.email))
     except errors.DomainError as failure:
         if 400 <= failure.status_code < 500:
@@ -149,9 +150,10 @@ async def add_uploaded_system_assembly(system_id: str, upload_id: str, user: Aut
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
+    # Keep the slot on kind refusal: a GLB refused here is still valid for /model.
+    if system_models.kind_of(name) != "step":
+        raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
     try:
-        if system_models.kind_of(name) != "step":
-            raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
         found = await run_import(lambda: systems_assembly._assemblies().add(system_id, name, file, actor=user.email))
     except errors.DomainError as failure:
         if 400 <= failure.status_code < 500:
