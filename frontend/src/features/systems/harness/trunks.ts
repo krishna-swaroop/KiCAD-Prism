@@ -27,11 +27,6 @@ const ROUND = 7;
 
 const mean = (all: number[]) => all.reduce((sum, v) => sum + v, 0) / all.length;
 const tenth = (v: number) => Math.round(v * 10) / 10;
-function line(points: readonly Point[]): string {
-  let d = "";
-  for (const p of points) d += `${d ? "L" : "M"}${tenth(p.x)} ${tenth(p.y)}`;
-  return d;
-}
 
 type Line = [Point, Point, Point, Point];
 interface Member { wire: ViewWire; ends: [Port, Port] }
@@ -75,11 +70,23 @@ function shapeOf(group: ViewHarness["cables"][number], cores: Member[], shields:
   // +1 where a step across is a step down.
   const [down, downAtEnd] = [from.dir > 0 ? 1 : -1, to.dir < 0 ? 1 : -1];
 
+  const twistCounts = new Map<string, number>();
+  if (group.kind !== "twist") {
+    for (const o of cores) {
+      if (o.wire.twist) twistCounts.set(o.wire.twist, (twistCounts.get(o.wire.twist) ?? 0) + 1);
+    }
+  }
   const slots: Slot[] = [];
+  const slotById = new Map<string, Slot>();
   for (const m of [...cores].sort((a, b) => down * (a.ends[0].y - b.ends[0].y))) {
-    const id = group.kind === "twist" ? group.id : cores.filter((o) => o.wire.twist && o.wire.twist === m.wire.twist).length > 1 ? m.wire.twist! : null;
-    const slot = id === null ? undefined : slots.find((s) => s.id === id);
-    if (slot) slot.members.push(m); else slots.push({ id, members: [m], half: 0 });
+    const id = group.kind === "twist" ? group.id : m.wire.twist && (twistCounts.get(m.wire.twist) ?? 0) > 1 ? m.wire.twist : null;
+    const slot = id === null ? undefined : slotById.get(id);
+    if (slot) slot.members.push(m);
+    else {
+      const next: Slot = { id, members: [m], half: 0 };
+      slots.push(next);
+      if (id !== null) slotById.set(id, next);
+    }
   }
   for (const s of slots) s.half = s.id === null ? LANE / 2 : swing(s.members.length) + 2.5;
   const whole = slots.reduce((sum, s) => sum + 2 * s.half, 0);
@@ -98,45 +105,104 @@ function shapeOf(group: ViewHarness["cables"][number], cores: Member[], shields:
     // Each starts where its pin is, and a pair does half a turn more when its far pins are the other way round.
     const starts = Array.from({ length: n }, (_, k) => Math.PI / 2 + (2 * Math.PI * k) / n).sort((a, b) => Math.sin(a) - Math.sin(b));
     const turns = Math.max(1, Math.round(Math.min(length / turn(n), steps / ROUND))) + (n === 2 && far[0] !== slot.members[0] ? 0.5 : 0);
+    const swung = slot.id === null ? 0 : swing(n);
+    const fullTurn = 2 * Math.PI * turns;
     slot.members.forEach((m, k) => {
-      const angle = (i: number) => starts[k] + (2 * Math.PI * turns * i) / steps;
-      const swung = slot.id === null ? 0 : swing(n);
-      const points = spine.map((p, i) => {
-        const off = (centre + swung * Math.sin(angle(i))) * scale;
-        return { x: p.x + across[i].x * off, y: p.y + across[i].y * off };
-      });
-      const parts: { over: boolean; points: Point[] }[] = [];
-      points.forEach((p, i) => {
-        const over = !swung || Math.cos(angle(i + 0.5)) >= 0;
-        const last = parts.at(-1);
-        if (last) last.points.push(p);
-        if (!last || last.over !== over) parts.push({ over, points: [p] });
-      });
-      const layer = (over: boolean) => parts.filter((s) => s.over === over && s.points.length > 1).map((s) => line(s.points)).join("");
-      const [head, tail] = [fan(m.ends[0], from.dir, points[0]), fan(m.ends[1], to.dir, points[steps])];
+      const startAngle = starts[k];
+      const trunkParts: string[] = new Array(steps + 1);
+      const subPoints: Point[] = [];
+      let firstPt!: Point;
+      let lastPt!: Point;
+      let backStr = "";
+      let frontStr = "";
+      if (swung === 0) {
+        const off = centre * scale;
+        for (let i = 0; i <= steps; i += 1) {
+          const sp = spine[i];
+          const ac = across[i];
+          const x = sp.x + ac.x * off;
+          const y = sp.y + ac.y * off;
+          if (i === 0) firstPt = { x, y };
+          if (i === steps) lastPt = { x, y };
+          if (i % 4 === 0) subPoints.push({ x, y });
+          trunkParts[i] = `${i ? "L" : "M"}${tenth(x)} ${tenth(y)}`;
+        }
+        frontStr = trunkParts.join("");
+      } else {
+        const backParts: string[] = [];
+        const frontParts: string[] = [];
+        let curOver = false;
+        for (let i = 0; i <= steps; i += 1) {
+          const sp = spine[i];
+          const ac = across[i];
+          const off = (centre + swung * Math.sin(startAngle + (fullTurn * i) / steps)) * scale;
+          const x = sp.x + ac.x * off;
+          const y = sp.y + ac.y * off;
+          if (i === 0) firstPt = { x, y };
+          if (i === steps) lastPt = { x, y };
+          if (i % 4 === 0) subPoints.push({ x, y });
+          const coord = `${tenth(x)} ${tenth(y)}`;
+          trunkParts[i] = `${i ? "L" : "M"}${coord}`;
+          if (i === 0) {
+            curOver = Math.cos(startAngle + (fullTurn * 0.5) / steps) >= 0;
+            (curOver ? frontParts : backParts).push(`M${coord}`);
+          } else {
+            (curOver ? frontParts : backParts).push(`L${coord}`);
+            if (i < steps) {
+              const over = Math.cos(startAngle + (fullTurn * (i + 0.5)) / steps) >= 0;
+              if (over !== curOver) {
+                curOver = over;
+                (curOver ? frontParts : backParts).push(`M${coord}`);
+              }
+            }
+          }
+        }
+        backStr = backParts.join("");
+        frontStr = frontParts.join("");
+      }
+      const trunkStr = swung === 0 ? frontStr : trunkParts.join("");
+      const [head, tail] = [fan(m.ends[0], from.dir, firstPt), fan(m.ends[1], to.dir, lastPt)];
+      const headStr = path(head);
+      const tailStr = path(tail);
       strands.set(m.wire.id, {
-        d: path(head) + line(points) + path(tail), fans: path(head) + path(tail), back: layer(false), front: layer(true),
-        points: [...sampled(head, 8), ...points.filter((_, i) => i % 4 === 0), ...sampled(tail, 8).reverse()],
+        d: headStr + trunkStr + tailStr, fans: headStr + tailStr, back: backStr, front: frontStr,
+        points: [...sampled(head, 8), ...subPoints, ...sampled(tail, 8).reverse()],
       });
     });
   }
   // The braid is the shield, so its wires end on the jacket.
   for (const m of shields) {
     const [head, tail] = [fan(m.ends[0], from.dir, { x: from.x, y: from.y + (width / 2) * Math.sign(m.ends[0].y - from.y || 1) }), fan(m.ends[1], to.dir, { x: to.x, y: to.y + (width / 2) * Math.sign(m.ends[1].y - to.y || 1) })];
-    strands.set(m.wire.id, { d: path(head) + path(tail), fans: path(head) + path(tail), back: "", front: "", points: [...sampled(head, 8), ...rough, ...sampled(tail, 8).reverse()] });
+    const headStr = path(head);
+    const tailStr = path(tail);
+    strands.set(m.wire.id, { d: headStr + tailStr, fans: headStr + tailStr, back: "", front: "", points: [...sampled(head, 8), ...rough, ...sampled(tail, 8).reverse()] });
   }
   return { id: group.id, middle, width, twists, strands };
 }
 
 export function trunksOf(h: Pick<ViewHarness, "wires" | "cables">, ports: ReadonlyMap<string, Port>, kept: Kept = new Map()): Trunks {
   const out: Trunks = { trunks: [], strands: new Map() };
+  if (!h.cables.length) return out;
+  const wireIndex = new Map<string, { wire: ViewWire; order: number }>();
+  for (let i = 0; i < h.wires.length; i += 1) wireIndex.set(h.wires[i].id, { wire: h.wires[i], order: i });
   const taken = new Set<string>();
   const labels: Point[] = [];
   // Cables first: a twist inside one is drawn there.
   for (const group of [...h.cables].sort((a, b) => Number(b.kind === "cable") - Number(a.kind === "cable"))) {
-    const wires = h.wires.filter((w) => !taken.has(w.id) && group.wires.includes(w.id));
+    const seen = new Set<string>();
+    const found: { wire: ViewWire; order: number }[] = [];
+    let ordered = true;
+    for (const id of group.wires) {
+      if (taken.has(id) || seen.has(id)) continue;
+      const entry = wireIndex.get(id);
+      if (!entry) continue;
+      seen.add(id);
+      if (found.length && entry.order < found[found.length - 1].order) ordered = false;
+      found.push(entry);
+    }
+    if (!ordered) found.sort((a, b) => a.order - b.order);
     const members: Member[] = [];
-    for (const wire of wires) {
+    for (const { wire } of found) {
       const ends = [ports.get(pointKey(wire.a)), ports.get(pointKey(wire.b))];
       if (!ends[0] || !ends[1]) continue;
       const [first] = members;
@@ -150,7 +216,12 @@ export function trunksOf(h: Pick<ViewHarness, "wires" | "cables">, ports: Readon
     if (!cores.length || (group.kind === "twist" && cores.length < 2)) continue;
     members.forEach((m) => taken.add(m.wire.id));
 
-    const now = members.map(({ wire, ends }) => [wire.id, wire.core, wire.twist, ...ends.flatMap((p) => [p.x, p.y, p.dir])].join()).join(";") + String(group.shielded);
+    let now = "";
+    for (const { wire, ends } of members) {
+      if (now) now += ";";
+      now += `${wire.id},${wire.core ?? ""},${wire.twist ?? ""},${ends[0].x},${ends[0].y},${ends[0].dir},${ends[1].x},${ends[1].y},${ends[1].dir}`;
+    }
+    now += String(group.shielded);
     const old = kept.get(group.id);
     const shape = old?.from === now ? old.shape : shapeOf(group, cores, shields);
     if (shape !== old?.shape) kept.set(group.id, { from: now, shape });

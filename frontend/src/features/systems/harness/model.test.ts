@@ -39,6 +39,9 @@ it("says why a wire cannot finish on a pin, and what would let it", () => {
   expect(refusal(h, cav("c1", "3"), cav("c2", "1"))).toEqual({ message: "C2-1 has W1", fix: "share" });
   expect(refusal(h, cav("c1", "3"), cav("c2", "8"))).toEqual({ message: "C2-8 is reserved", fix: "note" });
   expect(netsDiffer(h, cav("c1", "3"), cav("c2", "4"))).toBe(true);
+  // Moving a wire onto its own far end is refused even when another wire shares that pin.
+  const shared = shown(preview(BASE, [add("wires", [{ a: cav("c1", "3"), b: cav("c2", "1"), shared: true }])]));
+  expect(refusal(shared, cav("c1", "1"), cav("c2", "1"), ["w1"])).toEqual({ message: "W1 ends there already" });
 });
 
 it("reads a pin the way people write it", () => {

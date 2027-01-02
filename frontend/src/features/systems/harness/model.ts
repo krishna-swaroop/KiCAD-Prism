@@ -24,12 +24,71 @@ export const designator = (id: string) => id.toUpperCase();
 export const pinText = (pin: string) => (/^\?[a-z2-7]{13,}$/.test(pin) ? "Hidden" : pin);
 export const samePoint = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;
 export const pointKey = (e: WireEnd) => `${e.at}/${e.cavity ?? e.land ?? ""}`;
-export const endOf = (h: ViewHarness, id: string): ViewEnd | undefined => h.ends.find((e) => e.id === id);
-export const nodeOf = (h: ViewHarness, id: string): ViewNode | undefined => h.nodes.find((n) => n.id === id);
-export const pinOf = (h: ViewHarness, e: WireEnd): EndPin | undefined => endOf(h, e.at)?.pins.find((p) => p.number === e.cavity);
+const exactPointKey = (e: WireEnd) => `${e.at}\0${e.cavity ?? ""}\0${e.land ?? ""}`;
+
+// Indexed by immutable array identity; any harness edit produces new arrays.
+const endsCache = new WeakMap<readonly ViewEnd[], { byId: Map<string, ViewEnd>; pinsByKey: Map<string, EndPin> }>();
+function endIndex(ends: readonly ViewEnd[]) {
+  let idx = endsCache.get(ends);
+  if (!idx) {
+    const byId = new Map<string, ViewEnd>();
+    const pinsByKey = new Map<string, EndPin>();
+    for (const e of ends) {
+      if (!byId.has(e.id)) {
+        byId.set(e.id, e);
+        for (const p of e.pins) {
+          const k = `${e.id}\0${p.number}`;
+          if (!pinsByKey.has(k)) pinsByKey.set(k, p);
+        }
+      }
+    }
+    idx = { byId, pinsByKey };
+    endsCache.set(ends, idx);
+  }
+  return idx;
+}
+
+const nodesCache = new WeakMap<readonly ViewNode[], Map<string, ViewNode>>();
+function nodeIndex(nodes: readonly ViewNode[]) {
+  let map = nodesCache.get(nodes);
+  if (!map) {
+    map = new Map();
+    for (const n of nodes) if (!map.has(n.id)) map.set(n.id, n);
+    nodesCache.set(nodes, map);
+  }
+  return map;
+}
+
+const EMPTY_WIRES: ViewWire[] = [];
+const wiresCache = new WeakMap<readonly ViewWire[], { byId: Map<string, ViewWire>; byPoint: Map<string, ViewWire[]> }>();
+function wireIndex(wires: readonly ViewWire[]) {
+  let idx = wiresCache.get(wires);
+  if (!idx) {
+    const byId = new Map<string, ViewWire>();
+    const byPoint = new Map<string, ViewWire[]>();
+    const add = (e: WireEnd, w: ViewWire) => {
+      const k = exactPointKey(e);
+      let list = byPoint.get(k);
+      if (!list) byPoint.set(k, (list = []));
+      list.push(w);
+    };
+    for (const w of wires) {
+      if (!byId.has(w.id)) byId.set(w.id, w);
+      add(w.a, w);
+      if (!samePoint(w.a, w.b)) add(w.b, w);
+    }
+    idx = { byId, byPoint };
+    wiresCache.set(wires, idx);
+  }
+  return idx;
+}
+
+export const endOf = (h: ViewHarness, id: string): ViewEnd | undefined => endIndex(h.ends).byId.get(id);
+export const nodeOf = (h: ViewHarness, id: string): ViewNode | undefined => nodeIndex(h.nodes).get(id);
+export const pinOf = (h: ViewHarness, e: WireEnd): EndPin | undefined => (e.cavity === undefined ? undefined : endIndex(h.ends).pinsByKey.get(`${e.at}\0${e.cavity}`));
 export const leaf = (net: string | null | undefined) => spelt((net ?? "").split("/").pop() ?? "");
 export const unconnected = (net: string | null | undefined) => !net || net.toLowerCase().startsWith("unconnected-");
-export const wiresAt = (h: ViewHarness, e: WireEnd): ViewWire[] => h.wires.filter((w) => samePoint(w.a, e) || samePoint(w.b, e));
+export const wiresAt = (h: ViewHarness, e: WireEnd): ViewWire[] => wireIndex(h.wires).byPoint.get(exactPointKey(e)) ?? EMPTY_WIRES;
 
 /** `C1-12`, `S1`, `R1-2`, `C1 backshell`. */
 export function pointName(e: WireEnd): string {
@@ -57,14 +116,19 @@ export interface Refusal { message: string; /** What the author can say to have 
 /** Why a wire cannot finish at `to`, or null. `moving` are the wires being taken there. */
 export function refusal(h: ViewHarness, from: WireEnd, to: WireEnd, moving: string[] = []): Refusal | null {
   if (samePoint(from, to)) return { message: "Same pin" };
+  if (moving.length) {
+    const byId = wireIndex(h.wires).byId;
+    for (const id of moving) {
+      const w = byId.get(id);
+      if (w && (samePoint(w.a, to) || samePoint(w.b, to))) return { message: `${designator(id)} ends there already` };
+    }
+  }
   const pin = pinOf(h, to);
   if (pin?.reserved) return { message: `${pointName(to)} is reserved`, fix: "note" };
   if (to.cavity && endOf(h, to.at)) {
-    const taken = wiresAt(h, to).filter((w) => !moving.includes(w.id));
+    const at = wiresAt(h, to);
+    const taken = moving.length ? at.filter((w) => !moving.includes(w.id)) : at;
     if (taken.length) return { message: `${pointName(to)} has ${taken.map((w) => w.designator).join(", ")}`, fix: "share" };
-  }
-  if (moving.length && h.wires.some((w) => moving.includes(w.id) && (samePoint(w.a, to) || samePoint(w.b, to)))) {
-    return { message: `${designator(moving[0])} ends there already` };
   }
   return null;
 }
