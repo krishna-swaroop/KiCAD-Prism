@@ -16,7 +16,9 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Iterator, Mapping
+
+from . import step_curves
 
 _MAC = "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli"
 CLOSED = ("SolidCraft is not connected. Open it and turn on Preferences > Assistant > Agents through MCP > "
@@ -35,8 +37,8 @@ class SolidCraftError(Exception):
 
 
 def find() -> str:
-    """The command-line tool: ``SOLIDCRAFT_CLI``, the PATH, then the usual place."""
-    found = os.environ.get("SOLIDCRAFT_CLI") or shutil.which("solidcraft-cli") or (_MAC if Path(_MAC).exists() else None)
+    """The command-line tool: ``SOLIDCRAFT_CLI``, the app's own, then the PATH, where an older one may be left."""
+    found = os.environ.get("SOLIDCRAFT_CLI") or (_MAC if Path(_MAC).exists() else None) or shutil.which("solidcraft-cli")
     if not found:
         raise SolidCraftError("solidcraft-cli was not found; set SOLIDCRAFT_CLI to its path")
     return found
@@ -79,6 +81,7 @@ class SolidCraft:
         self._headless = headless
         self._read_timeout = read_timeout
         self._has_document_revision: bool | None = None
+        self._has_sketch_curves: bool | None = None
         self._buf = bytearray()
         self._count = 0
         self._process = subprocess.Popen(command or [find(), "mcp", "--compact"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -233,23 +236,52 @@ class SolidCraft:
               wires: list[dict[str, Any]] | None = None) -> dict[str, list[list[float]]]:
         """The points along each 3D curve of a sketch, close together.
 
-        SolidCraft only tells the ends of a curve, so they are read from a copy of the design.
+        SolidCraft only tells the ends of a curve. From 0.76 it writes the curves of one sketch to a file; before
+        that they are read from a copy of the whole design, boards and all.
         """
+        if wires is None:
+            wires = [w for s in self.inspect(document, sketches=True)["sketches"] if s["id"] == sketch for w in s["wires"]]
+        ends = {w["id"]: [w["start"], w["end"]] for w in wires}
+
+        def these(found: Mapping[str, list[list[float]]]) -> bool:
+            return ends.keys() <= found.keys() and all(
+                math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1])))
+
+        alone = self._sketch_curves(document, sketch, folder)
+        if alone is not None and these(alone):
+            return alone
         path = folder / f"design-{uuid.uuid4().hex}.json"
         try:
             self.command("file.export", document, path=str(path), format="json")
             design = json.loads(path.read_text(encoding="utf-8"))
         finally:
             path.unlink(missing_ok=True)
-        if wires is None:
-            wires = [w for s in self.inspect(document, sketches=True)["sketches"] if s["id"] == sketch for w in s["wires"]]
-        ends = {w["id"]: [w["start"], w["end"]] for w in wires}
         # The copy does not number its sketches, so the one with these very curves is taken.
         for found_wires in _wires(design):
             found = {w["id"]: w["pts"] for w in found_wires if w.get("pts")}
-            if ends.keys() <= found.keys() and all(math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1]))):
+            if these(found):
                 return found
         return {}
+
+    def _sketch_curves(self, document: str, sketch: int, folder: Path) -> dict[str, list[list[float]]] | None:
+        """One sketch's curves from a STEP file of them. None where SolidCraft cannot write one."""
+        if self._has_sketch_curves is False:
+            return None
+        components = self.command("component.list", document)["components"]
+        # Without a body named, every board would be written too. The design's own are a harness's tubes, mostly.
+        small = [b for c in sorted(components, key=lambda c: c["id"] != 0) if not c["name"].startswith("Parts") for b in c["bodies"]]
+        path = folder / f"curves-{uuid.uuid4().hex}.step"
+        try:
+            self.command("file.export_step", document, path=str(path), sketch_curves=[sketch], **({"bodies": small[:1]} if small else {}))
+            return step_curves.read(path.read_text(encoding="utf-8"))
+        except SolidCraftError as failure:
+            if "sketch_curves" in str(failure):
+                self._has_sketch_curves = False
+            return None
+        except (OSError, ValueError, KeyError, IndexError, ZeroDivisionError):
+            return None
+        finally:
+            path.unlink(missing_ok=True)
 
     def routes(self, document: str, *, skip: int | Iterable[int] | None = None,
                state: dict[str, Any] | None = None) -> list[dict[str, Any]]:

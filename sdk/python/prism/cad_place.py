@@ -202,14 +202,19 @@ class Placement:
         """The files still to download, by the item at the top of the design that needs them first."""
         found: dict[str, dict[Path, tuple[str, str, str]]] = {}
         known: set[Path] = set()
+        settled: dict[str, bool] = {}
         for item in items.values():
             if item["restricted"]:
-                continue
-            if item["parent"] is None and item["path"] in placed and placed[item["path"]]["source"] == _source(item, items):
                 continue
             top = item
             while top["parent"] is not None and top["parent"] in items:
                 top = items[top["parent"]]
+            at = top["path"]
+            if at not in settled:
+                # It is there as it should be, or someone deleted it there.
+                settled[at] = placed[at]["source"] in (None, _source(top, items)) if at in placed else at in self._seen
+            if settled[at]:
+                continue
             for path, spec in self._files(item).items():
                 if path not in known and not path.exists():
                     known.add(path)
@@ -449,14 +454,14 @@ class Placement:
     def _file(self, kind: str, what: str, name: str, version: str = "") -> Path | None:
         """A file of Prism's where SolidCraft can read it, kept for the next time."""
         path = self._cache_path(kind, what, name, version)
-        if not path.exists():
+        try:
+            # What is in use is the last to go when the cache is full.
+            os.utime(path)
+        except FileNotFoundError:
             data = self._download(kind, what, name)
             if data is None:
                 return None
             self._write_cache(path, data)
-        else:
-            # What is in use is the last to go when the cache is full.
-            os.utime(path)
         return path
 
     # -- the design to Prism ---------------------------------------------

@@ -53,6 +53,27 @@ for line in sys.stdin:
 '''
 
 
+#: A spline, a line and half a circle, as SolidCraft 0.80 writes them.
+CURVES = """DATA;
+#10=CARTESIAN_POINT('',(0.0,0.0,0.0));
+#11=CARTESIAN_POINT('',(1.0,1.0,0.0));
+#12=CARTESIAN_POINT('',(2.0,1.0,0.0));
+#13=CARTESIAN_POINT('',(3.0,0.0,0.0));
+#14=CARTESIAN_POINT('',(3.0,5.0,0.0));
+#15=DIRECTION('',(0.0,0.0,1.0));
+#16=DIRECTION('',(1.0,0.0,0.0));
+#17=AXIS2_PLACEMENT_3D('',#10,#15,#16);
+#20=B_SPLINE_CURVE_WITH_KNOTS('w1',3,(#10,#11,#12,#13),.UNSPECIFIED.,.F.,.U.,(4,4),(0.0,1.E0),.UNSPECIFIED.);
+#21=VECTOR('',#16,1.0);
+#22=LINE('',#13,#21);
+#23=TRIMMED_CURVE('w2',#22,(#13,PARAMETER_VALUE(0.0)),(#14,PARAMETER_VALUE(5.0)),.T.,.PARAMETER.);
+#24=CIRCLE('',#17,1.0);
+#25=TRIMMED_CURVE('w3',#24,(#10,PARAMETER_VALUE(0.0)),(#10,PARAMETER_VALUE(3.141592653589793)),.T.,.PARAMETER.);
+#30=GEOMETRIC_CURVE_SET('H',(#20,#23,#25));
+ENDSEC;
+"""
+
+
 class SolidCraftTests(unittest.TestCase):
     def setUp(self) -> None:
         folder = tempfile.TemporaryDirectory()
@@ -226,6 +247,122 @@ class SolidCraftTests(unittest.TestCase):
         self.assertIsNone(sent[0]["caughtUp"])
         self.assertEqual(sent[-1]["caughtUp"], "e1")
         self.assertEqual(error.getvalue().count("waiting for its board"), 1)
+
+    def followed(self, edits, slow, seconds=40.0, **options):
+        """When the link looks at a harness edited at ``edits``, each look taking ``slow``."""
+        from prism import cad_link
+
+        clock, looks = [100.0], []
+
+        class Cad:
+            def revision(self, _document):
+                return 1 + sum(100 + e <= clock[0] for e in edits)
+
+            def close(self):
+                pass
+
+        class Drawing:
+            document, design, slow_s = "d1", {"name": "Sat", "document_id": "d1"}, 0.0
+
+            def __init__(self, cad, *_, **__):
+                self.cad = cad
+
+            def busy(self):
+                return False
+
+            def read(self):
+                looks.append((round(clock[0] - 100, 1), self.cad.revision("d1")))
+                clock[0] += slow
+                self.slow_s = slow
+                return {"routes": [], "sketch": None}
+
+            def adopt(self, _shape):
+                pass
+
+            def draw(self, *_, **__):
+                return []
+
+            follow = draw
+
+        class Server:
+            def keep_connection(self):
+                pass
+
+            def get_system_if_changed(self, _system, etag):
+                return None if etag else {"etag": "e1", "document": {}}
+
+            def get_system_view(self, _system, harness):
+                return {"harnesses": [{"id": harness, "ends": []}]}
+
+            def put_harness_cad(self, *_, body):
+                return {"bundles": []}
+
+        def sleep(wait):
+            clock[0] += wait
+            if clock[0] > 100 + seconds:
+                raise KeyboardInterrupt
+
+        with (patch.object(solidcraft, "SolidCraft", lambda command: Cad()), patch.object(solidcraft, "find", lambda: "x"),
+              patch.object(cad_link, "Drawing", Drawing), patch("prism.cli_systems._design", lambda *_: Drawing.design),
+              patch.object(Path, "home", lambda: self.folder), patch.object(cli, "Client", Server), patch.object(time, "sleep", sleep),
+              patch.object(time, "monotonic", lambda: clock[0]), redirect_stderr(io.StringIO())):
+            self.assertEqual(cli.main(["systems", "link", "sys_1", "h1", *options.get("more", ())]), 0)
+        return [look for look in looks if look[0] >= edits[0]]
+
+    def test_every_edit_is_read_once_the_design_is_still(self) -> None:
+        for more in ((), ("--read-only",)):
+            with self.subTest(more=more):
+                # Quick to read: at once, and again after the last of a run of edits.
+                quick = self.followed([10.0, 10.1, 10.15], 0.01, more=more)
+                self.assertEqual((quick[0][1] < 4, quick[-1][1], quick[-1][0] < 10.6), (True, 4, True))
+                # Slow to read: once, after being still for as long as it takes.
+                slow, = self.followed([10.0, 10.1, 10.2], 2.0, more=more)
+                self.assertEqual(slow[1], 4)
+                self.assertAlmostEqual(slow[0], 12.2, delta=0.2)
+                # However slow, it does not wait for ever.
+                (at, last), = self.followed([80.0], 25.0, 130.0, more=more)
+                self.assertEqual((last, 95 <= at < 96), (2, True))
+
+    def test_the_curves_of_a_sketch_are_read_from_its_own_file(self) -> None:
+        asked = []
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        wires = [{"id": "w1", "start": [0, 0, 0], "end": [3, 0, 0]}, {"id": "w2", "start": [3, 0, 0], "end": [3, 5, 0]}, {"id": "w3", "start": [1, 0, 0], "end": [-1, 0, 0]}]
+
+        def command(name, _document, **params):
+            asked.append((name, params.get("bodies"), params.get("sketch_curves")))
+            if name == "component.list":
+                return {"components": [{"id": 4, "name": "Board", "bodies": ["Board"]}, {"id": 0, "name": "Sat", "bodies": ["B1", "B2"]}]}
+            if name == "file.export":
+                raise AssertionError("the whole design was copied")
+            Path(params["path"]).write_text(CURVES)
+            return {}
+
+        with patch.object(cad, "command", command):
+            found = cad.paths("d2", 7, self.folder, wires=wires)
+        self.assertEqual(asked, [("component.list", None, None), ("file.export_step", ["B1"], [7])])
+        self.assertEqual({c: (len(p), [round(v, 6) for v in p[len(p) // 2]]) for c, p in found.items()},
+                         {"w1": (25, [1.5, 0.75, 0.0]), "w2": (2, [3.0, 5.0, 0.0]), "w3": (49, [0.0, 1.0, 0.0])})
+        self.assertEqual(list(self.folder.glob("*.step")), [])
+
+    def test_an_older_solidcraft_is_asked_for_the_curves_alone_only_once(self) -> None:
+        cad = solidcraft.SolidCraft(self.command())
+        self.addCleanup(cad.close)
+        asked = []
+
+        def command(name, _document, **params):
+            asked.append(name)
+            if name == "component.list":
+                return {"components": []}
+            if name == "file.export_step":
+                raise solidcraft.SolidCraftError("file.export_step: unknown key `sketch_curves`")
+            Path(params["path"]).write_text(json.dumps({"wires": [{"id": "w1", "pts": [[0, 0, 0], [1, 1, 0], [3, 0, 0]]}]}))
+            return {}
+
+        with patch.object(cad, "command", command):
+            for _ in range(2):
+                self.assertEqual(len(cad.paths("d2", 7, self.folder, wires=[{"id": "w1", "start": [0, 0, 0], "end": [3, 0, 0]}])["w1"]), 3)
+        self.assertEqual(asked, ["component.list", "file.export_step", "file.export", "file.export"])
 
 
 if __name__ == "__main__":
