@@ -106,7 +106,8 @@ class Placement:
             here = [o for o in component["occurrences"] if o.get("parent") == 0]
             if not number or not here:
                 continue
-            if number not in self._tags:
+            # One the other link is still filling, or has yet to name, is asked about again.
+            if number not in self._tags or self._read_only and (not self._tags[number].get(ITEMS) or self._tags[number].get(SOURCE) == UNFINISHED):
                 self._tags[number] = self._run("component.metadata", component=number).get("properties") or {}
             tags = self._tags[number]
             if tags.get(SYSTEM, self.system) != self.system:

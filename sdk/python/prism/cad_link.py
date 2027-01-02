@@ -56,12 +56,23 @@ class Look:
         self._poses: dict[str, Any] | None = None
 
     def _own(self) -> set[int]:
-        return {n["sketch"] for n in _notes(self.state).values() if isinstance(n, Mapping) and isinstance(n.get("sketch"), int)}
+        found = set()
+        for note in _notes(self.state).values():
+            if isinstance(note.get("sketch"), int):
+                found.add(note["sketch"])
+            elif doing := note.get("doing"):
+                # A link was cut off before it could note which sketch it had made.
+                found |= {s["id"] for s in self.state.get("sketches") or [] if s["id"] not in doing["sketches"] and s["name"] == note.get("name")}
+        return found
 
     def curves(self, sketch: int, wires: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
         if self._curves is None:
             own = self._own() | {sketch}
-            self._curves = self._cad.all_curves(self._document, {s["id"]: s["wires"] for s in self.state.get("sketches") or [] if s["id"] in own and s.get("wires")})
+            try:
+                self._curves = self._cad.all_curves(self._document, {s["id"]: s["wires"] for s in self.state.get("sketches") or [] if s["id"] in own and s.get("wires")})
+            except SolidCraftError:
+                # One that cannot be measured fails them all, so each is measured by itself.
+                self._curves = {}
         found = self._curves.get(sketch, {})
         return {c: found[c] for c in wires} if wires.keys() <= found.keys() else self._cad.curves(self._document, sketch, list(wires.values()))
 
@@ -305,8 +316,14 @@ class Drawing:
 
     def _untube(self, bundle: str, note: Mapping[str, Any]) -> None:
         if note.get("tube") is not None:
-            self.cad.command("timeline.delete", self.document, feature=note["tube"])
-            self.cad.command("parameters.change", self.document, delete=self._parameter(bundle))
+            # Someone may have deleted either by hand.
+            for name, what, gone in (("timeline.delete", {"feature": note["tube"]}, "no feature"),
+                                     ("parameters.change", {"delete": self._parameter(bundle)}, "unknown parameter")):
+                try:
+                    self.cad.command(name, self.document, **what)
+                except SolidCraftError as failure:
+                    if gone not in str(failure):
+                        raise
 
     def busy(self) -> bool:
         """Whether someone is in a sketch, a component or another design, where drawing would get in their way or land.

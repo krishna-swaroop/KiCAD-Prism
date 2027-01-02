@@ -206,8 +206,13 @@ class SolidCraft:
         return data if start < 0 or end < 0 else data[:start] + b"FILE_NAME('','',(''),(''),'','','')" + data[end:]
 
     def inspect(self, document: str, *, sketches: bool) -> dict[str, Any]:
-        return self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
-                                             "bodies": False, "joints": False})
+        found = self._tool("inspect_design", {"document": document, "measure": False, "sketches": sketches, "timeline": False,
+                                              "bodies": False, "joints": False})
+        for sketch in found.get("sketches") or []:
+            if "wires" in sketch:
+                # A loose point is listed as a wire, but is no curve and has no length.
+                sketch["wires"] = [w for w in sketch["wires"] if w.get("points") != 1]
+        return found
 
     def _measure_items(self, document: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Measure each item independently: SolidCraft's ``measure`` treats 2+ items as a pair/circle."""
@@ -250,9 +255,6 @@ class SolidCraft:
                 math.dist(p, q) < 0.01 for c, pair in ends.items() for p, q in zip(pair, (found[c][0], found[c][-1])))
 
         alone = self._sketch_curves(document, sketch, folder)
-        if alone is not None:
-            # A loose point is a wire of its own, and no curve.
-            alone = {**{c: pair for c, pair in ends.items() if pair[0] == pair[1]}, **alone}
         if alone is not None and these(alone):
             return alone
         path = folder / f"design-{uuid.uuid4().hex}.json"

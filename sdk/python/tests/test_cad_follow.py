@@ -20,8 +20,11 @@ class Design:
 
     def __init__(self) -> None:
         self.now, self.shapes, self.reads, self.drawn, self.looks, self.stuck, self.in_use = 1, {}, [], [], 0, set(), False
+        self.unreadable, self.gone = set(), False
 
     def revision(self, _document):
+        if self.gone:
+            raise SolidCraftError("SolidCraft closed the connection")
         return self.now
 
     def edit(self, harness, shape):
@@ -42,13 +45,15 @@ class Drawing:
 
     def read(self, look=None):
         self.cad.reads.append(self.harness)
+        if self.harness in self.cad.unreadable:
+            raise SolidCraftError("no length")
         return {"routes": [], "sketch": self.cad.shapes.get(self.harness)}
 
     def adopt(self, _shape):
         pass
 
     def draw(self, view, layout, *, redraw, reshaped):
-        if self.harness in self.cad.stuck:
+        if self.harness in self.cad.stuck or self.cad.gone:
             raise SolidCraftError("no room")
         self.cad.drawn.append((self.harness, redraw))
         bundles = next(h for h in view["harnesses"] if h["id"] == self.harness)["bundles"]
@@ -64,6 +69,7 @@ class Drawing:
 class Prism:
     def __init__(self, *harnesses) -> None:
         self.harnesses = {h: {"id": h, "name": h.upper(), "ends": [], "bundles": ["b1"], "nodes": []} for h in harnesses}
+        self.on_put = lambda _harness: None
         self.edit, self.puts, self.seen, self.linked, self.refuse, self.old, self.views = 1, [], [], set(), set(), False, 0
 
     def get_system_if_changed(self, _system, etag):
@@ -77,6 +83,7 @@ class Prism:
         if harness in self.refuse:
             raise PrismError(409, "cad_linked_elsewhere", "Another CAD design is linked to this harness")
         self.puts.append(harness)
+        self.on_put(harness)
         self.linked.add(harness)
         return {"bundles": [{"bundle": "b1", "state": "same"}], "shape": None}
 
@@ -167,6 +174,60 @@ class FollowerTests(unittest.TestCase):
             self.run_for(1)
         self.run_for(1)
         self.assertEqual([h for h, _ in self.cad.drawn], ["h1", "h2", "h3"])
+
+    def test_once_sends_everything_however_long_it_takes(self) -> None:
+        def slow(_harness):
+            self.clock += 2
+
+        self.prism.on_put = slow
+        self.follow(read_only=True).step(once=True)
+        self.assertEqual(sorted(self.prism.puts), ["h1", "h2", "h3"])
+
+    def test_edits_are_told_while_drawing_waits_for_the_person(self) -> None:
+        self.run_for(1)
+        self.prism.puts.clear()
+        self.cad.in_use = True
+        self.prism.harnesses["h2"]["bundles"] = ["b1", "b2"]
+        self.prism.edit = 2
+        self.cad.edit("h2", "bent")
+        self.run_for(1)
+        self.assertEqual(self.prism.puts, ["h2"])
+        self.cad.in_use = False
+        once = self.follow("h3")
+        self.cad.in_use = True
+        once.step(once=True)
+        self.assertEqual(self.prism.puts, ["h2", "h3"])
+
+    def test_a_shape_accepted_meanwhile_is_what_is_drawn(self) -> None:
+        def accept(_harness):
+            if self.prism.edit == 1:
+                self.prism.edit = 2
+                self.prism.harnesses["h1"]["bundles"] = ["b7"]
+
+        self.prism.on_put = accept
+        self.follow("h1").step(once=True)
+        self.assertEqual(self.cad.shapes["h1"], ["b7"])
+
+    def test_what_fails_in_the_design_is_tried_again_and_stops_no_other(self) -> None:
+        self.cad.stuck, self.cad.unreadable = {"h1"}, {"h2"}
+        self.run_for(20)
+        self.assertEqual([h for h, _ in self.cad.drawn], ["h3"])
+        self.assertEqual([self.said.count(s) for s in ("H1: not drawn: no room", "H2: cannot be read: no length")], [1, 1])
+        self.cad.stuck, self.cad.unreadable = set(), set()
+        self.run_for(40)
+        self.assertEqual([h for h, _ in self.cad.drawn], ["h3", "h1", "h2"])
+
+    def test_a_lost_connection_is_not_taken_for_a_drawing(self) -> None:
+        follower = self.follow(redraw=["h1", "h2"])
+        self.prism.on_put = lambda _harness: setattr(self.cad, "gone", True)
+        with self.assertRaises(SolidCraftError):
+            follower.step()
+        self.assertEqual(follower.to_redraw, {"h1", "h2"})
+
+    def test_a_harness_prism_does_not_have(self) -> None:
+        with self.assertRaises(PrismError) as refused:
+            self.follow("h99").step(once=True)
+        self.assertEqual(refused.exception.status, 404)
 
     def test_once_read_only_and_redraw(self) -> None:
         reader = self.follow(read_only=True)

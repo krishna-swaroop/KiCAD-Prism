@@ -177,6 +177,19 @@ class DrawingTests(unittest.TestCase):
             spoil()
             self.assertEqual((self.drawing.draw(drawn, {}), list(self.cad.tubes.values()), self.cad.parameters), (["sized B1"], ["B1"], {"h1_b1_od": "6.0 mm"}))
 
+    def test_a_tube_deleted_by_hand_does_not_stop_a_shape_being_taken(self) -> None:
+        self.drawing.draw(view(("b1", "c1", "c2", 6.0)), {})
+        command = self.cad.command
+
+        def refuse(name, document, /, **p):
+            if name == "timeline.delete":
+                raise SolidCraftError(f"timeline.delete: invalid parameters for `timeline.delete`: no feature `{p['feature']}`")
+            return command(name, document, **p)
+
+        self.cad.command = refuse
+        self.assertTrue(self.drawing.adopt({"state": "same", "bundles": [], "points": {}}))
+        self.assertEqual(self.cad.parameters, {})
+
     def test_a_tube_that_does_not_fit_leaves_nothing_behind_and_is_tried_again(self) -> None:
         self.cad.refuse = "solid.pipe"
         said = self.drawing.draw(view(("b1", "c1", "c2", 60.0)), {})
