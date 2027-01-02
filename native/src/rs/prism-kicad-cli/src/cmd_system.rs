@@ -306,7 +306,11 @@ fn spawn_workers(
             let cache = Arc::clone(&cache);
             let out = Arc::clone(&out);
             std::thread::spawn(move || {
-                while let Ok(job) = rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                loop {
+                    // Its own statement: a guard in the loop's condition is held while the job runs, and
+                    // the other threads wait.
+                    let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    let Ok(job) = job else { break };
                     if write_run_reply(&out, job.request.get(), Some(&job.req_id), &cache).is_err()
                     {
                         break;
