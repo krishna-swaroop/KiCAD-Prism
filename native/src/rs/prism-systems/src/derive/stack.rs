@@ -8,7 +8,7 @@ use super::Context;
 use crate::connector::{Connector, Owner};
 use crate::document::{Connection, End, Face, Faces};
 use crate::out::ConnectionOut;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The mount of a stack-through connector.
 pub(crate) const STACK_THROUGH: &str = "stack-through";
@@ -89,14 +89,20 @@ pub(crate) fn faces(cx: &Context<'_>, connections: &[ConnectionOut]) -> HashMap<
         }
         found.insert(mate.id.clone(), own);
     }
+    // What the boards themselves say comes first, and a guess takes what is left.
+    let out = |mate: &Connection| connections.iter().find(|c| c.id == mate.id);
+    open.sort_by_key(|(mate, stacks, _)| match stacks {
+        [true, true] => 1,
+        _ if guessed(cx, mate, out(mate)) => 2,
+        _ => 0,
+    });
     for (mate, stacks, own) in open {
         let free = |end: &End, face: Face| !taken.get(&at(end)).is_some_and(|t| t.contains(&face));
         let ways = if stacks == [true, true] {
             // The second board goes on top of the first.
             [Face::Top, Face::Bottom].map(|a| (a, a.other()))
         } else {
-            let out = connections.iter().find(|c| c.id == mate.id);
-            let flipped = out.and_then(|c| super::place::turned_over(cx, c));
+            let flipped = out(mate).and_then(|c| super::place::turned_over(cx, c));
             natural(cx, mate, stacks, flipped.unwrap_or(false))
         };
         let chosen = ways.into_iter().find_map(|(a, b)| {
@@ -121,14 +127,54 @@ pub(crate) fn faces(cx: &Context<'_>, connections: &[ConnectionOut]) -> HashMap<
     found
 }
 
-/// [`faces`] of a system whose connections nobody has worked out yet.
-pub(crate) fn derived(cx: &Context<'_>) -> HashMap<String, Faces> {
+/// Whether the sides of a mate with an ordinary connector are still a guess: a board of it cannot be
+/// read here, or no pins are joined yet, so that its pads cannot show whether it is turned over.
+fn guessed(cx: &Context<'_>, mate: &Connection, out: Option<&ConnectionOut>) -> bool {
+    let ends = [&mate.a, &mate.b];
+    let pads = ends.iter().all(|e| cx.underneath(e).is_some());
+    ends.iter().any(|e| !cx.ready(&e.occ)) || (pads && out.is_none_or(|c| c.pins.is_empty()))
+}
+
+/// The sides worth keeping, of the mates between two stack-through connectors that have none stored:
+/// those that no guess had a part in.
+pub(crate) fn settled(cx: &Context<'_>) -> HashMap<String, Faces> {
     let mut findings = super::findings::Findings::new(&[]);
     let (connections, _) = super::mates::connections(cx, &mut findings);
-    let sides = connections
+    let out: HashMap<&str, &ConnectionOut> =
+        connections.iter().map(|c| (c.id.as_str(), c)).collect();
+    let mates = cx.document.connections.iter().filter(|c| c.kind == "mate");
+    let (mut open, others): (Vec<_>, Vec<_>) =
+        mates.partition(|c| c.faces.is_none() && cx.stacks(&c.a) && cx.stacks(&c.b));
+    let ends = |c: &Connection| {
+        [
+            (c.a.occ.clone(), c.a.conn.clone()),
+            (c.b.occ.clone(), c.b.conn.clone()),
+        ]
+    };
+    let mut unsure: HashSet<(String, String)> = others
         .into_iter()
-        .filter_map(|c| Some((c.id, c.faces?)));
-    sides.collect()
+        .filter(|c| c.faces.is_none() && guessed(cx, c, out.get(c.id.as_str()).copied()))
+        .flat_map(ends)
+        .collect();
+    // What depends on a guess is one.
+    loop {
+        let before = open.len();
+        open.retain(|c| {
+            let sure = [&c.a, &c.b].iter().all(|e| cx.ready(&e.occ))
+                && !ends(c).iter().any(|e| unsure.contains(e));
+            if !sure {
+                unsure.extend(ends(c));
+            }
+            sure
+        });
+        if open.len() == before {
+            break;
+        }
+    }
+    let sides = open
+        .into_iter()
+        .filter_map(|c| Some((c.id.clone(), out.get(c.id.as_str())?.faces?)));
+    sides.filter(|(_, f)| *f != Faces::default()).collect()
 }
 
 /// The sides of a mate with an ordinary connector at one end, likeliest first: that one opens out

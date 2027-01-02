@@ -160,10 +160,10 @@ function sides(occurrence: ViewOccurrence, centres: Map<string, number>, firstLi
   return out;
 }
 
-/** The sides of each stack-through connector something is on, in order, with the block it goes to. Links take the side no mate does. */
-type Stacked = Map<string, { face: Face; other: string; links?: boolean }[]>;
+/** The sides of each stack-through connector something is on, in order, with the block it goes to. Links and exports take the side no mate does. */
+type Stacked = Map<string, { face: Face; other: string; free?: boolean }[]>;
 
-function stackedMates(connections: ViewConnection[]): Stacked {
+function stackedMates(connections: ViewConnection[], exported: readonly ConnectionEnd[]): Stacked {
   const out: Stacked = new Map();
   for (const { a, b, kind, faces } of connections) {
     if (kind !== "mate") continue;
@@ -174,14 +174,17 @@ function stackedMates(connections: ViewConnection[]): Stacked {
       if (!on.some((m) => m.face === face)) out.set(key, [...on, { face, other }]);
     }
   }
+  const onFree = (end: ConnectionEnd, other: string) => {
+    const key = connectorKey(end.occ, end.conn);
+    const on = out.get(key);
+    if (!end.subport && on?.length === 1) out.set(key, [...on, { face: on[0].face === "top" ? "bottom" : "top", other, free: true }]);
+  };
   for (const { a, b, kind } of connections) {
     if (kind !== "link") continue;
-    for (const [end, other] of [[a, b.occ], [b, a.occ]] as const) {
-      const key = connectorKey(end.occ, end.conn);
-      const on = out.get(key);
-      if (!end.subport && on?.length === 1) out.set(key, [...on, { face: on[0].face === "top" ? "bottom" : "top", other, links: true }]);
-    }
+    onFree(a, b.occ);
+    onFree(b, a.occ);
   }
+  for (const end of exported) onFree(end, end.occ);
   return out;
 }
 
@@ -193,7 +196,7 @@ function pinRows(occurrence: ViewOccurrence, side: Map<string, Side>, stacked: S
     const { name } = connector;
     const on = stacked.get(connectorKey(occurrence.id, name)) ?? [];
     if (!on.length) return [{ connector, name, side: side.get(name)! }];
-    return on.map(({ face }, i) => ({ connector, name: `${name} ${face}`, face, ...(i ? { side: side.get(`${name}\u0000${face}`)!, extra: true } : { side: side.get(name)! }) }));
+    return on.map(({ face }, i) => ({ connector, name: `${name} ${face}`, face, side: side.get(`${name}\u0000${face}`)!, ...(i ? { extra: true } : {}) }));
   });
 }
 
@@ -334,7 +337,7 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
     if (!firstLinkByEnd.has(ka)) firstLinkByEnd.set(ka, c);
     if (!firstLinkByEnd.has(kb)) firstLinkByEnd.set(kb, c);
   }
-  const stacked = stackedMates(connections);
+  const stacked = stackedMates(connections, (document.exports ?? []).map((e) => e.end));
   const origins = new Map(occurrences.map((o, i) => [o.id, origin(document, o.id, i)]));
   const centres = new Map([...origins].map(([id, at]) => [id, at.x]));
   const isOpen = (occ: string, conn: string) => (document.layout?.[occ]?.unfolded ?? []).includes(conn);
@@ -365,7 +368,12 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
       walls.push(...busBox(drawn.bus, drawn.groups));
     }
   }
-  const hierLabels = labels(document, pins, branches);
+  /** The row of a stacked connector that no mate takes. */
+  const freeRow = (end: ConnectionEnd) => {
+    const face = stacked.get(connectorKey(end.occ, end.conn))?.find((s) => s.free)?.face;
+    return face && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+  };
+  const hierLabels = labels(document, new Map([...pins].map(([key, pin]) => [key, freeRow(pin) ?? pin])), branches);
   for (const l of hierLabels) walls.push({ x: l.side === "right" ? l.at.x : l.at.x - l.w, y: l.at.y - GRID, w: l.w, h: GRID });
 
   // Wires keep off every pin, connected or not.
@@ -377,9 +385,15 @@ export function sheetGeometry(document: SystemDocument, view: SystemView | undef
   /** Where a connection ends. One whose connector the board no longer has ends on the block, under the connector's name. */
   const missing: SheetGeometry["missing"] = [];
   const portOf = (end: ConnectionEnd, face?: Face): Port | undefined => {
-    const side = face ?? (end.subport ? undefined : stacked.get(connectorKey(end.occ, end.conn))?.find((s) => s.links)?.face);
-    const own = side && allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === side);
-    if (own && own !== pins.get(connectorKey(end.occ, end.conn))) return own;
+    const first = pins.get(connectorKey(end.occ, end.conn));
+    if (face) {
+      const own = allPins.find((p) => p.occ === end.occ && p.conn === end.conn && p.face === face);
+      // An export's label is on the free side, if there is one.
+      if (own && (own !== first || freeRow(end))) return own;
+    } else if (!end.subport && !hierLabels.some((l) => !l.end.subport && l.end.occ === end.occ && l.end.conn === end.conn)) {
+      const own = freeRow(end);
+      if (own) return own;
+    }
     const at = attachment(end, pins, branches, hierLabels);
     if (at) return at;
     const box = items.find((i) => i.id === end.occ);

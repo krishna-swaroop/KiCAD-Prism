@@ -81,6 +81,15 @@ it("draws a link on the side of a stack-through connector no mate takes", () => 
   const on = (name: string) => geometry.items[1].pins.find((p) => p.name === name)!.end;
   expect(geometry.wires[0].points.at(-1)).toEqual(on("J1 bottom"));
   expect(geometry.wires[1].points[0]).toEqual(on("J1 top"));
+  // Each row faces its own partner, whichever was there first.
+  const turned = sheetGeometry(document, { occurrences: cards, connections: [wired, mated].map((m) => ({ ...m, pins: [], status: "mapped" })), suggestions: [], findings: [] } as unknown as SystemView);
+  expect(Object.fromEntries(turned.items[1].pins.map((p) => [p.name, p.side]))).toEqual({ "J1 bottom": "left", "J1 top": "right" });
+  // An export offers the free side too, and the mate keeps off its label.
+  const out = { ...document, connections: [mated], exports: [{ id: "x1", name: "Bus", end: { occ: "b", conn: "J1" } }] } as unknown as SystemDocument;
+  const offered = sheetGeometry(out, { occurrences: cards, connections: [{ ...mated, pins: [], status: "mapped" }], suggestions: [], findings: [] } as unknown as SystemView);
+  const row = (name: string) => offered.items[1].pins.find((p) => p.name === name)!.end;
+  expect(offered.labels[0].at).toEqual(row("J1 top"));
+  expect(offered.wires[0].points.at(-1)).toEqual(row("J1 bottom"));
 });
 
 describe("sheetGeometry", () => {

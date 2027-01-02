@@ -3,7 +3,7 @@
 
 use super::{Batch, Op, Step, position, reject};
 use crate::derive::{Context, stack};
-use crate::document::{Connection, End, Faces};
+use crate::document::{Connection, Faces};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -36,7 +36,7 @@ pub(super) fn gap(value: Option<&Value>) -> Step<Option<f64>> {
 
 /// Keep the sides of every mate between two stack-through connectors, so that removing another one
 /// never turns the stack over. A mate to an ordinary connector goes by how that one is mounted.
-/// What cannot be read here is left for the view to work out.
+/// What cannot be read here, or is still a guess, is left for the view to work out.
 pub(super) fn settle(b: &mut Batch<'_>) {
     let Some(sources) = b.sources else { return };
     let interfaces = crate::sources::interfaces(&b.doc, sources);
@@ -46,20 +46,14 @@ pub(super) fn settle(b: &mut Batch<'_>) {
         catalog: &sources.catalog,
     };
     let open = |c: &Connection| {
-        let known = |end: &End| cx.ready(&end.occ) && cx.stacks(end);
-        c.kind == "mate" && c.faces.is_none() && known(&c.a) && known(&c.b)
+        c.kind == "mate" && c.faces.is_none() && cx.stacks(&c.a) && cx.stacks(&c.b)
     };
-    let open: Vec<usize> = (b.doc.connections.iter().enumerate())
-        .filter_map(|(at, c)| open(c).then_some(at))
-        .collect();
-    if open.is_empty() {
+    if !b.doc.connections.iter().any(open) {
         return;
     }
-    let found = stack::derived(&cx);
-    for at in open {
-        let mate = &mut b.doc.connections[at];
-        let faces = found.get(&mate.id).copied();
-        mate.faces = faces.filter(|f| *f != Faces::default());
+    let found = stack::settled(&cx);
+    for mate in &mut b.doc.connections {
+        mate.faces = mate.faces.or_else(|| found.get(&mate.id).copied());
     }
 }
 

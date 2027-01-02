@@ -507,3 +507,66 @@ fn mates_made_before_the_mark_keep_their_sides_too() {
     assert_eq!(sides(&view, "m2"), json!({ "a": "bottom", "b": "top" }));
     assert!(height(&view, "power") > height(&view, "relay"));
 }
+
+#[test]
+fn no_side_is_kept_that_rests_on_a_guess() {
+    let card = |name| board(name, "top", Some("stack"), None);
+    let (doc, sources) = system(&[
+        ("card", card("card")),
+        ("mezz", mirrored("mezz", "top", None, None, true)),
+        ("two", card("two")),
+        ("three", card("three")),
+    ]);
+    let by_number = json!({ "op": "set-mapping", "id": "m1", "mapping": "by-number" });
+    // The pads of the mezzanine say which side it is on only once its pins are joined.
+    let stack = json!([
+        mate("m1", "card", "mezz"),
+        mate("m2", "card", "two"),
+        mate("m3", "two", "three")
+    ]);
+    let doc = apply(&doc, &sources, stack).unwrap();
+    assert!(
+        doc.connections.iter().all(|c| c.faces.is_none()),
+        "{:?}",
+        doc.connections
+    );
+    let doc = apply(&doc, &sources, json!([by_number])).unwrap();
+    let view = prism_systems::view(&doc, &sources);
+    assert_eq!(sides(&view, "m1"), json!({ "a": "top" }));
+    assert_eq!(sides(&view, "m2"), json!({ "a": "bottom", "b": "top" }));
+    let at = |id: &str| view.places.iter().find(|p| p.id == id).unwrap().pose;
+    let seen = |id: &str| at("card").inverse().then(&at(id)).translation_mm[2];
+    assert!(seen("mezz") > 0.0 && seen("two") < 0.0 && seen("three") < seen("two"));
+    // Now they are known, the next edit keeps them.
+    let doc = apply(
+        &doc,
+        &sources,
+        json!([{ "op": "set-stack-through", "items": { "two/J1": true } }]),
+    )
+    .unwrap();
+    assert!(doc.connections[1].faces.is_some() && doc.connections[2].faces.is_some());
+}
+
+#[test]
+fn no_side_is_kept_beside_a_board_that_cannot_be_read() {
+    let card = |name| board(name, "top", Some("stack"), None);
+    let (doc, sources) = system(&[
+        ("card", card("card")),
+        ("base", board("base", "top", None, None)),
+        ("two", card("two")),
+    ]);
+    let mut join = mate("m1", "card", "base");
+    join["mapping"] = json!("by-number");
+    let doc = apply(&doc, &sources, json!([join])).unwrap();
+    let partial: Sources = serde_json::from_value(json!({ "boards": {
+        "card@abcdef1": card("card"), "two@abcdef1": card("two"), "base@abcdef1": { "status": "restricted" } } })).unwrap();
+    let doc = apply(&doc, &partial, json!([mate("m2", "card", "two")])).unwrap();
+    let view = prism_systems::view(&doc, &sources);
+    assert_eq!(
+        (sides(&view, "m1"), sides(&view, "m2")),
+        (
+            json!({ "a": "bottom" }),
+            json!({ "a": "top", "b": "bottom" })
+        )
+    );
+}
