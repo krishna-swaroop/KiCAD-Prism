@@ -138,11 +138,13 @@ Anything else is laid out beside them until you place it.
 
 - **Move something:** select **Move** (<kbd>M</kbd>), then drag the handles, or
   type its **Position** in the side panel.
+- **Shape a harness:** turn on **Move**, select a bundle and [drag its
+  points](/KiCAD-Prism/use/harnesses/#see-the-path-in-3d).
 - **Hide something:** right-click it. You can hide one part of a board or the whole
   board, or show only that board. **Show all** in the toolbar brings everything back.
 - **See what is unfinished:** **not placed** and **not routed** in the toolbar list
-  what has no position or path, and why. **estimated** lists the bundles whose path does
-  not come from CAD. Select a row to go to it.
+  what has no position or path, and why. **estimated** lists the bundles whose path
+  nobody has shaped, in Prism or in CAD. Select a row to go to it.
 - **Bring in an enclosure or bracket:** select **Add model** and choose a GLB or
   STEP file.
 - **Take positions from CAD:** select **CAD assembly** and choose the assembly's

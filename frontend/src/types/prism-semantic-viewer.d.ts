@@ -413,7 +413,7 @@ export interface PrismSystemSceneEmphasisResult {
 
 /** A tube or handle a route gesture names (§16.6). */
 export interface PrismSystemHarnessTarget {
-    kind: "segment" | "waypoint" | "branch-point" | "auto";
+    kind: "segment" | "wire" | "waypoint" | "branch-point" | "auto";
     id: string;
 }
 
@@ -442,6 +442,8 @@ export interface PrismSystemHarnessDragDetail {
 export interface PrismSemanticSystemMode {
     /** The system to show, a `prism.system_scene.a0` descriptor. Safe before ready. */
     setSystemScene(descriptor: unknown): void;
+    /** Other harnesses for the scene there is, without reading the rest of it again. */
+    setHarnesses(harnesses: unknown): void;
     /** Light system nets on every board they reach; [] before ready. */
     setNetEmphasis(sets: readonly PrismSystemSceneEmphasisSet[]): PrismSystemSceneEmphasisResult[];
     frameNetEmphasis(key?: string | null, occurrence?: string | null): boolean;
@@ -452,7 +454,7 @@ export interface PrismSemanticSystemMode {
     /** Move mode; state arrives as `prism-semantic-viewer:move`. Who may move is the `move-allowed` attribute. */
     setMoveMode(enabled: boolean): void;
     /** Route tool: a press on a tube or handle drags it (only while moving is allowed). */
-    setRouteMode(on: boolean): void;
+    setRouteMode(on: boolean, key?: string | null): void;
     /** The wires and bundles selected, and the wires a traced net runs on (null: none is traced), as `harness/id`. */
     setHarnessEmphasis(emphasis: { selected?: readonly string[]; lit?: readonly string[] | null }): void;
     setMoveSpace(space: "world" | "local"): void;

@@ -4641,10 +4641,46 @@
         "title": "CadItem",
         "type": "object"
       },
+      "CadKeep": {
+        "properties": {
+          "bundles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Bundles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundles"
+        ],
+        "title": "CadKeep",
+        "type": "object"
+      },
       "CadLink": {
         "properties": {
+          "agreed": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Agreed",
+            "type": "array"
+          },
           "design": {
             "$ref": "#/components/schemas/CadDesign"
+          },
+          "redrawn": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Redrawn",
+            "type": "array"
           },
           "routes": {
             "items": {
@@ -5247,6 +5283,17 @@
             },
             "title": "Harnesses",
             "type": "array"
+          },
+          "keep": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "default": {},
+            "title": "Keep",
+            "type": "object"
           }
         },
         "required": [
@@ -18777,6 +18824,14 @@
               "$ref": "#/components/schemas/CadBundle"
             },
             "title": "Bundles",
+            "type": "array"
+          },
+          "keep": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Keep",
             "type": "array"
           },
           "link": {
@@ -84231,6 +84286,68 @@
           }
         },
         "summary": "Send a CAD design's cable routes",
+        "tags": [
+          "systems"
+        ]
+      }
+    },
+    "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad/keep": {
+      "post": {
+        "description": "The linked design draws these bundles anew, over what someone shaped there. It does so when it is next open.",
+        "operationId": "keep_harness_path",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "system_id",
+            "required": true,
+            "schema": {
+              "title": "System Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "harness_id",
+            "required": true,
+            "schema": {
+              "title": "Harness Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CadKeep"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HarnessCad"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep Prism's path for bundles shaped in CAD",
         "tags": [
           "systems"
         ]

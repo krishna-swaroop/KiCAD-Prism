@@ -800,8 +800,14 @@ class CadItem(TypedDict, total=False):
     translationMm: list[Any]
 
 
+class CadKeep(TypedDict, total=True):
+    bundles: list[str]
+
+
 class CadLink(TypedDict, total=False):
+    agreed: list[str]
     design: CadDesign
+    redrawn: list[str]
     routes: list[CadRoute]
     sketch: CadSketch | None
     tool: str
@@ -864,8 +870,9 @@ class CadSketch(TypedDict, total=True):
     places: dict[str, list[Any]]
 
 
-class CadStillLinked(TypedDict, total=True):
+class CadStillLinked(TypedDict, total=False):
     harnesses: list[str]
+    keep: dict[str, list[str]]
 
 
 class CallsToday(TypedDict, total=True):
@@ -3347,6 +3354,7 @@ class HTTPValidationError(TypedDict, total=False):
 
 class HarnessCad(TypedDict, total=False):
     bundles: list[CadBundle]
+    keep: list[str]
     link: CadLinkInfo | None
     shape: CadShape | None
     unmatched: list[str]
@@ -12051,6 +12059,15 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/inventory-sources/{target_id}/push-token",
             path_params={"target_id": target_id},
+        )
+
+    def keep_harness_path(self, system_id: str, harness_id: str, *, body: dict[str, Any] | None = None) -> HarnessCad:
+        """Keep Prism's path for bundles shaped in CAD"""
+        return self._request(
+            "POST",
+            "/api/v1/systems/{system_id}/harnesses/{harness_id}/cad/keep",
+            path_params={"system_id": system_id, "harness_id": harness_id},
+            body=body,
         )
 
     def keep_usual_build(self, project_id: str, *, body: dict[str, Any] | None = None) -> UsualBuild:

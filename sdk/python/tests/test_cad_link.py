@@ -355,6 +355,102 @@ class SeatTests(unittest.TestCase):
             self.drawing.follow(self.see({**self.AT, "c1": [0, 0, 5]}), {})
         self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", noted))
 
+    def shaped(self, points=None, at=None, parts=None, cad=()):
+        """The harness with points given to its bundles and a place to its branch in Prism."""
+        seen = self.see(parts)
+        harness = seen["harnesses"][0]
+        for bundle in harness["bundles"]:
+            if bundle["id"] in (points or {}):
+                bundle["points"] = points[bundle["id"]]
+            if bundle["id"] in cad:
+                bundle["run"] = {"source": "cad"}
+        if at:
+            harness["nodes"][0]["at"] = at
+        return seen
+
+    def of(self, bundle):
+        """The points the bundle's curve goes through."""
+        return self.cad.points[self.drawing._drawn()[1]["bundles"][bundle]["curves"][0]]
+
+    def test_a_bundle_shaped_in_prism_is_drawn_through_its_points(self) -> None:
+        self.drawing.draw(self.shaped({"b1": [[20, 20, 80], [60, 80, 80]]}, at=[90, 90, 50]), {})
+        drawn = self.of("b1")
+        self.assertEqual((drawn[0], drawn[2:]), ([0, 0, 10], [[20, 20, 80], [60, 80, 80], [90, 90, 50]]))
+        self.assertEqual((self.of("b2")[0], self.of("b3")[0]), ([90, 90, 50], [90, 90, 50]))
+        self.assertEqual(self.drawing.draw(self.shaped({"b1": [[20, 20, 80], [60, 80, 80]]}, at=[90, 90, 50]), {}), [])
+        # It is as Prism has it, so there is no length to take from here.
+        self.assertEqual(self.drawing.routes(), [])
+
+    def test_points_that_move_keep_the_curve_and_its_tube(self) -> None:
+        self.drawing.draw(self.shaped({"b3": [[20, 20, 80], [60, 180, 80]]}), {})
+        curves, tubes = list(self.cad.wires), dict(self.cad.tubes)
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[20, 20, 90], [60, 180, 80]]}), {}), ["shaped B3 as in Prism"])
+        self.assertEqual((self.of("b3")[1:3], list(self.cad.wires), self.cad.tubes), ([[20, 20, 90], [60, 180, 80]], curves, tubes))
+
+    def test_another_number_of_points_draws_the_curve_and_its_tube_anew(self) -> None:
+        self.drawing.draw(self.see(), {})
+        plain, others = self.of("b3"), [self.of("b1"), self.of("b2")]
+        points = [[90, 150, 60], [60, 200, 80], [20, 260, 60]]
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": points}), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1:4], len(self.cad.wires), list(self.cad.tubes.values())), (points, 3, ["B3"]))
+        self.assertEqual([self.of("b1"), self.of("b2")], others)
+        # Reset in Prism: back to how Prism would draw it.
+        self.assertEqual(self.drawing.draw(self.see(), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual(self.of("b3"), plain)
+        self.assertEqual(self.drawing.draw(self.see(), {}), [])
+
+    def test_a_branch_moved_in_prism_takes_its_bundles_along(self) -> None:
+        self.drawing.draw(self.see(), {})
+        was, curves = self.of("b1")[-1], list(self.cad.wires)
+        self.assertEqual(self.drawing.draw(self.shaped(at=[50, 60, 70]), {}), ["shaped B1, B2, B3 as in Prism"])
+        self.assertEqual((self.of("b1")[-1], self.of("b2")[0], self.of("b3")[0], list(self.cad.wires)), ([50, 60, 70],) * 3 + (curves,))
+        self.drawing.draw(self.see(), {})
+        self.assertEqual(self.of("b1")[-1], was)
+
+    def test_a_bundle_shaped_on_both_sides_waits_for_a_choice(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w3 = [*self.cad.wires][2]
+        self.cad.command("sketch.move3d", "d1", wire=w3, index=4, to=[0, 280, 10])
+        mine = self.shaped({"b3": [[60, 180, 80]]})
+        for _ in range(2):
+            self.assertEqual(self.drawing.draw(mine, {}), ["B3 changed here and in Prism; choose which to keep there"])
+        self.assertEqual((self.cad.points[w3][4], self.drawing.redrawn), ([0, 280, 10], set()))
+        self.assertEqual(self.drawing.draw(mine, {}, keep={"b3"}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1], self.of("b3")[-1], self.drawing.redrawn), ([60, 180, 80], [0, 300, 10], {"b3"}))
+        self.assertEqual(self.drawing.draw(mine, {}), [])
+
+    def test_a_path_prism_took_from_here_can_then_be_shaped_there(self) -> None:
+        self.drawing.draw(self.see(), {})
+        w3 = [*self.cad.wires][2]
+        self.cad.command("sketch.move3d", "d1", wire=w3, index=4, to=[0, 280, 10])
+        taken = self.shaped(cad={"b3"})
+        self.assertEqual(self.drawing.read()["agreed"], [])
+        self.assertEqual(self.drawing.draw(taken, {}, same=["b3"]), [])
+        self.assertEqual((self.drawing.read()["agreed"], self.cad.points[w3][4]), (["b3"], [0, 280, 10]))
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}), {}), ["shaped B3 as in Prism", "sized B3"])
+        self.assertEqual((self.of("b3")[1], self.drawing.read()["agreed"]), ([60, 180, 80], []))
+
+    def test_taking_a_path_from_here_leaves_its_neighbours_alone(self) -> None:
+        placed_branch = [90, 90, 50]
+        self.drawing.draw(self.shaped(at=placed_branch), {})
+        self.assertEqual(self.drawing.draw(self.shaped(at=placed_branch, cad={"b3"}), {}, same=["b3"]), [])
+        self.assertEqual(self.drawing.draw(self.shaped({"b3": [[60, 180, 80]]}, at=placed_branch), {}), ["shaped B3 as in Prism", "sized B3"])
+
+    def test_a_shaped_bundle_goes_with_its_connector_and_keeps_its_points(self) -> None:
+        points = {"b1": [[20, 20, 80], [60, 80, 80]]}
+        self.drawing.draw(self.shaped(points, at=[90, 90, 50]), {})
+        moved = {**self.AT, "c1": [0, 0, 5]}
+        self.assertEqual(self.drawing.draw(self.shaped(points, at=[90, 90, 50], parts=moved), {}), ["moved the ends of Main at c1 J1"])
+        self.assertEqual((self.of("b1")[0], self.of("b1")[2:]), ([0, 0, 15], [*points["b1"], [90, 90, 50]]))
+
+    def test_a_shaping_that_is_refused_is_taken_back(self) -> None:
+        self.drawing.draw(self.see(), {})
+        noted = copy.deepcopy(self.cad.notes)
+        self.cad.refuse = "sketch.move3d"
+        with self.assertRaises(SolidCraftError):
+            self.drawing.draw(self.shaped(at=[50, 60, 70]), {})
+        self.assertEqual((self.cad.calls[-2], self.cad.notes), ("sketch.cancel", noted))
+
     def cut_off(self, name, act, failure=SolidCraftError):
         """Do something whose connection is lost once SolidCraft has done ``name``, and link again."""
         command = self.cad.command

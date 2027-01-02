@@ -149,10 +149,10 @@ export interface HarnessEnd {
   /** What its wires take unless they say otherwise. */
   lengths?: OwnLengths;
 }
-export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; /** The fuse itself, where `part` is its holder. */ fuse?: string; value?: string; coverings?: Fitting[] }
+export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; /** The fuse itself, where `part` is its holder. */ fuse?: string; value?: string; /** Where someone put it in 3D. */ at?: Point3; coverings?: Fitting[] }
 /** The CAD design a length came from. */
 export interface Measured { tool: string; design: string }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; coverings?: Fitting[]; parts?: OtherPart[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; /** What someone had it run through in Prism's 3D view, without its ends. */ points?: Point3[]; coverings?: Fitting[]; parts?: OtherPart[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 /** Typed in place of the catalog's or the harness's, mm. */
@@ -306,7 +306,7 @@ export interface Seat { pointMm: Point3; normal: Point3; source: "catalog" | "ma
 export interface Housing { atMm: Point3; key: Point3; sizeMm: Point3 }
 export type Point3 = [number, number, number];
 /** A bundle in 3D: points from its `a` end, and what runs in it by its cross section. */
-interface BundleRun { points: Point3[]; source: "cad" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
+interface BundleRun { points: Point3[]; source: "cad" | "shaped" | "estimated"; diameterMm: number; section: { id: string; x: number; y: number; d: number }[] }
 /** Parts that finish a harness on a connector together, by MPN. */
 export interface PartSet { name: string; default?: boolean; housing?: string | null; contacts?: string[]; seals?: string[]; plug?: string | null; backshell?: string | null }
 /** The wires a part is bought with; `to` is the pin of a ready-made cable's other connector. */
@@ -724,10 +724,15 @@ export interface HarnessCad {
   bundles: CadBundle[];
   unmatched: string[];
   shape: CadShape | null;
+  /** Bundles the design is still to draw anew as Prism has them. */
+  keep?: string[];
 }
 
 export const readHarnessCad = (systemId: string, harness: string, signal?: AbortSignal) =>
   fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad`, { signal });
+/** The linked design draws these bundles anew as Prism has them, over what someone shaped there. */
+export const keepHarnessPath = (systemId: string, harness: string, bundles: string[]) =>
+  fetchJson<HarnessCad>(`/api/systems/${encodeURIComponent(systemId)}/harnesses/${encodeURIComponent(harness)}/cad/keep`, send("POST", { bundles }), "Could not reach the CAD link");
 
 export interface SystemModel { key: string; name: string; kind: "step" | "glb"; up: "y" | "z"; boundsMm: Bounds; url: string }
 

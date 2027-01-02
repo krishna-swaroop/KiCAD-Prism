@@ -254,6 +254,9 @@ pub struct Node {
     pub fuse: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// Where someone put it in 3D, mm in the system's frame. A bundle with a `path` has it where that ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<Vec3>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
 }
@@ -262,6 +265,8 @@ pub struct Node {
 const FAR_MM: f64 = 100_000.0;
 /// The most points a bundle's path may have.
 const MOST_POINTS: usize = 2000;
+/// The most points someone may shape a bundle through.
+const MOST_SHAPED: usize = 100;
 const MOST_NOTES: usize = 100;
 const MOST_PICTURES: usize = 24;
 
@@ -285,6 +290,10 @@ pub struct Bundle {
     /// Where it runs in 3D as someone shaped it in CAD, from `a` to `b`, mm in the system's frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<Vec<Vec3>>,
+    /// The points someone had it run through in Prism's own 3D view, from `a` to `b`, without its
+    /// ends. Not with a `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<Vec3>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub coverings: Vec<Fitting>,
     /// Ferrites, clips and the like, which only the parts list knows of.
@@ -725,11 +734,23 @@ impl Harness {
     }
 
     fn check_bundles(&self) -> Result<(), Problem> {
+        let near = |p: &Vec3| p.iter().all(|c| c.is_finite() && c.abs() <= FAR_MM);
+        if let Some(node) = self.nodes.iter().find(|n| !n.at.iter().all(near)) {
+            return Err(("invalid", format!("{} is too far away", node.id)));
+        }
         for bundle in &self.bundles {
-            let near = |p: &Vec3| p.iter().all(|c| c.is_finite() && c.abs() <= FAR_MM);
             let fits = |p: &Vec<Vec3>| (2..=MOST_POINTS).contains(&p.len()) && p.iter().all(near);
             if !bundle.path.as_ref().is_none_or(fits) {
                 return Err(("invalid", format!("{} has no such path", bundle.id)));
+            }
+            let shaped = |p: &Vec<Vec3>| p.len() <= MOST_SHAPED && p.iter().all(near);
+            if !bundle.points.as_ref().is_none_or(shaped) {
+                let detail = format!("{} takes up to {MOST_SHAPED} points", bundle.id);
+                return Err(("invalid", detail));
+            }
+            if bundle.path.is_some() && bundle.points.is_some() {
+                let detail = "has a path from CAD or points, not both";
+                return Err(("invalid", format!("{} {detail}", bundle.id)));
             }
         }
         let mut group: HashMap<&str, &str> = HashMap::new();

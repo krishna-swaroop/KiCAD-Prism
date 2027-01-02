@@ -622,7 +622,7 @@ export class BoardModeController extends ModeController {
 
 /** Members only the system mode has. */
 export const SYSTEM_MEMBERS = Object.freeze([
-  "setSystemScene", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
+  "setSystemScene", "setHarnesses", "setNetEmphasis", "frameNetEmphasis", "frameAll", "frameBoard", "frameParts",
   "setMoveMode", "setMoveSpace", "previewPose", "cancelMove", "getMoveState",
   "setAssemblyExplode", "setMoveSnap", "pickSurfaceAt", "setRouteMode", "setHarnessEmphasis",
   "setLabelsVisible", "setHelpVisible", "isHelpVisible", "viewAxis",
@@ -639,6 +639,7 @@ export class SystemModeController extends ModeController {
   #labels = null;
   #moveAllowed = false;
   #routeMode = false;
+  #routeKey = null;
   #harnessEmphasis = null;
   #assemblyExplode = 0;
   #moveSnap = { ...DEFAULT_MOVE_SNAP };
@@ -654,7 +655,7 @@ export class SystemModeController extends ModeController {
     if (this.#scene) port.setSystemScene(this.#scene);
     if (this.#netEmphasis) this.#applyNetEmphasis(port, this.#netEmphasis);
     port.setMoveAllowed(this.#moveAllowed);
-    port.setRouteMode(this.#routeMode);
+    port.setRouteMode(this.#routeMode, this.#routeKey);
     if (this.#harnessEmphasis) port.setHarnessEmphasis(this.#harnessEmphasis);
     port.setAssemblyExplode(this.#assemblyExplode);
     port.setMoveSnap({ ...this.#moveSnap });
@@ -676,6 +677,13 @@ export class SystemModeController extends ModeController {
   setSystemScene(descriptor) {
     this.#scene = descriptor || null;
     if (descriptor) this.port?.setSystemScene(descriptor);
+  }
+
+  /** Other harnesses for the scene there is, without reading the rest of it again. */
+  setHarnesses(harnesses) {
+    if (!this.#scene) return;
+    this.#scene = { ...this.#scene, harnesses };
+    this.port?.setHarnesses(harnesses);
   }
 
   /** Light system nets on every board they reach; the report, or [] before mount. */
@@ -731,10 +739,11 @@ export class SystemModeController extends ModeController {
     this.port?.setMoveSpace(space);
   }
 
-  /** The Route tool: presses on tubes and handles become harness drags. Replayed on the next mount. */
-  setRouteMode(on) {
+  /** Presses on handles, and on the bundle `key` (`harness/id`), become harness drags. Replayed on the next mount. */
+  setRouteMode(on, key = null) {
     this.#routeMode = Boolean(on);
-    this.port?.setRouteMode(this.#routeMode);
+    this.#routeKey = key;
+    this.port?.setRouteMode(this.#routeMode, key);
   }
 
   /** The selected wires and bundles and the wires on the traced net; the last is replayed on the next mount. */

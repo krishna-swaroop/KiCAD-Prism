@@ -1,17 +1,19 @@
 import { useMemo, type ReactNode } from "react";
-import { CircleDashed, Waypoints, X } from "lucide-react";
+import { CircleDashed, TriangleAlert, Waypoints, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
-import type { HarnessCad, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
+import type { HarnessCad, HarnessNode, Point3, TraceStart, ViewBundle, ViewCable, ViewEnd, ViewNode, ViewWire, WireEnd } from "../api";
 import { CrossSection, Face, Figure, Progress, Reading, Way } from "../rail-figures";
 import { faceOf, sectionOf } from "../rail-geometry";
 import { NetName } from "../net-name";
 import { AddMenu, Fact, Head, Issues, Item, Row, Section } from "../rail-parts";
-import { cadProblem, shapedIn } from "./cad";
+import { cadProblem, shapedIn, toolName } from "./cad";
+import { asShaped, beginDrag, branchPlaces, clashing, fitted, lengthOf, saveDraft, tightest } from "../scene/shaping";
+import { useShaping } from "../scene/shaping-store";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, OtherParts, PartField, SizeField, TextField, useAdded } from "./fields";
 import { BundleLengths, Estimate, HarnessPanel, holding, type Wired } from "./harness-panel";
@@ -45,6 +47,8 @@ interface RailProps extends Wired {
   onCopyHarness: (id: string) => void;
   onOpenLink: (id: string) => void;
   onOpenHarness: (id: string) => void;
+  /** Has the linked design draw a bundle anew as it is shaped here. */
+  onKeepPath: (bundle: string) => void;
   /** The connectors drawn by their part's 3D model, by end, where 3D is in view. */
   shapes?: ReadonlyMap<string, string>;
 }
@@ -349,6 +353,7 @@ function NodePanel({ view, harness, node, canEdit, onSelect, onApply, onDelete }
         </Section>
       )}
       <Issues findings={view.findings} match={{ exact: `${harness.id}/${node.id}` }} />
+      <PointSection harness={harness} node={node} canEdit={canEdit} onApply={onApply} />
       {bundles.length ? <Section title="Bundles" count={bundles.length}><BundleLengths harness={harness} bundles={bundles} from={node.id} canEdit={canEdit} onSelect={(id) => onSelect([id])} onApply={onApply} /></Section> : null}
       <Coverings kinds={COVERINGS} cut="Unknown" values={node.coverings ?? []} disabled={!canEdit} onSave={(coverings) => set({ coverings })} />
       {wires.length ? (
@@ -388,9 +393,62 @@ function CutThrough({ harness, wires, laid, covers, children, onSelect }: Pick<R
   );
 }
 
-function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, onDelete }: RailProps & { bundle: ViewBundle }) {
+/** The run a bundle has in Prism's own 3D view, its length there, and the point being moved. */
+function ShapedRows({ view, harness, bundle, clash, canEdit, onApply }: Pick<RailProps, "view" | "harness" | "canEdit" | "onApply"> & { bundle: ViewBundle; /** It was shaped in the linked design too. */ clash: boolean }) {
+  const { draft } = useShaping();
+  const now = useMemo(() => asShaped(harness, draft).bundles.find((b) => b.id === bundle.id)?.run ?? null, [harness, draft, bundle.id]);
+  const set = (patch: object) => onApply([setItems(harness, "bundles", [bundle.id], patch)]);
+  if (!now) return <Fact label="Path in 3D">Not placed</Fact>;
+  const long = Math.round(lengthOf(now.points));
+  const tight = draft && bundle.minBendMm !== null ? tightest(now.points, Math.max(2, bundle.minBendMm / 4)) : null;
+  // What is wrong with it once it is saved is among the problems above.
+  const said = view.findings.some((f) => f.code === "harness.bend-radius" && f.items.includes(`${harness.id}/${bundle.id}`));
+  return (
+    <>
+      {now.source === "cad" ? null : (
+        <Row label="In 3D">
+          <span className="min-w-0 flex-1 pl-2.5 tabular-nums">{`${now.source === "estimated" ? "~" : ""}${long} mm`}</span>
+          {canEdit && now.source === "shaped" && !draft && bundle.lengthMm !== long ? <Button size="xs" variant="outline" onClick={() => set({ lengthMm: long })}>Use</Button> : null}
+        </Row>
+      )}
+      <Row label="Path in 3D">
+        <span className="min-w-0 flex-1 pl-2.5">{{ cad: "From CAD", shaped: "Shaped here", estimated: "Estimated" }[now.source]}</span>
+        {canEdit && bundle.points && !clash ? <Button size="xs" variant="outline" onClick={() => set({ points: null })}>Reset</Button> : null}
+      </Row>
+      {tight !== null && tight < bundle.minBendMm! && !said ? <Row label=""><span className="pl-2.5 text-warning-text">{`Bends to ${mm(Math.round(tight))} mm`}</span></Row> : null}
+    </>
+  );
+}
+
+/** Where the point selected in 3D is. */
+function PointSection({ harness, bundle, node, canEdit, onApply }: Pick<RailProps, "harness" | "canEdit" | "onApply"> & { bundle?: ViewBundle; node?: ViewNode }) {
+  const { chosen, draft, on } = useShaping();
+  if (!on) return null;
+  const places = branchPlaces(harness, draft);
+  const index = bundle && chosen?.startsWith(`${bundle.id}:`) ? Number(chosen.split(":")[1]) : null;
+  const points = bundle ? draft?.points.get(bundle.id) ?? fitted(harness, bundle, places) : [];
+  const branch = node?.id ?? (chosen && harness.nodes.some((n) => n.id === chosen) ? chosen : null);
+  const at = index === null ? (branch ? places.get(branch) : undefined) : points[index];
+  if (!at) return null;
+  const put = index === null && (harness.nodes as readonly HarnessNode[]).some((n) => n.id === branch && n.at);
+  const move = (axis: number, to: number | null) => {
+    if (to === null) return;
+    const next = at.map((v, k) => (k === axis ? to : v)) as Point3;
+    const drag = beginDrag(harness, bundle, index === null ? { kind: "branch-point", id: branch! } : { kind: "waypoint", id: chosen! }, at);
+    if (drag) onApply(saveDraft(harness, drag.at(next)));
+  };
+  return (
+    <Section title={index === null ? "Position" : "Point"}
+      action={canEdit && !draft && put ? <Button size="xs" variant="ghost" onClick={() => onApply([setItems(harness, "nodes", [branch!], { at: null })])}>Reset</Button> : null}>
+      <div data-fields>{["X", "Y", "Z"].map((name, k) => <NumberField key={name} label={name} unit="mm" min={-100_000} max={100_000} value={Math.round(at[k] * 100) / 100} disabled={!canEdit} onSave={(to) => move(k, to)} />)}</div>
+    </Section>
+  );
+}
+
+function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, onDelete, onKeepPath }: RailProps & { bundle: ViewBundle }) {
   const set = (patch: object) => onApply([setItems(harness, "bundles", [bundle.id], patch)]);
   const routed = cad?.bundles.find((b) => b.bundle === bundle.id);
+  const clash = clashing(cad, bundle);
   const wires = harness.wires.filter((w) => bundle.wires.includes(w.id));
   const at = (id: string) => <button type="button" className="font-mono hover:underline" onClick={() => onSelect([id])}>{designator(id)}</button>;
   return (
@@ -403,12 +461,24 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
         {bundle.minBendMm === null ? null : <Reading label="Min. bend">{mm(bundle.minBendMm)} mm</Reading>}
       </CutThrough>
       <Issues findings={view.findings} match={{ exact: `${harness.id}/${bundle.id}` }} />
+      {clash && cad ? (
+        <Section>
+          <p className="flex gap-2 text-xs leading-4"><TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-warning-text" />{`Path changed here and in ${toolName(cad.link!.tool)}`}</p>
+          {canEdit ? (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <Button size="xs" variant="outline" onClick={() => onKeepPath(bundle.id)}>Keep mine</Button>
+              <Button size="xs" variant="outline" onClick={() => set(shapedIn(cad, clash))}>{`Use ${toolName(cad.link!.tool)}'s`}</Button>
+            </div>
+          ) : null}
+        </Section>
+      ) : null}
+      <PointSection harness={harness} bundle={bundle} canEdit={canEdit} onApply={onApply} />
       <Section title="Bundle">
         {canEdit || bundle.label ? <TextField label="Label" value={bundle.label} disabled={!canEdit} onSave={(label) => set({ label })} /> : null}
         <NumberField label="Length" unit="mm" missing="No length" value={bundle.lengthMm} disabled={!canEdit} onSave={(lengthMm) => set({ lengthMm })} after={bundle.estimated ? <Estimate harness={harness} bundle={bundle} canEdit={canEdit} onApply={onApply} /> : undefined} />
         {bundle.measured ? <Fact label="Measured in">{bundle.measured.design}</Fact> : null}
-        <Fact label="Path in 3D">{bundle.run ? (bundle.run.source === "cad" ? "From CAD" : "Estimated") : "Not placed"}</Fact>
-        {routed && routed.state !== "same" ? (
+        <ShapedRows view={view} harness={harness} bundle={bundle} clash={clash !== null} canEdit={canEdit} onApply={onApply} />
+        {routed && routed.state !== "same" && !bundle.points ? (
           <Row label="In CAD">
             <span className="min-w-0 flex-1 pl-2.5">{routed.lengthMm === null ? cadProblem(routed) : `${mm(routed.lengthMm)} mm`}</span>
             {canEdit && routed.lengthMm !== null ? <Button size="xs" variant="outline" onClick={() => set(shapedIn(cad!, routed))}>Use</Button> : null}

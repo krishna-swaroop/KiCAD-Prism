@@ -74,8 +74,11 @@ def exit_of(seat: Seat, to: Point) -> Point:
     return [p + n * straight for p, n in zip(*seat)]
 
 
-def curve(a: Point, b: Point, seat_a: Seat | None, seat_b: Seat | None) -> list[Point]:
-    """The five points a bundle is drawn through."""
+def curve(a: Point, b: Point, seat_a: Seat | None, seat_b: Seat | None, by: Sequence[Point] | None = None) -> list[Point]:
+    """The points a bundle is drawn through: five, or as someone shaped it in Prism through ``by``."""
+    if by:
+        leave = [[exit_of(seat, q)] if seat else [] for seat, q in ((seat_a, list(by[0])), (seat_b, list(by[-1])))]
+        return [a, *leave[0], *map(list, by), *leave[1], b]
     out = [exit_of(seat, q) if seat else [p + (r - p) / 4 for p, r in zip(end, q)]
            for end, q, seat in ((a, b, seat_a), (b, a, seat_b))]
     return [a, out[0], [(p + q) / 2 for p, q in zip(*out)], out[1], b]

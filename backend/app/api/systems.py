@@ -710,6 +710,10 @@ class CadLink(BaseModel):
     design: CadDesign
     routes: list[CadRoute] = Field(max_length=1000)
     sketch: CadSketch | None = None
+    #: Bundles whose path there is the one Prism last took from it: nobody has shaped them there since.
+    agreed: list[str] = Field(default=[], max_length=1000)
+    #: Bundles just drawn there as Prism has them, which answers a ``keep``.
+    redrawn: list[str] = Field(default=[], max_length=1000)
 
 
 class CadLinkInfo(BaseModel):
@@ -762,6 +766,7 @@ def _system_cad(system_id: str) -> dict[str, Any]:
     if found is None:
         return {"link": None, "caughtUp": None, "items": [], "harnesses": harnesses}
     link = found.pop("link")
+    found.pop("keep")
     known = _models.read(system_id, sorted({item["model"] for item in link["items"] if "model" in item}))
     return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, "caughtUp": link.get("caughtUp"), "harnesses": harnesses,
             "items": [{**item, "model": known.get(item.get("model"))} for item in link["items"]]}
@@ -836,15 +841,21 @@ class HarnessCad(BaseModel):
     unmatched: list[str]
     #: Null when the design has no drawing of this harness.
     shape: CadShape | None = None
+    #: Bundles the design is still to draw anew as Prism has them.
+    keep: list[str] = []
 
 
 def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> dict[str, Any]:
     found = _cad_links.read(system_id, harness_id)
     if found is None:
         return {"link": None, "bundles": [], "unmatched": [], "shape": None}
-    link = found.pop("link")
-    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]},
-            **_engine_service().cad(document, harness_id, link)}
+    link, keep = found.pop("link"), found.pop("keep")
+    compared = _engine_service().cad(document, harness_id, {k: v for k, v in link.items() if k != "agreed"})
+    harness = next(h for h in document["harnesses"] if h["id"] == harness_id)
+    # Shaped in Prism since that path was taken: the design only has still to be drawn anew.
+    behind = {b["id"] for b in harness.get("bundles") or [] if b.get("points") is not None} & set(link.get("agreed") or ())
+    bundles = [{**b, "state": "missing", "lengthMm": None, "path": [], "reason": None} if b["bundle"] in behind else b for b in compared["bundles"]]
+    return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"]}, **compared, "bundles": bundles, "keep": keep}
 
 
 def _harness_document(role: Any, system_id: str, harness_id: str) -> dict[str, Any]:
@@ -866,7 +877,22 @@ def get_harness_cad(system_id: str, harness_id: str, user: AuthenticatedUser = D
 def put_harness_cad(system_id: str, harness_id: str, body: CadLink, user: AuthenticatedUser = Depends(require_designer)):
     """What `prism systems link` sends, on every change and every few seconds. The system itself does not change."""
     document = _harness_document(user.role, system_id, harness_id)
-    _cad_links.write(system_id, harness_id, body.model_dump(mode="json", exclude_none=True, by_alias=True), actor=user.email)
+    link = body.model_dump(mode="json", exclude_none=True, by_alias=True, exclude={"redrawn"})
+    _cad_links.write(system_id, harness_id, link, actor=user.email, redrawn=body.redrawn)
+    return _harness_cad(document, system_id, harness_id)
+
+
+class CadKeep(BaseModel):
+    bundles: list[str] = Field(min_length=1, max_length=1000)
+
+
+@router.post("/{system_id}/harnesses/{harness_id}/cad/keep", response_model=HarnessCad, summary="Keep Prism's path for bundles shaped in CAD")
+def keep_harness_path(system_id: str, harness_id: str, body: CadKeep, user: AuthenticatedUser = Depends(require_designer)):
+    """The linked design draws these bundles anew, over what someone shaped there. It does so when it is next open."""
+    document = _harness_document(user.role, system_id, harness_id)
+    harness = next(h for h in document["harnesses"] if h["id"] == harness_id)
+    known = {b["id"] for b in harness.get("bundles") or []}
+    _cad_links.keep(system_id, harness_id, [b for b in dict.fromkeys(body.bundles) if b in known])
     return _harness_cad(document, system_id, harness_id)
 
 
@@ -879,13 +905,16 @@ class CadSeen(BaseModel):
 class CadStillLinked(BaseModel):
     #: Of those asked for, the ones linked to this design. Any other has to be sent whole.
     harnesses: list[str]
+    #: Of those, the bundles to draw anew as Prism has them, by harness.
+    keep: dict[str, list[str]] = {}
 
 
 @router.put("/{system_id}/harnesses/cad/seen", response_model=CadStillLinked, summary="Say that a CAD design is still open")
 def put_cad_seen(system_id: str, body: CadSeen, user: AuthenticatedUser = Depends(require_designer)):
     """What `prism systems link` sends every few seconds for harnesses nobody has changed in the design."""
     _store.check(user.role, system_id)
-    return {"harnesses": _cad_links.seen(system_id, body.harnesses, body.design)}
+    found = _cad_links.seen(system_id, body.harnesses, body.design)
+    return {"harnesses": list(found), "keep": {h: bundles for h, bundles in found.items() if bundles}}
 
 
 @router.delete("/{system_id}/harnesses/{harness_id}/cad", status_code=204, summary="Unlink a harness's CAD design")

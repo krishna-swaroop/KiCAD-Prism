@@ -379,7 +379,7 @@ class SystemStoreTests(StoreCase):
             # The design says it is still open for many at once; only what is linked to it counts.
             seen = f"/api/systems/{system['id']}/harnesses/cad/seen"
             for design, still in (("/a.sc", ["h1"]), ("/b.sc", [])):
-                self.assertEqual(client.put(seen, json={"design": design, "harnesses": ["h1", "h9", ""]}).json(), {"harnesses": still})
+                self.assertEqual(client.put(seen, json={"design": design, "harnesses": ["h1", "h9", ""]}).json(), {"harnesses": still, "keep": {}})
             self.assertEqual(client.get(url).json()["bundles"], sent["bundles"])
             self.assertEqual(self.store.read("admin", system["id"], engine=self.engine)["etag"], system["etag"])
             with self.schema.connection() as conn:
@@ -399,6 +399,15 @@ class SystemStoreTests(StoreCase):
             ends[0]["points"], ends[1]["points"] = [[0, 0, 0], [4, 1, 0], [9, 0, 0]], [[9, 0, 0], [9, 5, 0]]
             shape = client.put(url, json=drawn).json()["shape"]
             self.assertEqual(shape["bundles"][0]["path"], [[0, 0, 0], [4, 1, 0], [9, 0, 0], [9, 5, 0]])
+            # Shaped in Prism since Prism took that path: the design only has still to be drawn anew. Shaped there too, someone chooses.
+            system = self.apply(system, {"op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": {"points": [[5, 5, 5]]}})
+            self.assertEqual(client.put(url, json=drawn).json()["bundles"][0]["state"], "changed")
+            self.assertEqual(client.put(url, json={**drawn, "agreed": ["b1"]}).json()["bundles"][0]["state"], "missing")
+            client.put(url, json=drawn)
+            self.assertEqual(client.post(f"{url}/keep", json={"bundles": ["b1", "b9", "b1"]}).json()["keep"], ["b1"])
+            self.assertEqual(client.put(seen, json={"design": "/b.sc", "harnesses": ["h1"]}).json(), {"harnesses": ["h1"], "keep": {"h1": ["b1"]}})
+            self.assertEqual(client.put(url, json=drawn).json()["keep"], ["b1"])
+            self.assertEqual(client.put(url, json={**drawn, "redrawn": ["b1"]}).json()["keep"], [])
             self.assertEqual(client.put(url, json={**drawn, "sketch": {**drawn["sketch"], "pieces": ends[:1]}}).json()["shape"]["reason"], "not-joined")
             self.assertEqual(client.put(url, json=link("/b.sc", 1e9)).status_code, 422)
             self.assertEqual(client.put(url.replace("h1", "h9"), json=link("/b.sc", 1)).status_code, 404)

@@ -1,7 +1,7 @@
 //! Where a harness's bundles run in 3D.
 //!
 //! A bundle someone shaped in CAD runs where it does there, its ends taken along when what they
-//! are on has moved since. Any other is estimated: straight out of its connectors, then the
+//! are on has moved since. One someone shaped in Prism goes through the points they gave it. Any other is estimated: straight out of its connectors, then the
 //! shortest way that a few points keep off the boards and their tall parts, each branch amid what it joins. That shows
 //! what joins what, not a route. A bundle with an end nobody has placed has no run.
 
@@ -74,9 +74,17 @@ pub(in crate::derive) fn run(h: &mut HarnessOut, solids: &[Solid], packings: &mu
                 Some((at, seats.get(id.as_str()).map(|s| s.normal)))
             });
             let (a, z) = (a?, z?);
-            let (points, source) = match &b.item.path {
-                Some(path) => (reseated(path, a, z), RunSource::Cad),
-                None => {
+            let (points, source) = match (&b.item.path, &b.item.points) {
+                (Some(path), _) => (reseated(path, a, z), RunSource::Cad),
+                (None, Some(by)) => {
+                    let exits = [&b.item.a, &b.item.b].map(|id| {
+                        seats
+                            .get(id.as_str())
+                            .map_or(Exit::FREE, |s| Exit::of(s, &[]))
+                    });
+                    (shaped(a, z, exits, by), RunSource::Shaped)
+                }
+                (None, None) => {
                     let near = hindrances([a.0, z.0], solids);
                     let exits = [&b.item.a, &b.item.b].map(|id| {
                         seats
@@ -124,6 +132,11 @@ fn arrange<'a>(
         if let Some([first, .., last]) = b.item.path.as_deref() {
             at.entry(a).or_insert(*first);
             at.entry(z).or_insert(*last);
+        }
+    }
+    for n in &h.nodes {
+        if let Some(place) = n.item.at {
+            at.entry(n.item.id.as_str()).or_insert(place);
         }
     }
     if at.is_empty() {
@@ -237,6 +250,17 @@ fn clear_of(a: Side, b: Side, exits: [Exit; 2], solids: &[Solid]) -> Vec<Vec3> {
         .find_map(|those| detour((from, to), those, draw))
         .unwrap_or_default();
     if by.is_empty() { plain } else { draw(&by) }
+}
+
+/// Through the points someone gave it. It leaves its ends by no more than there is room for before
+/// the nearest of those. `shaping.ts` draws the same while one is dragged.
+fn shaped(a: Side, b: Side, mut exits: [Exit; 2], by: &[Vec3]) -> Vec<Vec3> {
+    for (exit, (at, next)) in exits.iter_mut().zip([(a.0, by.first()), (b.0, by.last())]) {
+        if let Some(next) = next {
+            exit.straight = exit.straight.min(size(minus(*next, at)) / 3.0);
+        }
+    }
+    estimated(a, b, exits, by)
 }
 
 /// The points a bundle nobody has shaped is drawn through: straight for `exits` mm out of its
@@ -374,6 +398,34 @@ mod tests {
         // It goes on the way it left before it turns.
         assert!(found[2][1] > 25.0 && found[2][0] < 1.0, "{found:?}");
         close(found[found.len() - 1], [90.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_shaped_bundle_goes_through_its_points_as_the_page_draws_it() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            a: Side,
+            b: Side,
+            straight: [f64; 2],
+            points: Vec<Vec3>,
+            run: Vec<Vec3>,
+        }
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../../tests/shaped-runs.json")).unwrap();
+        for case in cases {
+            let exits = case.straight.map(|straight| Exit {
+                straight,
+                ..Exit::FREE
+            });
+            let found = shaped(case.a, case.b, exits, &case.points);
+            for p in &case.points {
+                assert!(found.iter().any(|q| size(minus(*p, *q)) < 1e-6));
+            }
+            assert_eq!(found.len(), case.run.len());
+            for (p, q) in found.iter().zip(&case.run) {
+                assert!(size(minus(*p, *q)) < 1e-3, "{p:?} != {q:?}");
+            }
+        }
     }
 
     #[test]

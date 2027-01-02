@@ -423,7 +423,7 @@ test("a system mount gets the budget, scene, lit sets, move permission, explode,
     ["setGpuBudget", 2 ** 30],
     ["setSystemScene", scene],
     ["setMoveAllowed", false],
-    ["setRouteMode", false],
+    ["setRouteMode", false, null],
     ["setAssemblyExplode", 0.6],
     ["setMoveSnap", { mm: 2, deg: 5 }],
     ["setLabelsVisible", false],
@@ -435,9 +435,9 @@ test("route mode survives a reload and reaches a fresh system mount", () => {
   system.setRouteMode(true);
   const { port, calls } = fakeScene();
   system.attach(port);
-  assert.deepEqual(calls.filter((call) => call[0] === "setRouteMode"), [["setRouteMode", true]]);
+  assert.deepEqual(calls.filter((call) => call[0] === "setRouteMode"), [["setRouteMode", true, null]]);
   system.setRouteMode(false);
-  assert.deepEqual(calls.filter((call) => call[0] === "setRouteMode").at(-1), ["setRouteMode", false]);
+  assert.deepEqual(calls.filter((call) => call[0] === "setRouteMode").at(-1), ["setRouteMode", false, null]);
 });
 
 test("the assembly explode and snap steps replay on every mount, clamped and normalised", () => {

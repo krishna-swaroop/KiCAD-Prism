@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Boxes, Cable, ChevronDown, Eye, FileBox, Loader2, Plug, Maximize, Move3d, MousePointer2, Tag } from "lucide-react";
 import { toast } from "sonner";
 
@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useCommittedRef } from "@/hooks/use-committed-ref";
 import { ensureSemanticViewerLoaded } from "@/lib/viewer-scripts";
 import { cn } from "@/lib/utils";
-import type { PrismSemanticViewerElement, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
+import type { PrismSemanticViewerElement, PrismSystemHarnessDragDetail, PrismSystemSceneMoveState, PrismSystemViewerSelection } from "@/types/prism-semantic-viewer";
 
 import { addModel, readNewestAssembly, freeName, nextId, usedIds, type Op, type Pose, type SystemDocument, type SystemTrace, type SystemView, type TraceStart } from "../api";
 import { toolName } from "../harness/cad";
@@ -17,9 +17,11 @@ import { useServerState } from "@/lib/server-state";
 
 import { AssemblyDialog } from "./assembly-dialog";
 import { ConnectorMarks, type Pointing } from "./connector-marks";
-import { ownHarnesses, packagedHarnesses } from "./harness";
+import { GHOST, ownHarnesses, packagedHarnesses } from "./harness";
 import { changeCount, hiddenCount, MATE, NOTHING_HIDDEN, sceneDescriptor, takeChanges, waitingChanges } from "./scene";
 import { SceneMenu } from "./scene-menu";
+import { asShaped, beginDrag, handlesOf, lengthOf, removePoint, saveDraft, shapingOf, type Draft } from "./shaping";
+import { setShaping, shapingNow, useChosen } from "./shaping-store";
 import type { SceneState } from "./use-scene";
 import { notPlaced, notRouted, type Waiting } from "./waiting";
 import { WaitingMenu } from "./waiting-menu";
@@ -74,8 +76,21 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const names = useMemo(() => new Map([...(document.occurrences ?? []), ...(document.bodies ?? []), ...(document.patches ?? [])].map((o) => [o.id, o.name])), [document]);
   // Where the harnesses were worked out from, which a part just moved has left.
   const homes = useMemo(() => new Map(view.places.map(({ id, translationMm, rotation }) => [id, { translationMm, rotation }])), [view]);
-  const harnesses = useMemo(() => (scene ? [...ownHarnesses(view.harnesses, shaping), ...packagedHarnesses(scene, homes)] : []), [scene, view, shaping, homes]);
-  const made = useMemo(() => (scene ? sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes, hidden) : null), [scene, own, changes, names, canEdit, cabled, harnesses, homes, hidden]);
+  const [shapedId, shapedItem] = selected?.split("/") ?? [];
+  const shaped = view.harnesses.find((h) => h.id === shapedId);
+  const toShape = moving && canEdit && cabled && shaped ? shapingOf(shaped, shapedItem ?? null) : null;
+  const chosen = useChosen();
+  const describe = useCallback((draft: Draft | null) => {
+    if (!scene) return null;
+    const harnesses = [...ownHarnesses(view.harnesses.map((h) => asShaped(h, draft)), shaping), ...packagedHarnesses(scene, homes)];
+    const handles = toShape && shaped ? { harness: shaped.id, handles: handlesOf(shaped, toShape, draft, chosen) } : null;
+    return { harnesses, made: sceneDescriptor(scene, own, changes, names, canEdit, cabled ? harnesses : [], homes, hidden, handles) };
+  // `toShape` is made anew each time, of what is listed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene, view, shaping, homes, own, changes, names, canEdit, cabled, hidden, shaped, shapedItem, moving, chosen]);
+  const described = useMemo(() => describe(null), [describe]);
+  const harnesses = described?.harnesses ?? [];
+  const made = described?.made ?? null;
   const held = view.harnesses.reduce((n, h) => n + h.bundles.filter((b) => !b.run).length, 0);
   const models = useMemo(() => new Map((scene?.items ?? []).flatMap((i) => { const model = changes.reshaped.get(i.path) ?? i.model; return model ? [[i.path, model] as const] : []; })), [scene, changes]);
   const toFrame = useRef<{ occurrence: string; reference: null }[] | null>(null);
@@ -83,7 +98,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   const goTo = (row: Waiting) => {
     onSelect(row.select);
     setHidden(NOTHING_HIDDEN);
-    setMoving(canEdit && Boolean(row.move));
+    setMoving(canEdit && Boolean(row.move || row.estimated));
     onPointing(canEdit ? row.point ?? null : null);
     const parts = row.frame.map((occurrence) => ({ occurrence, reference: null }));
     // What was hidden can be framed once it is back in the scene.
@@ -92,7 +107,8 @@ export function System3d({ systemId, document, view, state, below, selected, tra
   };
   const drawn = useMemo(() => new Map([...own].map(([id, pose]) => [id, changes.moved.get(id) ?? pose])), [own, changes]);
   const lastSent = useRef<typeof made>(null);
-  const latest = useCommittedRef({ onSelect, onItem, onPick, onApply });
+  const latest = useCommittedRef({ onSelect, onItem, onPick, onApply, shaped, toShape, describe, moving });
+  const tip = useRef<HTMLSpanElement>(null);
   // What the viewer last had selected, so that its own click is not sent back to it.
   const inView = useRef<string | null>(null);
 
@@ -108,6 +124,12 @@ export function System3d({ systemId, document, view, state, below, selected, tra
     if (onScreen) whenReady(element, (v) => (v as unknown as { wake?: () => void }).wake?.());
   }, [element, onScreen]);
   useEffect(() => whenReady(element, (v) => v.setMoveMode(moving && canEdit)), [element, moving, canEdit]);
+  const routed = toShape ? `${shaped!.id}/${shapedItem}` : null;
+  useEffect(() => {
+    setShaping({ on: routed !== null, chosen: null, draft: null });
+    whenReady(element, (v) => v.setRouteMode(routed !== null, routed));
+    return () => setShaping({ on: false, chosen: null, draft: null });
+  }, [element, routed]);
   useEffect(() => whenReady(element, (v) => v.setLabelsVisible(labels)), [element, labels]);
   useEffect(() => { if (fitRequest) whenReady(element, (v) => v.frameAll()); }, [element, fitRequest]);
 
@@ -143,8 +165,40 @@ export function System3d({ systemId, document, view, state, below, selected, tra
       else latest.current.onItem(item, wire);
     };
     const onHarness = (event: Event) => {
-      const { harness, kind, id } = (event as CustomEvent<{ harness: string; kind: string; id: string }>).detail;
-      chose(`${harness}/${id}`, kind === "wire");
+      const { harness, kind, id, bundle } = (event as CustomEvent<{ harness: string; kind: string; id: string; bundle?: string }>).detail;
+      if (kind === "waypoint" || kind === "branch-point") { setShaping({ chosen: id }); return; }
+      // What moves is the bundle, not one of its wires.
+      const moved = latest.current.moving && bundle ? bundle : id;
+      chose(`${harness}/${moved.replace(GHOST, "")}`, kind === "wire" && moved === id);
+    };
+    let drag: ReturnType<typeof beginDrag> = null;
+    const onDrag = (event: Event) => {
+      const { phase, target, fromMm, pointMm } = (event as CustomEvent<PrismSystemHarnessDragDetail>).detail;
+      const { shaped: h, toShape: of, describe: show } = latest.current;
+      if (phase === "start") {
+        drag = h && of ? beginDrag(h, of.bundle, target, fromMm) : null;
+        setDragging(drag !== null);
+      }
+      if (!drag || !h) return;
+      const draft = phase === "cancel" ? null : drag.at(pointMm);
+      const chosen = drag.chosen;
+      if (phase === "end" || phase === "cancel") {
+        drag = null;
+        setDragging(false);
+        if (tip.current) tip.current.hidden = true;
+        if (draft) latest.current.onApply(saveDraft(h, draft));
+        setShaping({ draft: null, chosen });
+        return;
+      }
+      setShaping({ draft, chosen });
+      const now = show(draft);
+      if (now) whenReady(element, (v) => v.setHarnesses(now.made.harnesses));
+      const run = of?.bundle && asShaped(h, draft).bundles.find((b) => b.id === of.bundle!.id)?.run;
+      if (run && tip.current) { tip.current.hidden = false; tip.current.textContent = `${Math.round(lengthOf(run.points))} mm`; }
+    };
+    const onPointer = (event: PointerEvent) => {
+      const box = drag && area.current?.getBoundingClientRect();
+      if (box && tip.current) tip.current.style.transform = `translate(${event.clientX - box.left + 14}px, ${event.clientY - box.top + 18}px)`;
     };
     const onSelection = (event: Event) => {
       const selection = (event as CustomEvent<{ selection: PrismSystemViewerSelection | null }>).detail.selection;
@@ -170,14 +224,36 @@ export function System3d({ systemId, document, view, state, below, selected, tra
     element.addEventListener("prism-semantic-viewer:selectionchange", onSelection);
     element.addEventListener("prism-semantic-viewer:move", onMove);
     element.addEventListener("prism-semantic-viewer:harness-select", onHarness);
+    element.addEventListener("prism-semantic-viewer:harness-drag", onDrag);
     element.addEventListener("prism-semantic-viewer:error", onError);
+    window.addEventListener("pointermove", onPointer);
     return () => {
+      element.removeEventListener("prism-semantic-viewer:harness-drag", onDrag);
+      window.removeEventListener("pointermove", onPointer);
       element.removeEventListener("prism-semantic-viewer:selectionchange", onSelection);
       element.removeEventListener("prism-semantic-viewer:move", onMove);
       element.removeEventListener("prism-semantic-viewer:harness-select", onHarness);
       element.removeEventListener("prism-semantic-viewer:error", onError);
     };
   }, [element, latest]);
+
+  // A point that is selected goes before the bundle it is on.
+  useEffect(() => {
+    if (!routed || !canEdit || !onScreen) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      const { shaped: h, toShape: of } = latest.current;
+      const { chosen: id, draft } = shapingNow();
+      if ((event.key !== "Delete" && event.key !== "Backspace") || draft || !h || !of?.bundle || !id?.startsWith(`${of.bundle.id}:`)) return;
+      if ((event.target as Element | null)?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const index = Number(id.split(":")[1]);
+      latest.current.onApply(removePoint(h, of.bundle, index));
+      setShaping({ chosen: null });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [routed, canEdit, onScreen, latest]);
 
   const bringIn = async (files: FileList | null) => {
     const picked = [...(files ?? [])];
@@ -259,6 +335,7 @@ export function System3d({ systemId, document, view, state, below, selected, tra
       </div>
       <div ref={area} className={cn("relative min-h-0 flex-1 overflow-hidden", pointing && "[&_prism-semantic-viewer]:cursor-crosshair")}>
         <prism-semantic-viewer ref={setElement} mode="system" hide-panel="true" active={onScreen ? "true" : "false"} move-allowed={canEdit ? "true" : "false"} className="block h-full min-h-0 w-full" />
+        <span ref={tip} hidden aria-hidden className="pointer-events-none absolute left-0 top-0 z-sticky rounded bg-popover px-1.5 py-0.5 text-xs tabular-nums text-popover-foreground shadow" />
         <Semantic3dControls viewer={element} mode="system" defaultOpen={false} onVisibleWidthChange={setInset} />
         <SceneMenu viewer={element} names={names} hidden={hidden} onHide={setHidden} />
         <ConnectorMarks viewer={element} host={area} document={document} poses={drawn} models={models} selected={top} pointing={canEdit ? pointing : null}

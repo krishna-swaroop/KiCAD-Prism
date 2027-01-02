@@ -20,7 +20,7 @@ class Design:
 
     def __init__(self) -> None:
         self.now, self.shapes, self.reads, self.drawn, self.looks, self.stuck, self.in_use = 1, {}, [], [], 0, set(), False
-        self.unreadable, self.gone = set(), False
+        self.unreadable, self.gone, self.kept = set(), False, []
 
     def revision(self, _document):
         if self.gone:
@@ -34,7 +34,7 @@ class Design:
 
 class Drawing:
     def __init__(self, cad, design, system, harness, *, cache):
-        self.cad, self.harness = cad, harness
+        self.cad, self.harness, self.redrawn = cad, harness, set()
 
     def busy(self):
         return self.cad.in_use
@@ -47,12 +47,12 @@ class Drawing:
         self.cad.reads.append(self.harness)
         if self.harness in self.cad.unreadable:
             raise SolidCraftError("no length")
-        return {"routes": [], "sketch": self.cad.shapes.get(self.harness)}
+        return {"routes": [], "sketch": self.cad.shapes.get(self.harness), "agreed": []}
 
     def adopt(self, _shape):
         pass
 
-    def draw(self, view, layout, *, redraw, reshaped):
+    def draw(self, view, layout, *, redraw, reshaped, same, keep):
         if self.harness in self.cad.stuck or self.cad.gone:
             raise SolidCraftError("no room")
         self.cad.drawn.append((self.harness, redraw))
@@ -60,6 +60,9 @@ class Drawing:
         if self.cad.shapes.get(self.harness) is None or redraw:
             self.cad.edit(self.harness, bundles)
             return ["drew B1"]
+        if keep:
+            self.cad.kept.append((self.harness, sorted(keep), list(same)))
+            self.redrawn |= keep
         return []
 
     def follow(self, view, layout, look=None):
@@ -70,6 +73,9 @@ class Prism:
     def __init__(self, *harnesses) -> None:
         self.harnesses = {h: {"id": h, "name": h.upper(), "ends": [], "bundles": ["b1"], "nodes": []} for h in harnesses}
         self.on_put = lambda _harness: None
+        #: The bundles to keep as they are in Prism, by harness, until the design says they are drawn.
+        self.keep: dict = {}
+        self.redrawn: list = []
         self.edit, self.puts, self.seen, self.linked, self.refuse, self.old, self.views = 1, [], [], set(), set(), False, 0
 
     def get_system_if_changed(self, _system, etag):
@@ -85,13 +91,16 @@ class Prism:
         self.puts.append(harness)
         self.on_put(harness)
         self.linked.add(harness)
-        return {"bundles": [{"bundle": "b1", "state": "same"}], "shape": None}
+        if drawn := body.get("redrawn"):
+            self.redrawn.append((harness, drawn))
+            self.keep.pop(harness, None)
+        return {"bundles": [{"bundle": "b1", "state": "same"}], "shape": None, "keep": self.keep.get(harness, [])}
 
     def put_cad_seen(self, _system, body):
         if self.old:
             raise PrismError(404, "not_found", "Not Found")
         self.seen.append(sorted(body["harnesses"]))
-        return {"harnesses": [h for h in body["harnesses"] if h in self.linked]}
+        return {"harnesses": [h for h in body["harnesses"] if h in self.linked], "keep": {h: b for h, b in self.keep.items() if h in self.linked}}
 
 
 class FollowerTests(unittest.TestCase):
@@ -163,6 +172,15 @@ class FollowerTests(unittest.TestCase):
         self.prism.old = True
         self.run_for(3.1)
         self.assertEqual(self.prism.puts, ["h2", "h1", "h2", "h3"])
+
+    def test_a_path_kept_in_prism_is_drawn_once_and_told_of(self) -> None:
+        self.run_for(1)
+        self.prism.puts.clear()
+        self.prism.keep = {"h2": ["b1"]}
+        self.run_for(10)
+        # The design may come out as it was, and Prism still hears that it is drawn.
+        self.assertEqual((self.cad.kept, self.prism.redrawn, self.prism.keep), ([("h2", ["b1"], ["b1"])], [("h2", ["b1"])], {}))
+        self.assertEqual(set(self.prism.puts), {"h2"})
 
     def test_drawing_waits_for_the_person_and_goes_on_after_prism_was_away(self) -> None:
         self.cad.in_use = True

@@ -291,6 +291,8 @@ class SolidCraftTests(unittest.TestCase):
             def look(self):
                 return None
 
+            redrawn: set = set()
+
             def read(self, _look=None):
                 looks.append((round(clock[0] - 100, 1), self.cad.revision("d1")))
                 clock[0] += slow

@@ -180,6 +180,8 @@ pub struct Member {
 pub enum RunSource {
     /// Someone shaped it in CAD.
     Cad,
+    /// Someone shaped it in Prism.
+    Shaped,
     /// Nobody has: a few points a curve through them shows what it joins.
     Estimated,
 }

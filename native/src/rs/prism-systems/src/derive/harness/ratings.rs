@@ -128,7 +128,10 @@ fn tightest(path: &[Vec3], reach: f64) -> f64 {
 
 /// A bundle shaped in CAD that turns tighter than it may.
 pub(super) fn bend(h: &HarnessOut, bundle: &BundleOut, run: &Run, findings: &mut Findings<'_>) {
-    let Some(least) = bundle.min_bend_mm.filter(|_| run.source == RunSource::Cad) else {
+    let Some(least) = bundle
+        .min_bend_mm
+        .filter(|_| run.source != RunSource::Estimated)
+    else {
         return;
     };
     let found = tightest(&run.points, reach(least));

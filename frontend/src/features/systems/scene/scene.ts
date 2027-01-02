@@ -1,5 +1,6 @@
 /** What the 3D view draws: the system's scene, with what the page and the linked CAD design have moved since. */
-import { harnessBodies, harnessSegments, type Drawn } from "./harness";
+import { harnessBodies, harnessGhosts, harnessSegments, type Drawn } from "./harness";
+import type { Handle } from "./shaping";
 import type { Bounds, CadPlace, Op, Point3, Pose, SceneItem, SceneMate, Spot, SystemCad, SystemDocument, SystemModel, SystemScene } from "../api";
 
 type Matrix = number[];
@@ -181,13 +182,13 @@ export function harnessesShown(harnesses: readonly Drawn[], { things }: Hidden):
   });
 }
 
-type HarnessSegment = ReturnType<typeof harnessBodies>[number] | ReturnType<typeof harnessSegments>[number];
+type HarnessSegment = ReturnType<typeof harnessBodies>[number] | ReturnType<typeof harnessSegments>[number] | ReturnType<typeof harnessGhosts>[number];
 // Per-harness descriptor entry cache keyed on the immutable Drawn object + modelled connector end keys.
 // Stale whenever a harness's Drawn object is replaced (view/CAD/hide change) or its modelled mate ends change.
 const harnessEntryCache = new WeakMap<Drawn, { modelledKey: string; entry: { harness: string; segments: HarnessSegment[] } }>();
 
 /** The scene as `<prism-semantic-viewer mode="system">` takes it. */
-export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, all: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN) {
+export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, all: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN, shaping: { harness: string; handles: Handle[] } | null = null) {
   const harnesses = harnessesShown(all, hidden);
   const draw = (item: Pick<SceneItem, "path" | "parent" | "kind" | "name" | "boundsMm" | "restricted" | "asset" | "model" | "opened">, pose: Pose) => {
     const matrix = matrixOf(pose);
@@ -234,16 +235,17 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       return asset ? [{ assetId: `at:${item.path}`, status: asset.status, bundleUrl: asset.bundleUrl, bundleToBoard: null }] : [];
     }),
     harnesses: harnesses.map((h) => {
+      const drawn = (entry: { harness: string; segments: HarnessSegment[] }) => (shaping?.harness === h.key ? { ...entry, handles: shaping.handles } : entry);
       const modelledEnds = modelledByHarness.get(h.key);
       const modelledKey = modelledEnds ? modelledEnds.join("\0") : "";
       const cached = harnessEntryCache.get(h);
-      if (cached && cached.modelledKey === modelledKey) return cached.entry;
+      if (cached && cached.modelledKey === modelledKey) return drawn(cached.entry);
       const entry = {
         harness: h.key,
-        segments: [...harnessBodies(h, modelledEnds ? new Set(modelledEnds) : undefined), ...harnessSegments(h)],
+        segments: [...harnessBodies(h, modelledEnds ? new Set(modelledEnds) : undefined), ...harnessSegments(h), ...harnessGhosts(h)],
       };
       harnessEntryCache.set(h, { modelledKey, entry });
-      return entry;
+      return drawn(entry);
     }),
   };
 }

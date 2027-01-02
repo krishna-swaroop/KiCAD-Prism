@@ -700,6 +700,79 @@ fn through(view: &View) -> Vec<(&str, &[String])> {
 }
 
 #[test]
+fn a_bundle_goes_through_the_points_it_was_given_until_cad_has_it() {
+    let (doc, sources) = barred(60.0, json!([]));
+    let set = |list: &str, id: &str, set: Value| json!({ "op": "set-harness-items", "harness": "h1", "list": list, "ids": [id], "set": set });
+    let points = json!([[10.0, -60.0, 30.0], [310.0, -60.0, 30.0]]);
+    let measured = json!({ "tool": "solidcraft", "design": "Sat" });
+    let path = json!([[10.0, 10.0, 1.0], [10.0, -90.0, 30.0], [310.0, 10.0, 1.0]]);
+    let from_cad = json!({ "lengthMm": 320.0, "measured": measured, "path": path });
+    let doc = apply(&doc, &json!([set("bundles", "b1", from_cad.clone())])).expect("applied");
+    let shaped = apply(
+        &doc,
+        &json!([set("bundles", "b1", json!({ "points": points }))]),
+    )
+    .expect("applied");
+    let bundle = |doc: &Document| json!(doc)["harnesses"][0]["bundles"][0].clone();
+    let own = bundle(&shaped);
+    assert_eq!(
+        (own.get("path"), own.get("measured")),
+        (None, None),
+        "{own}"
+    );
+    assert_eq!(own["lengthMm"], 320.0);
+
+    let view = prism_systems::view(&shaped, &sources);
+    let run = json!(view.harnesses[0].bundles[0].run);
+    assert_eq!(run["source"], "shaped");
+    for p in points.as_array().expect("points") {
+        assert!(run["points"].as_array().expect("a run").contains(p));
+    }
+    assert_eq!(through(&view), []);
+
+    // A length is typed whatever its shape; between other ends it runs elsewhere.
+    let typed = apply(
+        &shaped,
+        &json!([set("bundles", "b1", json!({ "lengthMm": 400.0 }))]),
+    );
+    assert_eq!(bundle(&typed.expect("applied"))["points"], points);
+    let taken = apply(&shaped, &json!([set("bundles", "b1", from_cad)])).expect("applied");
+    assert_eq!(bundle(&taken).get("points"), None);
+    let both = set(
+        "bundles",
+        "b1",
+        json!({ "points": points, "path": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] }),
+    );
+    assert!(apply(&shaped, &json!([both])).is_err());
+}
+
+#[test]
+fn a_branch_stays_where_it_was_put() {
+    let (doc, sources) = barred(60.0, json!([]));
+    let at = json!([150.0, -80.0, 40.0]);
+    let parted = json!([
+        { "op": "add-harness-items", "harness": "h1", "list": "nodes", "items": [{ "id": "bp1", "kind": "branch", "at": at }] },
+        { "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"], "set": { "b": "bp1" } },
+        { "op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{ "a": "bp1", "b": "c2" }] },
+    ]);
+    let doc = apply(&doc, &parted).expect("applied");
+    let run = |doc: &Document, n: usize| {
+        json!(prism_systems::view(doc, &sources).harnesses[0].bundles[n].run)["points"].clone()
+    };
+    let last = |points: &Value| points.as_array().expect("points").last().cloned();
+    assert_eq!(last(&run(&doc, 0)), Some(at.clone()));
+    assert_eq!(run(&doc, 1)[0], at);
+
+    // A bundle CAD has shaped says where it ends.
+    let there = json!([160.0, 10.0, 90.0]);
+    let path = json!([{ "op": "set-harness-items", "harness": "h1", "list": "bundles", "ids": ["b1"],
+        "set": { "path": [[10.0, 10.0, 1.0], there] } }]);
+    let doc = apply(&doc, &path).expect("applied");
+    assert_eq!(last(&run(&doc, 0)), Some(there.clone()));
+    assert_eq!(run(&doc, 1)[0], there);
+}
+
+#[test]
 fn a_harness_shaped_through_a_board_is_a_problem() {
     let (doc, sources) = barred(60.0, json!([]));
     let path = |y: f64| {

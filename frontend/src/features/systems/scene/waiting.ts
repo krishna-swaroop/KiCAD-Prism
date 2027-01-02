@@ -28,11 +28,11 @@ export function notRouted(harnesses: readonly ViewHarness[], document: SystemDoc
   for (const h of harnesses) {
     const nowhere = h.ends.filter((e) => (e.occ || e.patch) && !e.at);
     for (const b of h.bundles) {
-      if (b.run?.source === "cad") continue;
+      if (b.run && b.run.source !== "estimated") continue;
       if (b.run || !nowhere.length) {
         const near = h.ends.filter((e) => e.id === b.a || e.id === b.b).flatMap((e) => e.occ ?? e.patch ?? []);
         rest.push({
-          key: `${h.id}/${b.id}`, name: `${h.name} ${b.designator}`, why: b.run ? "Not from CAD" : `Nothing joins ${designator(b.a)} to a connector`,
+          key: `${h.id}/${b.id}`, name: `${h.name} ${b.designator}`, why: b.run ? "Not shaped" : `Nothing joins ${designator(b.a)} to a connector`,
           select: `${h.id}/${b.id}`, frame: [...new Set(near)], ...(b.run ? { estimated: true } : {}),
         });
         continue;
