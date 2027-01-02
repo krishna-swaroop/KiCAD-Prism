@@ -15,6 +15,7 @@ the same credentials), since the provider sees one caller:
 
 from __future__ import annotations
 
+import logging
 import random
 from datetime import datetime, timedelta
 
@@ -65,6 +66,8 @@ def react(
 ) -> str:
     """Apply the connector-level reaction and return why the run stopped."""
 
+    # The reason itself is not shown (it can name a host), so it is kept here for whoever looks into it.
+    logging.getLogger(__name__).warning("Connector %s: %s: %s", connector_id, error.code, str(error)[:300])
     connectors.record_result(connector_id, error.code)
     if isinstance(error, AuthError):
         connectors.pause(connector_id, actor=SYSTEM_ACTOR, reason="The provider rejected the credentials.")

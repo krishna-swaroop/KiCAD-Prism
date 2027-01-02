@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import type { SupplyMatched } from "@/types/supply";
 import { partHref } from "./supply-views";
 import { CollapsibleSection } from "./collapsible-section";
-import { acceptMatched, rejectSupplyListings, undoLearnedAlias, undoSettledPart } from "./supply-api";
+import { acceptAllMatched, acceptMatched, rejectSupplyListings, undoLearnedAlias, undoSettledPart } from "./supply-api";
 import { useConnectorSubmit } from "./use-connector-submit";
 
 function SettledRow({ part, canDecide, onDecided }: { part: SupplyMatched["parts"][number]; canDecide: boolean; onDecided: () => Promise<void> }) {
@@ -60,27 +60,27 @@ function ListingsRow({ match, canDecide, onDecided }: { match: SupplyMatched["li
   );
 }
 
-function AcceptAll({ matched, onDecided }: { matched: SupplyMatched; onDecided: () => Promise<void> }) {
+function AcceptAll({ count, onDecided }: { count: number; onDecided: () => Promise<void> }) {
   const { busy, error, run } = useConnectorSubmit();
   const accept = () => run(async () => {
-    await acceptMatched(matched.aliases.map((alias) => alias.alias_key), matched.parts.map((part) => part.part_id), matched.listings.flatMap((match) => match.listing_ids));
+    await acceptAllMatched();
     await onDecided();
   });
   return (
     <div className="flex items-center justify-end gap-3 px-3 py-2">
       {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void accept()}>Accept all</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void accept()}>Accept all ({count.toLocaleString()})</Button>
     </div>
   );
 }
 
 /** What Prism settled by itself: the spellings it learned, the parts whose maker the distributors settled, and the listings it counts under another maker or number, each kept or undone, or all kept at once. */
 export function MatchedByPrism({ matched, canDecide, onDecided }: { matched: SupplyMatched | undefined; canDecide: boolean; onDecided: () => Promise<void> }) {
-  const count = matched ? matched.aliases.length + matched.parts.length + matched.listings.length : 0;
+  const count = matched?.total ?? 0;
   if (!matched || count === 0) return null;
   return (
-    <CollapsibleSection id="review-matched" title="Matched by Prism" count={count} startOpen={false}>
-      {canDecide && count > 1 ? <AcceptAll matched={matched} onDecided={onDecided} /> : null}
+    <CollapsibleSection stickyHeader id="review-matched" title="Matched by Prism" count={count} startOpen={false}>
+      {canDecide && count > 1 ? <AcceptAll count={count} onDecided={onDecided} /> : null}
       <ul className="divide-y">
         {matched.aliases.map((alias) => <LearnedRow key={alias.alias_key} alias={alias} canDecide={canDecide} onDecided={onDecided} />)}
         {matched.parts.map((part) => <SettledRow key={`${part.part_id}:${part.at}`} part={part} canDecide={canDecide} onDecided={onDecided} />)}

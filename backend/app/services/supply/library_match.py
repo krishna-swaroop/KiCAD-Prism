@@ -134,6 +134,48 @@ class Progress:
         }
 
 
+def coverage(conn) -> dict[str, Any]:
+    """How much of the Component Database has stock figures and a price, and how many parts nothing follows have a price, in
+    all and per connector. A component counts through its main part or an approved alternate."""
+
+    if not component_parts.library_present(conn):
+        return {"components": 0, "with_stock_data": 0, "in_stock": 0, "priced": 0, "untracked_parts": 0, "untracked_priced": 0, "connectors": {}}
+    whole = conn.execute(
+        """
+        WITH offered AS MATERIALIZED (
+            SELECT l.part_id, bool_or(o.price_breaks <> '[]'::jsonb) AS priced, bool_or(o.stock > 0) AS in_stock
+            FROM supply_listings l JOIN supply_offers o ON o.listing_id = l.id WHERE supply_counted(l.match_state) GROUP BY l.part_id
+        ), known AS (
+            SELECT cp.component_id, bool_or(f.priced) AS priced, bool_or(f.in_stock) AS in_stock
+            FROM component_parts cp JOIN offered f ON f.part_id = cp.part_id JOIN components c ON c.id = cp.component_id AND c.is_active = 1
+            WHERE cp.approval = 'approved' GROUP BY cp.component_id
+        )
+        SELECT (SELECT COUNT(*) FROM components WHERE is_active = 1) AS components, COUNT(*) AS with_stock_data,
+               COUNT(*) FILTER (WHERE in_stock) AS in_stock, COUNT(*) FILTER (WHERE priced) AS priced
+        FROM known
+        """
+    ).fetchone()
+    rows = conn.execute(
+        """
+        WITH lib AS MATERIALIZED (
+            SELECT DISTINCT cp.part_id FROM component_parts cp WHERE cp.approval = 'approved' AND cp.part_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM supply_part_tiers pt WHERE pt.part_id = cp.part_id)
+        ), offered AS MATERIALIZED (
+            SELECT DISTINCT l.part_id, l.connector_id FROM supply_listings l JOIN supply_offers o ON o.listing_id = l.id JOIN lib ON lib.part_id = l.part_id
+            WHERE supply_counted(l.match_state) AND o.price_breaks <> '[]'::jsonb
+        )
+        SELECT NULL AS connector_id, (SELECT COUNT(*) FROM lib) AS parts, COUNT(DISTINCT part_id) AS priced FROM offered
+        UNION ALL SELECT connector_id, 0, COUNT(*) FROM offered GROUP BY connector_id
+        """
+    ).fetchall()
+    untracked = next(row for row in rows if row["connector_id"] is None)
+    return {
+        **{key: int(value) for key, value in dict(whole).items()},
+        "untracked_parts": int(untracked["parts"]), "untracked_priced": int(untracked["priced"]),
+        "connectors": {row["connector_id"]: int(row["priced"]) for row in rows if row["connector_id"]},
+    }
+
+
 def progress(conn, connector_id: str, provider: str, now: datetime, calls_a_day: int) -> Progress | None:
     """How far the library pass is at this connector. ``calls_a_day`` is what spare budget is expected to give it; the days
     left are the waiting parts over the parts that many calls search. None when there is no library."""

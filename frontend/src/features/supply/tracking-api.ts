@@ -4,7 +4,7 @@ import type {
   AlertRules, BudgetConnector, PartAlertRules, RulesRequest, CheckProgress, CheckStarted, JobProgress, SupplyChoice, PartTracking, ProjectTrackingState, ScheduleSettings, SupplyComponentWatch, SupplyWatch,
   TrackProgress, TrackingPreview, TrackingRoom, WatchPackaging,
 } from "@/types/supply";
-import type { Items, ProjectTrackingPreview } from "@/types/supply.generated";
+import type { Items, ProjectTrackingPreview, LibraryCoverage } from "@/types/supply.generated";
 import { changesSupply } from "./supply-writes";
 
 const BASE = "/api/supply/tracking";
@@ -120,6 +120,10 @@ async function stopFollowingComponentRequest(componentId: string): Promise<void>
 
 export function getBudget(signal?: AbortSignal): Promise<BudgetConnector[]> {
   return fetchJson<Items<BudgetConnector>>("/api/supply/budget", { signal }, "Could not load the call budget").then((list) => list.items);
+}
+
+export function getLibraryCoverage(signal?: AbortSignal): Promise<LibraryCoverage> {
+  return fetchJson<LibraryCoverage>("/api/supply/library-coverage", { signal }, "Could not load the coverage");
 }
 
 export function getTrackingRoom(signal?: AbortSignal): Promise<TrackingRoom> {

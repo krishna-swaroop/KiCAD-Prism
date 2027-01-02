@@ -258,7 +258,7 @@ week: an unsettled listing means a part's stock isn't counted.
 
 | List | What is waiting | Who decides |
 | --- | --- | --- |
-| **Needs a choice** | Part numbers several makers use. | Anyone who tracks parts |
+| **Needs a choice** | Part numbers several makers use, or sold only under a longer number. Select several to **Accept** what the distributors say (where there is one answer) or say **None of these**. Prism asks again only when something new is listed. | Anyone who tracks parts |
 | **To approve** | Alternates, waivers, dismissals and alerts to switch off. A proposer can withdraw a waiver while it waits. | QA |
 | **Pinned under another number**, **Listings waiting** | Distributor listings to confirm. | QA |
 | **Several listings at a distributor** | Which packaging to read. | Anyone who tracks parts |

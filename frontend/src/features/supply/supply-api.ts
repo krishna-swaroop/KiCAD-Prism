@@ -39,7 +39,7 @@ import type {
   SupplySvhcList,
   UpdateSupplyConnectorInput,
 } from "@/types/supply";
-import type { AliasUndone, Items, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, SettleUndone, SubstitutesAsked, SupplyFxRates, SupplyFxRatesSaved, SupplyNoticeCheck, SupplyNumberEnding, UsageBuild, UsageRefreshed } from "@/types/supply.generated";
+import type { AliasUndone, ChoicesDecided, Items, ListingsRejected, MakerChosen, MatchedAccepted, NumbersCounted, ReviewDecision, SettleUndone, SubstitutesAsked, SupplyFxRates, SupplyFxRatesSaved, SupplyNoticeCheck, SupplyNumberEnding, UsageBuild, UsageRefreshed } from "@/types/supply.generated";
 import { changesSupply } from "./supply-writes";
 
 const BASE = "/api/supply";
@@ -204,6 +204,10 @@ function markPartNumbersRequest(partId: string, keys: string[]): Promise<Numbers
   return post(`${BASE}/review/choices/${encodeURIComponent(partId)}/numbers`, { keys }, "Could not record the numbers");
 }
 
+function decideChoicesRequest(decisions: readonly ReviewDecision[]): Promise<ChoicesDecided> {
+  return post(`${BASE}/review/choices/decide-many`, { decisions }, "Could not record the choices");
+}
+
 function chooseSupplyMakerRequest(partId: string, key: string): Promise<MakerChosen> {
   return post(`${BASE}/review/choices/${encodeURIComponent(partId)}/choose`, { key }, "Could not record the choice");
 }
@@ -260,6 +264,10 @@ function undoLearnedAliasRequest(key: string): Promise<AliasUndone> {
 
 function acceptMatchedRequest(aliasKeys: string[], partIds: string[], listingIds: string[] = []): Promise<MatchedAccepted> {
   return post(`${BASE}/review/matched/accept`, { alias_keys: aliasKeys, part_ids: partIds, listing_ids: listingIds }, "Could not keep the matches");
+}
+
+function acceptAllMatchedRequest(): Promise<MatchedAccepted> {
+  return post(`${BASE}/review/matched/accept-all`, {}, "Could not keep the matches");
 }
 
 function rejectSupplyListingsRequest(listingIds: string[]): Promise<ListingsRejected> {
@@ -573,6 +581,7 @@ export const clearSupplyCsv = changesSupply(clearSupplyCsvRequest);
 export const pinSupplyListing = changesSupply(pinSupplyListingRequest);
 export const rejectSupplyListing = changesSupply(rejectSupplyListingRequest);
 export const markPartNumbers = changesSupply(markPartNumbersRequest);
+export const decideChoices = changesSupply(decideChoicesRequest);
 export const chooseSupplyMaker = changesSupply(chooseSupplyMakerRequest);
 export const otherSupplyMaker = changesSupply(otherSupplyMakerRequest);
 export const refreshFxRates = changesSupply(refreshFxRatesRequest);
@@ -584,6 +593,7 @@ export const removeMakerSpelling = changesSupply(removeMakerSpellingRequest);
 export const undoSettledPart = changesSupply(undoSettledPartRequest);
 export const undoLearnedAlias = changesSupply(undoLearnedAliasRequest);
 export const acceptMatched = changesSupply(acceptMatchedRequest);
+export const acceptAllMatched = changesSupply(acceptAllMatchedRequest);
 export const rejectSupplyListings = changesSupply(rejectSupplyListingsRequest);
 export const acknowledgeSupplyAlert = changesSupply(acknowledgeSupplyAlertRequest);
 export const snoozeSupplyAlert = changesSupply(snoozeSupplyAlertRequest);

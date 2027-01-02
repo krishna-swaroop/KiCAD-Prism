@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
@@ -53,10 +54,16 @@ interface CollapsibleSectionProps {
 /** A titled section that opens and closes, with its count in a chip. Closed at first when it is long; the choice is remembered. */
 export function CollapsibleSection({ id, title, count, note, chips, summary, actions, startOpen, remembers = true, stickyHeader = false, className, children }: CollapsibleSectionProps) {
   const [open, setOpen] = useState(() => (remembers ? remembered(id) : undefined) ?? startOpen ?? count <= LONG);
-  const change = (next: boolean) => { setOpen(next); if (remembers) remember(id, next); };
+  const row = useRef<HTMLDivElement>(null);
+  const change = (next: boolean) => {
+    flushSync(() => setOpen(next));
+    if (remembers) remember(id, next);
+    // Closed from deep in its list, the row would be left above the view: bring it back where the viewer clicked it.
+    if (!next && stickyHeader) row.current?.scrollIntoView?.({ block: "nearest" });
+  };
   return (
     <Collapsible open={open} onOpenChange={change} className={cn("border", className)} aria-label={title} data-slot="section">
-      <div className={cn("flex items-start bg-muted/30 hover:bg-muted/50", stickyHeader && "sticky top-0 z-20 bg-muted")}>
+      <div ref={row} className={cn("flex items-start bg-muted/30 hover:bg-muted/50", stickyHeader && "sticky top-0 z-20 bg-muted hover:bg-accent")}>
         <CollapsibleTrigger className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2 text-left">
           <ChevronRight className={cn("mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
           <span className="flex min-w-0 flex-1 flex-col gap-1">

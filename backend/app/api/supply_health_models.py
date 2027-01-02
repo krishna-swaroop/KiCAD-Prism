@@ -46,3 +46,15 @@ class SupplyHealth(SupplyModel):
 
     connectors: list[ConnectorHealth]
     tasks: list[TaskRun]
+
+
+class LibraryCoverage(SupplyModel):
+    """How much of the Component Database has stock figures and a price, and the same for parts nothing follows."""
+
+    components: int
+    with_stock_data: int = Field(description="Components a distributor gives a stock figure for, zero included.")
+    in_stock: int
+    priced: int
+    untracked_parts: int
+    untracked_priced: int
+    connectors: dict[str, int] = Field(description="Of the priced untracked parts, how many each connector prices, by connector id.")

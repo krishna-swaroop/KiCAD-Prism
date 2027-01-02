@@ -1150,6 +1150,11 @@ export interface MarketSignal {
   text: string;
 }
 
+export interface ChoicesDecided {
+  decided: number;
+  failed: ReviewDecisionFailed[];
+}
+
 export interface MatchedAccepted {
   accepted: number;
 }
@@ -2989,6 +2994,8 @@ export interface SupplyMatched {
   aliases: LearnedAlias[];
   listings: MatchedNumber[];
   parts: SettledPart[];
+  /** All of them; the lists hold the first. */
+  total: number;
 }
 
 export interface SupplyNotice {
@@ -3624,4 +3631,28 @@ export interface WorkItemEvidence {
 export interface WorkItemProject {
   name: string;
   project_id: string;
+}
+
+export interface ReviewDecision {
+  action: "leave" | "maker" | "numbers";
+  keys?: string[];
+  part_id: string;
+}
+
+export interface ReviewDecisionFailed {
+  part_id: string;
+  reason: string;
+}
+
+/** How much of the Component Database has stock figures and a price, and the same for parts nothing follows. */
+export interface LibraryCoverage {
+  components: number;
+  /** Of the priced untracked parts, how many each connector prices, by connector id. */
+  connectors: Record<string, number>;
+  in_stock: number;
+  priced: number;
+  untracked_parts: number;
+  untracked_priced: number;
+  /** Components a distributor gives a stock figure for, zero included. */
+  with_stock_data: number;
 }

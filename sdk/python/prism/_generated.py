@@ -173,10 +173,10 @@ class ApprovalState(TypedDict, total=True):
     can_approve_qa: bool
     can_publish: bool
     can_withdraw: bool
-    designer: ReviewDecision | None
+    designer: ReviewDecision_Output | None
     electrical_errors: list[str]
     published: PublishRecord | None
-    qa: ReviewDecision | None
+    qa: ReviewDecision_Output | None
     unpinned_models: list[UnpinnedModel]
 
 
@@ -1094,6 +1094,11 @@ class ChoiceRequest(TypedDict, total=True):
     key: str
 
 
+class ChoicesDecided(TypedDict, total=True):
+    decided: int
+    failed: list[ReviewDecisionFailed]
+
+
 class ClaimAttemptOut(TypedDict, total=False):
     ended_at: str | None
     fence: int | None
@@ -1969,6 +1974,10 @@ class DebugLoggingWindow(TypedDict, total=True):
     """The DEBUG window currently in force."""
     loggers: list[str]
     until: str
+
+
+class DecideManyRequest(TypedDict, total=True):
+    decisions: list[ReviewDecision_Input]
 
 
 class DecisionRequest(TypedDict, total=True):
@@ -4308,6 +4317,17 @@ class LibraryComponentOf(TypedDict, total=True):
     component_id: str | None
 
 
+class LibraryCoverage(TypedDict, total=True):
+    """How much of the Component Database has stock figures and a price, and the same for parts nothing follows."""
+    components: int
+    connectors: dict[str, int]
+    in_stock: int
+    priced: int
+    untracked_parts: int
+    untracked_priced: int
+    with_stock_data: int
+
+
 class LibraryCreate(TypedDict, total=False):
     checkIntervalSeconds: int
     git: str | None
@@ -6618,7 +6638,24 @@ class ReviewCounts(TypedDict, total=True):
     unresolved: int
 
 
-class ReviewDecision(TypedDict, total=True):
+class ReviewDecisionFailed(TypedDict, total=True):
+    part_id: str
+    reason: str
+
+
+class ReviewDecisionRequest(TypedDict, total=False):
+    acknowledged_models: list[str]
+    note: str
+    slot: str
+
+
+class ReviewDecision_Input(TypedDict, total=False):
+    action: str
+    keys: list[str]
+    part_id: str
+
+
+class ReviewDecision_Output(TypedDict, total=True):
     acknowledged_models: list[str]
     actor: str
     build_id: str
@@ -6628,12 +6665,6 @@ class ReviewDecision(TypedDict, total=True):
     id: str
     note: str
     project_id: str
-    slot: str
-
-
-class ReviewDecisionRequest(TypedDict, total=False):
-    acknowledged_models: list[str]
-    note: str
     slot: str
 
 
@@ -7807,6 +7838,7 @@ class SupplyMatched(TypedDict, total=True):
     aliases: list[LearnedAlias]
     listings: list[MatchedNumber]
     parts: list[SettledPart]
+    total: int
 
 
 class SupplyNotice(TypedDict, total=True):
@@ -9022,6 +9054,13 @@ class GeneratedClient:
             "/api/v1/health/about",
         )
 
+    def accept_all_matched(self) -> MatchedAccepted:
+        """Accept All Matched"""
+        return self._request(
+            "POST",
+            "/api/v1/supply/review/matched/accept-all",
+        )
+
     def accept_matched(self, *, body: dict[str, Any] | None = None) -> MatchedAccepted:
         """Accept Matched"""
         return self._request(
@@ -9742,6 +9781,14 @@ class GeneratedClient:
             "POST",
             "/api/v1/supply/components/{component_id}/alternates/{part_id}/decision",
             path_params={"component_id": component_id, "part_id": part_id},
+            body=body,
+        )
+
+    def decide_choices(self, *, body: dict[str, Any] | None = None) -> ChoicesDecided:
+        """Decide Choices"""
+        return self._request(
+            "POST",
+            "/api/v1/supply/review/choices/decide-many",
             body=body,
         )
 
@@ -11367,6 +11414,13 @@ class GeneratedClient:
             "GET",
             "/api/v1/supply/parts/{part_id}/library-component",
             path_params={"part_id": part_id},
+        )
+
+    def library_coverage(self) -> LibraryCoverage:
+        """Library Coverage"""
+        return self._request(
+            "GET",
+            "/api/v1/supply/library-coverage",
         )
 
     def library_versions(self, name: str) -> list[VersionView]:
