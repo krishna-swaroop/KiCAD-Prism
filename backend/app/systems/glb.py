@@ -47,17 +47,37 @@ def _local(node: Mapping[str, Any]) -> np.ndarray:
     return out
 
 
+def _nonneg_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise UnreadableModel("This GLB is damaged")
+    return value
+
+
 class Model:
     def __init__(self, data: bytes) -> None:
         try:
-            if data[:4] != b"glTF":
+            if len(data) < 20 or data[:4] != b"glTF" or data[16:20] != b"JSON":
                 raise ValueError("not a GLB file")
             size = int.from_bytes(data[12:16], "little")
-            self._json = json.loads(data[20:20 + size])
-            self._bytes = data[28 + size:]
-        except (ValueError, UnicodeDecodeError) as failure:
+            if 20 + size > len(data):
+                raise ValueError("truncated GLB JSON chunk")
+            parsed = json.loads(data[20:20 + size])
+            if not isinstance(parsed, dict):
+                raise ValueError("GLB JSON root must be an object")
+            self._json = parsed
+            if len(data) >= 28 + size:
+                bin_size = int.from_bytes(data[20 + size:24 + size], "little")
+                if data[24 + size:28 + size] != b"BIN\0":
+                    raise ValueError("unexpected GLB binary chunk")
+                self._bytes = data[28 + size:28 + size + bin_size]
+            else:
+                self._bytes = b""
+        except (ValueError, UnicodeDecodeError, RecursionError, OverflowError) as failure:
             raise UnreadableModel("This file is not a GLB model") from failure
-        needed = [e for e in self._json.get("extensionsRequired") or [] if not e.startswith(_LOOKS)]
+        extensions = self._json.get("extensionsRequired") or []
+        if not isinstance(extensions, list) or not all(isinstance(e, str) for e in extensions):
+            raise UnreadableModel("This GLB is damaged")
+        needed = [e for e in extensions if not e.startswith(_LOOKS)]
         if needed:
             raise UnreadableModel(f"This GLB is compressed in a way Prism cannot read ({', '.join(needed)})")
 
@@ -66,10 +86,30 @@ class Model:
         view = self._json["bufferViews"][accessor["bufferView"]]
         if view.get("buffer", 0) != 0 or "uri" in self._json["buffers"][0] or "sparse" in accessor:
             raise UnreadableModel("This GLB keeps its geometry somewhere Prism cannot read")
-        kind, width, count = np.dtype(_TYPES[accessor["componentType"]]), _WIDTH[accessor["type"]], accessor["count"]
-        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-        stride = view.get("byteStride") or kind.itemsize * width
-        if stride == kind.itemsize * width:
+        kind, width = np.dtype(_TYPES[accessor["componentType"]]), _WIDTH[accessor["type"]]
+        count = _nonneg_int(accessor["count"])
+        view_offset = _nonneg_int(view.get("byteOffset", 0))
+        view_length = _nonneg_int(view["byteLength"])
+        acc_offset = _nonneg_int(accessor.get("byteOffset", 0))
+        if view_offset + view_length > len(self._bytes):
+            raise UnreadableModel("This GLB is damaged")
+        elem_size = kind.itemsize * width
+        raw_stride = view.get("byteStride")
+        if raw_stride is None or raw_stride == 0:
+            stride = elem_size
+        else:
+            stride = _nonneg_int(raw_stride)
+            if stride < elem_size or stride % kind.itemsize != 0:
+                raise UnreadableModel("This GLB is damaged")
+        if count == 0:
+            if acc_offset > view_length:
+                raise UnreadableModel("This GLB is damaged")
+            return np.empty((0, width), dtype=kind)
+        end_in_view = acc_offset + (count - 1) * stride + elem_size
+        if end_in_view > view_length:
+            raise UnreadableModel("This GLB is damaged")
+        start = view_offset + acc_offset
+        if stride == elem_size:
             return np.frombuffer(self._bytes, kind, count * width, start).reshape(count, width)
         return np.ndarray((count, width), kind, self._bytes, start, (stride, kind.itemsize))
 
@@ -97,14 +137,30 @@ class Model:
             waiting += [(child, world) for child in nodes[index].get("children") or []]
         return found
 
-    def triangles(self, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:
-        """Each placed primitive's colour, points and triangle indices, its points through ``to``."""
-        after, placed = _matrix(to), self._placed()
+    def _check_points(self, placed: Mapping[int, list[np.ndarray]]) -> None:
         # A small file can place one mesh any number of times.
-        points = sum(len(places) * self._json["accessors"][primitive["attributes"]["POSITION"]]["count"]
+        points = sum(len(places) * _nonneg_int(self._json["accessors"][primitive["attributes"]["POSITION"]]["count"])
                      for mesh, places in placed.items() for primitive in self._json["meshes"][mesh]["primitives"])
         if points > MAX_POINTS:
             raise UnreadableModel(f"This model has over {MAX_POINTS // 10**6} million points")
+
+    def positions(self, to: Sequence[float]) -> Iterator[np.ndarray]:
+        """Each placed primitive's transformed positions without reading index buffers or materials."""
+        after, placed = _matrix(to), self._placed()
+        self._check_points(placed)
+        for mesh, places in placed.items():
+            worlds = [after @ world for world in places]
+            for primitive in self._json["meshes"][mesh]["primitives"]:
+                if primitive.get("mode", 4) != 4:
+                    continue
+                points = self._accessor(primitive["attributes"]["POSITION"]).astype(np.float64)
+                for world in worlds:
+                    yield points @ world[:3, :3].T + world[:3, 3]
+
+    def triangles(self, to: Sequence[float]) -> Iterator[tuple[tuple[float, ...], np.ndarray, np.ndarray]]:
+        """Each placed primitive's colour, points and triangle indices, its points through ``to``."""
+        after, placed = _matrix(to), self._placed()
+        self._check_points(placed)
         for mesh, places in placed.items():
             worlds = np.stack([after @ world for world in places])
             mirrored = np.linalg.det(worlds[:, :3, :3]) < 0
@@ -135,9 +191,16 @@ def _triangles(data: bytes, to: Sequence[float]) -> Iterator[tuple[tuple[float, 
 def bounds_mm(data: bytes, to: Sequence[float]) -> dict[str, list[float]]:
     """The model's box in millimetres, its metres through ``to``."""
     low, high = np.full(3, np.inf), np.full(3, -np.inf)
-    for _colour, points, _faces in _triangles(data, to):
-        if len(points):
-            low, high = np.minimum(low, points.min(axis=0)), np.maximum(high, points.max(axis=0))
+    empty = True
+    try:
+        for points in Model(data).positions(to):
+            empty = False
+            if len(points):
+                low, high = np.minimum(low, points.min(axis=0)), np.maximum(high, points.max(axis=0))
+    except (KeyError, IndexError, TypeError, ValueError) as failure:
+        raise UnreadableModel("This GLB is damaged") from failure
+    if empty:
+        raise UnreadableModel("This model has no surfaces")
     if not (np.isfinite(low).all() and np.isfinite(high).all()):
         raise UnreadableModel("This GLB is damaged")
     return {"minMm": [round(float(v) * 1000, 4) for v in low], "maxMm": [round(float(v) * 1000, 4) for v in high]}

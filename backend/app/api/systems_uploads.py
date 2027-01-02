@@ -7,7 +7,8 @@ send the file itself posts it to ``/systems/{id}/models`` or ``/systems/{id}/ass
 
 from __future__ import annotations
 
-import tempfile
+import hashlib
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -18,15 +19,20 @@ from app.api._blocking import run_import, run_large_read
 from app.core import errors
 from app.core.config import settings
 from app.core.security import AuthenticatedUser, require_designer
-from app.services.catalog.staged_uploads import StagedUploads
+from app.services.catalog.staged_uploads import StagedUploadError, StagedUploads
 from app.services.supply import spreadsheet
 from app.systems import assembly as system_assembly, models as system_models
 
 router = APIRouter(prefix="/api/systems", tags=["systems"])
 
 
-def _uploads() -> StagedUploads:
-    return StagedUploads(systems._models.store().root / "uploads", max_bytes=system_assembly.MAX_BYTES)
+def _max_bytes_for(file_name: str) -> int:
+    kind = system_models.kind_of(file_name)
+    return system_models.MAX_BYTES["glb"] if kind == "glb" else system_assembly.MAX_BYTES
+
+
+def _uploads(*, max_bytes: int = system_assembly.MAX_BYTES) -> StagedUploads:
+    return StagedUploads(systems._models.store().root / "uploads", max_bytes=max_bytes)
 
 
 class SystemUploadRequest(BaseModel):
@@ -70,12 +76,15 @@ class Sheets(BaseModel):
              responses={400: {"description": "Not a readable Excel file (`invalid_spreadsheet`)."}, 413: {"description": "The file is too large."}})
 async def read_spreadsheet(request: Request, _user: AuthenticatedUser = Depends(require_designer)):
     """The sheets of an Excel file (.xlsx or .xlsm) as rows of text, to import a wire list from. Nothing is stored."""
-    data = b""
+    held = bytearray()
     async for chunk in request.stream():
-        data += chunk
-        if len(data) > SHEET_MAX_BYTES:
+        held += chunk
+        if len(held) > SHEET_MAX_BYTES:
             raise errors.BadRequest(f"The file is over {SHEET_MAX_BYTES // 2**20} MiB", status_code=413)
-    found = await run_in_threadpool(spreadsheet.sheet_rows, data, max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS)
+    found = await run_large_read(
+        spreadsheet.sheet_rows, bytes(held),
+        max_bytes=SHEET_MAX_BYTES, max_unpacked=SHEET_MAX_UNPACKED, sheets=MOST_SHEETS,
+    )
     return {"sheets": [{"name": name, "rows": rows} for name, rows in found]}
 
 
@@ -84,8 +93,8 @@ def open_system_upload(system_id: str, body: SystemUploadRequest, request: Reque
                        user: AuthenticatedUser = Depends(require_designer)):
     """For a STEP or GLB model, or a STEP assembly. The slot takes one file and closes after 15 minutes."""
     systems._store.check(user.role, system_id)
-    system_models.kind_of(body.fileName)
-    slot = _uploads().open(owner=user.email, file_name=body.fileName)
+    limit = _max_bytes_for(body.fileName)
+    slot = _uploads(max_bytes=limit).open(owner=user.email, file_name=body.fileName)
     path = f"/api/v1/systems/uploads/{slot['upload_id']}?exp={slot['expires_at']}&sig={slot['signature']}"
     base = settings.PUBLIC_BASE_URL.strip().rstrip("/")
     if not base and request.scope.get("client", ("",))[0] != "mcp":
@@ -102,18 +111,43 @@ def open_system_upload(system_id: str, body: SystemUploadRequest, request: Reque
 async def write_system_upload(upload_id: str, request: Request, exp: int = Query(), sig: str = Query(max_length=400)):
     """The signature in the URL is its only credential."""
     uploads = _uploads()
-    await run_in_threadpool(uploads.check, upload_id, expires_at=exp, signature=sig)
-    staging = await run_in_threadpool(systems_assembly._assemblies().staging)
-    with tempfile.NamedTemporaryFile(dir=staging) as held:
-        size = 0
+
+    def _prepare() -> tuple[Path, Path, int]:
+        uploads.check(upload_id, expires_at=exp, signature=sig)
+        meta = uploads._meta(upload_id)
+        slot = uploads._slot(upload_id)
+        payload_path = slot / "payload"
+        partial = slot / "payload.partial"
+        if payload_path.exists():
+            raise StagedUploadError("This upload was already written", status_code=409)
+        return payload_path, partial, _max_bytes_for(str(meta["file_name"]))
+
+    payload_path, partial, limit = await run_in_threadpool(_prepare)
+    try:
+        handle = await run_in_threadpool(partial.open, "xb")
+    except FileExistsError:
+        raise StagedUploadError("This upload was already written", status_code=409) from None
+    digest = hashlib.sha256()
+    size = 0
+    try:
         async for chunk in request.stream():
+            if not chunk:
+                continue
             size += len(chunk)
-            if size > system_assembly.MAX_BYTES:
-                raise errors.BadRequest(f"The file is over {system_assembly.MAX_BYTES // 2**20} MiB", status_code=413)
-            await run_in_threadpool(held.write, chunk)
-        await run_in_threadpool(held.seek, 0)
-        receipt = await run_in_threadpool(uploads.write, upload_id, expires_at=exp, signature=sig, stream=held)
-    return {"uploadId": upload_id, "sizeBytes": receipt["size_bytes"], "sha256": receipt["sha256"]}
+            if size > limit:
+                raise errors.BadRequest(f"The file is over {limit // 2**20} MiB", status_code=413)
+            digest.update(chunk)
+            await run_in_threadpool(handle.write, chunk)
+        await run_in_threadpool(handle.close)
+        if size == 0:
+            raise StagedUploadError("Upload was empty")
+        await run_in_threadpool(partial.rename, payload_path)
+    except BaseException:
+        if not handle.closed:
+            await run_in_threadpool(handle.close)
+        await run_in_threadpool(partial.unlink, missing_ok=True)
+        raise
+    return {"uploadId": upload_id, "sizeBytes": size, "sha256": digest.hexdigest()}
 
 
 @router.post("/{system_id}/uploads/{upload_id}/model", response_model=systems.SystemModel, status_code=201,
@@ -123,8 +157,13 @@ async def add_uploaded_system_model(system_id: str, upload_id: str, user: Authen
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
-    system_models.SystemModels.check_size(system_models.kind_of(name), file.stat().st_size)
-    model = await run_large_read(lambda: systems._models.add(system_id, name, file.read_bytes(), actor=user.email))
+    try:
+        system_models.SystemModels.check_size(system_models.kind_of(name), file.stat().st_size)
+        model = await run_large_read(lambda: systems._models.add(system_id, name, file.read_bytes(), actor=user.email))
+    except errors.DomainError as failure:
+        if 400 <= failure.status_code < 500:
+            await run_in_threadpool(uploads.discard, upload_id)
+        raise
     await run_in_threadpool(uploads.discard, upload_id)
     return model
 
@@ -136,8 +175,13 @@ async def add_uploaded_system_assembly(system_id: str, upload_id: str, user: Aut
     await run_in_threadpool(systems._store.check, user.role, system_id)
     uploads = _uploads()
     name, file = await run_in_threadpool(uploads.path, upload_id, owner=user.email)
-    if system_models.kind_of(name) != "step":
-        raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
-    found = await run_import(lambda: systems_assembly._assemblies().add(system_id, name, file, actor=user.email))
+    try:
+        if system_models.kind_of(name) != "step":
+            raise errors.Invalid("Bring in a STEP or STP file", code="model_unsupported")
+        found = await run_import(lambda: systems_assembly._assemblies().add(system_id, name, file, actor=user.email))
+    except errors.DomainError as failure:
+        if 400 <= failure.status_code < 500:
+            await run_in_threadpool(uploads.discard, upload_id)
+        raise
     await run_in_threadpool(uploads.discard, upload_id)
     return found
