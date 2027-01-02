@@ -6,8 +6,8 @@ import { readColour } from "./wire-import";
 export type Column = "from" | "to" | "size" | "color" | "stripe" | "part" | "lengthMm" | "label";
 export const COLUMNS: { key: Column; title: string; width: string }[] = [
   { key: "from", title: "From", width: "w-28" }, { key: "to", title: "To", width: "w-28" }, { key: "size", title: "Size", width: "w-20" },
-  { key: "color", title: "Color", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-36" },
-  { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-32" },
+  { key: "color", title: "Color", width: "w-20" }, { key: "stripe", title: "Stripe", width: "w-20" }, { key: "part", title: "Part", width: "w-32" },
+  { key: "lengthMm", title: "Length mm", width: "w-20" }, { key: "label", title: "Label", width: "w-24" },
 ];
 
 export function cellText(wire: ViewWire, column: Column): string {

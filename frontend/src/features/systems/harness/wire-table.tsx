@@ -143,7 +143,7 @@ export function WireTable({ harness, selected, canEdit, onSelect, onApply }: {
             <th className="w-20">Wire</th>
             {COLUMNS.map((c) => <th key={c.key} className={c.width}>{c.title}</th>)}
             <th className="w-20">Group</th>
-            <th className="w-full"><div className="min-w-40">Net</div></th>
+            <th><div className="min-w-20">Net</div></th>
           </tr>
         </thead>
         <tbody>

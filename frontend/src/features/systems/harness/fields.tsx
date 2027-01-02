@@ -130,7 +130,7 @@ const NONE = "none";
 export function ColourField({ label, bare, value, mixed, disabled, onSave }: FieldProps<string>) {
   const field = (
       <Select value={mixed ? "" : value ?? NONE} disabled={disabled} onValueChange={(v) => onSave(v === NONE ? null : v)}>
-        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7 disabled:[&>svg]:hidden")} aria-label={label}><SelectValue placeholder="Mixed" /></SelectTrigger>
+        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7 [&:disabled>svg]:hidden")} aria-label={label}><SelectValue placeholder="Mixed" /></SelectTrigger>
         <SelectContent>
           <SelectItem value={NONE}>None</SelectItem>
           {[...new Set([...Object.keys(WIRE_COLOURS), ...(value ? [value] : [])])].map((c) => <SelectItem key={c} value={c}><WireSwatch wire={{ color: c }} /> <span className="capitalize">{c}</span></SelectItem>)}
@@ -144,7 +144,7 @@ export function ChoiceField<T extends string>({ label, value, choices, disabled,
   return (
     <Row label={label}>
       <Select value={value} disabled={disabled} onValueChange={(v) => onSave(v as T)}>
-        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7 disabled:[&>svg]:hidden")} aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectTrigger size="sm" className={cn(INPUT, "data-[size=sm]:h-7 [&:disabled>svg]:hidden")} aria-label={label}><SelectValue /></SelectTrigger>
         <SelectContent>{(Object.entries(choices) as [T, string][]).map(([key, name]) => <SelectItem key={key} value={key}>{name}</SelectItem>)}</SelectContent>
       </Select>
     </Row>
