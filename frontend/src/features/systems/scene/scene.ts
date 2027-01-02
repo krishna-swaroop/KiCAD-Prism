@@ -181,6 +181,11 @@ export function harnessesShown(harnesses: readonly Drawn[], { things }: Hidden):
   });
 }
 
+type HarnessSegment = ReturnType<typeof harnessBodies>[number] | ReturnType<typeof harnessSegments>[number];
+// Per-harness descriptor entry cache keyed on the immutable Drawn object + modelled connector end keys.
+// Stale whenever a harness's Drawn object is replaced (view/CAD/hide change) or its modelled mate ends change.
+const harnessEntryCache = new WeakMap<Drawn, { modelledKey: string; entry: { harness: string; segments: HarnessSegment[] } }>();
+
 /** The scene as `<prism-semantic-viewer mode="system">` takes it. */
 export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pose>, changes: CadChanges, names: ReadonlyMap<string, string>, canMove: boolean, all: readonly Drawn[] = [], homes: ReadonlyMap<string, Pose> = new Map(), hidden: Hidden = NOTHING_HIDDEN) {
   const harnesses = harnessesShown(all, hidden);
@@ -196,7 +201,7 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       // The viewer draws the model of a body only.
       kind: item.kind === "body" || item.model ? "body" : item.kind === "board" ? "board" : "entry",
       assetId: item.asset && `at:${item.path}`, boundsMm: item.boundsMm ?? (item.kind === "body" ? null : UNKNOWN),
-      ...(group ? { group: true } : {}),
+      ...(group ? { group: true } : item.kind !== "board" && item.kind !== "body" && !item.model ? { standIn: "missing" as const } : {}),
       ...(hidden.parts.has(item.path) ? { hiddenParts: hidden.parts.get(item.path) } : {}),
       ...(item.parent ? { parent: item.parent, localMatrix: matrix } : canMove ? { movable: true, pose: { ...pose, source: "manual" } } : {}),
       ...(item.model ? { model: { glbKey: item.model.key, url: item.model.url, matrixMm: item.model.up === "y" ? Y_UP : IDENTITY, boundsMm: fileBounds(item.model) } } : {}),
@@ -206,6 +211,12 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
   const seen = (path: string) => !hidden.things.has(path.split("/")[0]);
   const assets = new Map(scene.assets.map((a) => [a.id, a]));
   const mates = matePlaces(scene.mates, harnesses, homes).filter((m) => own.has(m.on));
+  const modelledByHarness = new Map<string, string[]>();
+  for (const m of mates) {
+    let list = modelledByHarness.get(m.harness);
+    if (!list) modelledByHarness.set(m.harness, (list = []));
+    list.push(m.end);
+  }
   return {
     schema: "prism.system_scene.a0",
     occurrences: [
@@ -222,8 +233,17 @@ export function sceneDescriptor(scene: SystemScene, own: ReadonlyMap<string, Pos
       const asset = item.asset ? assets.get(item.asset) : null;
       return asset ? [{ assetId: `at:${item.path}`, status: asset.status, bundleUrl: asset.bundleUrl, bundleToBoard: null }] : [];
     }),
-    harnesses: harnesses.map((h) => ({ harness: h.key, segments: [
-      ...harnessBodies(h, new Set(mates.flatMap((m) => (m.harness === h.key ? [m.end] : [])))), ...harnessSegments(h),
-    ] })),
+    harnesses: harnesses.map((h) => {
+      const modelledEnds = modelledByHarness.get(h.key);
+      const modelledKey = modelledEnds ? modelledEnds.join("\0") : "";
+      const cached = harnessEntryCache.get(h);
+      if (cached && cached.modelledKey === modelledKey) return cached.entry;
+      const entry = {
+        harness: h.key,
+        segments: [...harnessBodies(h, modelledEnds ? new Set(modelledEnds) : undefined), ...harnessSegments(h)],
+      };
+      harnessEntryCache.set(h, { modelledKey, entry });
+      return entry;
+    }),
   };
 }

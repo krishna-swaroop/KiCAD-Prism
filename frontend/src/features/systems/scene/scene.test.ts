@@ -99,11 +99,61 @@ it("gives every placed copy of a board its own asset, all of one bundle", () => 
   expect(occurrences.map((o) => o.assetId)).toEqual(["at:a", "at:b", null]);
 });
 
-it("draws a device or patch connector with a shape of its own as that shape, and a box otherwise", () => {
-  const things = scene(item("d", at(0), { kind: "device", asset: null, model: model("k") }), item("pc1", at(1), { kind: "patch", asset: null, model: model("k") }), item("e", at(2), { kind: "device", asset: null }));
-  const own = new Map(["d", "pc1", "e"].map((id) => [id, at(0)]));
+it("draws a device or patch connector with a shape of its own as that shape, and a missing-model box otherwise", () => {
+  const things = scene(
+    item("d", at(0), { kind: "device", asset: null, model: model("k") }),
+    item("pc1", at(1), { kind: "patch", asset: null, model: model("k") }),
+    item("e", at(2), { kind: "device", asset: null }),
+    item("pc2", at(3), { kind: "patch", asset: null }),
+    item("pkg", at(4), { kind: "package", asset: null, opened: true }),
+  );
+  const own = new Map(["d", "pc1", "e", "pc2", "pkg"].map((id) => [id, at(0)]));
   const { occurrences } = sceneDescriptor(things, own, NO_CHANGES, new Map(), true);
-  expect(occurrences.map((o) => [o.kind, o.model?.glbKey])).toEqual([["body", "k"], ["body", "k"], ["entry", undefined]]);
+  expect(occurrences.map((o) => [o.kind, o.model?.glbKey, (o as { standIn?: string }).standIn])).toEqual([
+    ["body", "k", undefined],
+    ["body", "k", undefined],
+    ["entry", undefined, "missing"],
+    ["entry", undefined, "missing"],
+    ["entry", undefined, undefined],
+  ]);
+});
+
+it("reuses unchanged harness descriptor entries when hiding or moving one board", async () => {
+  const { ownHarnesses } = await import("./harness");
+  const makeViewHarness = (id: string, occA: string, occB: string, x: number) => ({
+    id,
+    cables: [],
+    nodes: [],
+    ends: [
+      { id: "c1", occ: occA, at: { normal: [1, 0, 0] as [number, number, number] } },
+      { id: "c2", occ: occB, at: { normal: [-1, 0, 0] as [number, number, number] } },
+    ],
+    wires: [{ id: "w1", color: "red", a: { at: "c1" }, b: { at: "c2" } }],
+    bundles: [{
+      id: "b1", a: "c1", b: "c2",
+      run: { points: [[x, 0, 0], [x + 50, 0, 0]] as [number, number, number][], source: "cad" as const, diameterMm: 2, section: [{ id: "w1", x: 0, y: 0, d: 1 }] },
+    }],
+  });
+  const vh1 = makeViewHarness("h1", "a", "b", 0);
+  const vh2 = makeViewHarness("h2", "b", "c", 100);
+  const things = scene(item("a", at(0)), item("b", at(100)), item("c", at(200)));
+  const own = ownPoses(things, document(["a", "b", "c"]));
+  const drawn1 = ownHarnesses([vh1, vh2] as never);
+  const desc1 = sceneDescriptor(things, own, NO_CHANGES, new Map(), true, drawn1, own, NOTHING_HIDDEN);
+  // Hiding "a" drops h1 and reuses h2's exact descriptor entry reference.
+  const descHidden = sceneDescriptor(things, own, NO_CHANGES, new Map(), true, drawn1, own, hideThings(NOTHING_HIDDEN, ["a"]));
+  expect(descHidden.harnesses).toHaveLength(1);
+  expect(descHidden.harnesses[0]).toBe(desc1.harnesses[1]);
+  // A move commit with fresh JSON clones only rebuilds the moved harness h1 and reuses h2.
+  const vh1Moved = makeViewHarness("h1", "a", "b", 25);
+  const vh2Clone = makeViewHarness("h2", "b", "c", 100);
+  const drawn2 = ownHarnesses([vh1Moved, vh2Clone] as never);
+  expect(drawn2[0]).not.toBe(drawn1[0]);
+  expect(drawn2[1]).toBe(drawn1[1]);
+  const descMoved = sceneDescriptor(things, own, NO_CHANGES, new Map(), true, drawn2, own, NOTHING_HIDDEN);
+  expect(descMoved.harnesses[0]).not.toBe(desc1.harnesses[0]);
+  expect(descMoved.harnesses[1]).toBe(desc1.harnesses[1]);
+  expect((descMoved.harnesses[0].segments[0] as { samplesMm: number[] }).samplesMm[0]).toBe(25);
 });
 
 it("keeps a point of a shape in the shape's own frame", () => {
