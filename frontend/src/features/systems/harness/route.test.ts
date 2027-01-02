@@ -123,4 +123,9 @@ it("knows which pins of a harness its links still want joined, and makes just th
   expect(left(all, "h1")).toEqual([]);
   const ids = all.harnesses!.find((h) => h.id === "h1")!.wires!.map((w) => w.id);
   expect(new Set(ids).size).toBe(3);
+  // Shared pins across two links in one harness still mark the second wire shared in a batched wireEach.
+  const sharedDoc = done(waysOnto(done(waysOnto(START, PINS, "l1", 0, "new")[0]), PINS, "l3", 0, { harness: "h1" })[0]);
+  const batched = wireEach(sharedDoc, pins, [{ link: "l1", pin: "1" }, { link: "l3", pin: "1" }], "h1");
+  expect(batched.refused).toEqual([]);
+  expect(preview(sharedDoc, batched.ops).harnesses![0].wires!.map((w) => w.shared ?? false)).toEqual([false, true]);
 });

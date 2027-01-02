@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Cable, CircleDashed, LayoutGrid, Plug } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,7 @@ import { OutputsMenu, type OutputSource } from "./outputs-menu";
 import { PartsTable, shortCuts } from "./parts-table";
 import type { LinkPins } from "./route";
 import { SystemWiring } from "./system-wiring";
-import { arranged, placeCards, wiredIn, type WiringModel } from "./system-wiring-geometry";
+import { arranged, placeCards, runsByLink, wiredIn, type WiringModel } from "./system-wiring-geometry";
 
 /** Every harness at once: the wiring, with how much of the system is wired, or the parts. */
 export function SystemWiringView({ tab, bom, reading, source, document, model, pins, harnesses, selected, lit, canEdit, fitRequest, reveal, cancelled, onSelect, onOpen, onTab, onNew, onApply, onFit, onHold }: {
@@ -27,15 +27,19 @@ export function SystemWiringView({ tab, bom, reading, source, document, model, p
   const patching = held === cancelled;
   useEffect(() => { onHold(patching); return () => onHold(false); }, [onHold, patching]);
   useHotkeys([{ combo: "p", handler: () => { if (canEdit && tab === "wiring") setHeld(patching ? null : cancelled); } }, ...(tab === "wiring" ? [{ combo: "mod+a", handler: () => onSelect([...new Set(model.runs.map((r) => r.link))]) }] : [])]);
-  const { done, of: all } = wiredIn(model.runs);
-  const free = new Set<string>();
-  const unmapped = new Set<string>();
-  for (const link of pins.keys()) {
-    const runs = model.runs.filter((r) => r.link === link);
-    if (!runs.length || runs[0].testOnly) continue;
-    if (runs.some((r) => !r.harness)) free.add(link);
-    if (!runs[0].strands.length && !runs[0].unread) unmapped.add(link);
-  }
+  const { done, of: all, free, unmapped } = useMemo(() => {
+    const counts = wiredIn(model.runs);
+    const byLink = runsByLink(model);
+    const freeLinks = new Set<string>();
+    const unmappedLinks = new Set<string>();
+    for (const link of pins.keys()) {
+      const runs = byLink.get(link);
+      if (!runs?.length || runs[0].testOnly) continue;
+      if (runs.some((r) => !r.harness)) freeLinks.add(link);
+      if (!runs[0].strands.length && !runs[0].unread) unmappedLinks.add(link);
+    }
+    return { ...counts, free: freeLinks, unmapped: unmappedLinks };
+  }, [model, pins]);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <HarnessBar harness={null} harnesses={harnesses} tab={tab} canEdit={canEdit} onOpen={onOpen} onNew={onNew} onTab={onTab}>
