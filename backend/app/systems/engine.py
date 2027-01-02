@@ -47,6 +47,9 @@ _FULL_COMMIT = 40
 _TALL_TTL_SECONDS = 300.0
 #: Shorter negative cache for non-retryable 3D-parts read errors.
 _TALL_FAILURE_TTL_SECONDS = 30.0
+#: Sentinel returned by ``load_parts_model`` when the bundle is final without ``components.glb``
+#: (``absent``, ``not-applicable``, or ``skipped``): safe to negative-cache for ``_TALL_TTL_SECONDS``.
+NO_PARTS_MODEL = object()
 
 BoardPaths = tuple[Path, Path]
 
@@ -157,17 +160,20 @@ def load_board_paths(project_id: str, commit: str) -> BoardPaths:
     return paths
 
 
-def load_parts_model(project_id: str, commit: str) -> Path | None:
-    """A board's parts in 3D at ``commit``, on disk, or None when it will have none. Raises ``DesignDataPending``
-    while they may still come; asking builds nothing, since only a harness's estimated way depends on them."""
+def load_parts_model(project_id: str, commit: str) -> Path | object | None:
+    """A board's parts in 3D at ``commit``, on disk, ``NO_PARTS_MODEL`` when the bundle is final without one,
+    or ``None`` when unavailable/failed. Raises ``DesignDataPending`` while they may still come; asking builds
+    nothing, since only a harness's estimated way depends on them."""
     from app.services.design_bundle import reader
 
     opened = reader.open_revision(project_id, commit)
     if opened.absent:
-        return None
+        return NO_PARTS_MODEL
     state = opened.readiness([PARTS_MODEL])[PARTS_MODEL].state
     if state == "ready":
         return opened.extract([PARTS_MODEL]) / PARTS_MODEL
+    if state in ("not-applicable", "skipped"):
+        return NO_PARTS_MODEL
     if state == "pending" and not opened.failure:
         raise DesignDataPending([PARTS_MODEL])
     return None
@@ -224,18 +230,7 @@ class _Gathering:
             return
         to_load = {key: paths for key, (_pid, _commit, paths) in resolved.items()}
         try:
-            ensure_many = getattr(self._engine.worker, "ensure_boards", None)
-            if ensure_many is not None:
-                loaded_map = ensure_many(to_load)
-            else:
-                loaded_map = {}
-                for key, paths in to_load.items():
-                    try:
-                        loaded_map[key] = self._engine.worker.ensure_board_paths(key, *paths)
-                    except bundle_cli.CliFailure as failure:
-                        if failure.retryable:
-                            raise
-                        loaded_map[key] = failure
+            loaded_map = self._engine.worker.ensure_boards(to_load)
         except bundle_cli.CliUnavailable as failure:
             raise EngineUnavailable() from failure
         except bundle_cli.CliFailure as failure:
@@ -450,7 +445,7 @@ class Engine:
                  read_catalog: Callable[[list[str], list[tuple[str, str]], list[str] | None], dict[str, Any]],
                  read_board_tip: Callable[[str], str | None] = lambda project_id: None,
                  connect: Callable[[], ContextManager[Any]] = workspace_connection,
-                 read_parts_model: Callable[[str, str], Path | None] = lambda project_id, commit: None,
+                 read_parts_model: Callable[[str, str], Path | object | None] = lambda project_id, commit: None,
                  worker: SystemWorker | None = None,
                  view_cache_ttl: float = 0.0,
                  view_cache_max: int = 32) -> None:
@@ -507,38 +502,45 @@ class Engine:
                     self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
                 results[key] = []
             else:
-                if model is None:
+                if model is NO_PARTS_MODEL:
                     if len(commit) == _FULL_COMMIT:
                         self._keep_tall(key, [], _TALL_TTL_SECONDS)
                     results[key] = []
+                elif model is None:
+                    results[key] = []
                 else:
+                    assert isinstance(model, Path)
                     skey = f"{project_id}@{commit}"
                     to_run[skey] = model
                     key_by_str[skey] = key
         if not to_run:
             return results
+        outcomes: dict[str, list[dict[str, Any]] | bundle_cli.CliUnavailable | bundle_cli.CliFailure] = {}
         try:
-            many = getattr(self.worker, "tall_parts_many", None)
-            if many is not None:
-                outcomes = many(to_run)
+            outcomes.update(self.worker.tall_parts_many(to_run))
+        except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as batch_exc:
+            if len(to_run) == 1:
+                only_key = next(iter(to_run))
+                outcomes[only_key] = batch_exc
             else:
-                outcomes = {}
+                # A worker crash/timeout on one file must not drop tall parts for the rest of the batch.
                 for skey, path in to_run.items():
                     try:
                         outcomes[skey] = self.worker.tall_parts(path)
-                    except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as failure:
-                        outcomes[skey] = failure
-        except (bundle_cli.CliUnavailable, bundle_cli.CliFailure):
-            log.warning("no 3D parts for batch of %d boards", len(to_run), exc_info=True)
-            for key in key_by_str.values():
-                results[key] = []
-            return results
+                    except (bundle_cli.CliUnavailable, bundle_cli.CliFailure) as exc:
+                        outcomes[skey] = exc
         for skey, outcome in outcomes.items():
             key = key_by_str[skey]
             project_id, commit = key
-            if isinstance(outcome, (bundle_cli.CliUnavailable, bundle_cli.CliFailure)):
+            if isinstance(outcome, bundle_cli.CliUnavailable) or (
+                isinstance(outcome, bundle_cli.CliFailure) and outcome.retryable
+            ):
                 log.warning("no 3D parts for %s@%s: %s", project_id, commit, outcome)
-                if isinstance(outcome, bundle_cli.CliFailure) and not outcome.retryable and len(commit) == _FULL_COMMIT:
+                # Retryable worker failure: leave unsettled and uncached so view retries and export waits.
+                results[key] = None
+            elif isinstance(outcome, bundle_cli.CliFailure):
+                log.warning("no 3D parts for %s@%s: %s", project_id, commit, outcome)
+                if len(commit) == _FULL_COMMIT:
                     self._keep_tall(key, [], _TALL_FAILURE_TTL_SECONDS)
                 results[key] = []
             else:
@@ -757,14 +759,8 @@ class Engine:
             if not paths:
                 return
             wanted = {key: paths[key] for key in missing if key in paths}
-            if not wanted:
-                return
-            ensure_many = getattr(self.worker, "ensure_boards", None)
-            if ensure_many is not None:
-                ensure_many(wanted)
-            else:
-                for key, pair in wanted.items():
-                    self.worker.ensure_board_paths(key, *pair)
+            if wanted:
+                self.worker.ensure_boards(wanted)
 
         return reload
 
@@ -779,11 +775,8 @@ class Engine:
             raise EngineUnavailable("The system engine stopped; try again") from failure
 
     def _ask_raw_view(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> RawView | dict[str, Any]:
-        run_raw = getattr(self.worker, "run_raw_view", None)
         try:
-            if run_raw is not None:
-                return run_raw({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
-            return self.worker.run({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
+            return self.worker.run_raw_view({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
         except bundle_cli.CliUnavailable as failure:
             raise EngineUnavailable() from failure
         except bundle_cli.CliFailure as failure:

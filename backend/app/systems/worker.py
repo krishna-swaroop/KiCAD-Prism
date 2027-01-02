@@ -152,7 +152,13 @@ class SystemWorker:
             waiter.event.set()
         return current
 
-    def _terminate(self, proc: subprocess.Popen[bytes]) -> None:
+    def _terminate(self, proc: subprocess.Popen[bytes], *, force: bool = False) -> None:
+        if force:
+            # Kill first so any writer blocked on a full pipe unblocks and releases _write_lock.
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
         with self._write_lock:
             try:
                 if proc.stdin is not None:
@@ -168,7 +174,7 @@ class SystemWorker:
             except Exception:  # noqa: BLE001
                 pass
 
-    def _fail_proc(self, proc: subprocess.Popen[bytes], exc: BaseException) -> None:
+    def _fail_proc(self, proc: subprocess.Popen[bytes], exc: BaseException, *, force: bool = False) -> None:
         with self._state_lock:
             if self._proc is not proc:
                 return
@@ -182,7 +188,7 @@ class SystemWorker:
         for waiter in waiters:
             waiter.error = exc
             waiter.event.set()
-        self._terminate(proc)
+        self._terminate(proc, force=force)
 
     def _read_loop(self, proc: subprocess.Popen[bytes]) -> None:
         assert proc.stdout is not None
@@ -282,58 +288,11 @@ class SystemWorker:
         )
 
     def _send(self, payload: dict[str, Any]) -> dict[str, Any]:
-        restarted = 0
-        for attempt in range(2):
-            while True:
-                req_id = next(self._ids)
-                wire = (json.dumps({**payload, "reqId": req_id}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-                proc = self._ensure_started()
-                assert proc.stdin is not None
-                waiter = _Pending()
-                with self._state_lock:
-                    if self._proc is proc:
-                        self._pending[req_id] = waiter
-                        break
-                restarted += 1
-                if restarted >= 4:
-                    raise bundle_cli.CliFailure(
-                        "prism-kicad system --serve restarted",
-                        exit_code=1,
-                        retryable=True,
-                    )
-            try:
-                with self._write_lock:
-                    if proc.stdin.closed:
-                        raise ValueError("I/O operation on closed file")
-                    proc.stdin.write(wire)
-                    proc.stdin.flush()
-            except (OSError, ValueError) as exc:
-                failure = bundle_cli.CliFailure(
-                    f"prism-kicad system --serve I/O error: {exc}",
-                    exit_code=6,
-                    retryable=True,
-                )
-                self._fail_proc(proc, failure)
-                if attempt == 0:
-                    continue
-                raise failure from exc
-            if not waiter.event.wait(timeout=self._timeout):
-                timed_out = self._timed_out()
-                self._fail_proc(proc, timed_out)
-                raise timed_out
-            if waiter.error is not None:
-                if attempt == 0:
-                    continue
-                raise waiter.error
-            assert waiter.reply is not None
-            return waiter.reply
-        raise bundle_cli.CliFailure("prism-kicad system --serve restarted", exit_code=1, retryable=True)
+        return self._send_many([payload])[0]
 
     def _send_many(self, payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not payloads:
             return []
-        if len(payloads) == 1:
-            return [self._send(payloads[0])]
         restarted = 0
         for attempt in range(2):
             while True:
@@ -378,7 +337,7 @@ class SystemWorker:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or not waiter.event.wait(timeout=remaining):
                     timed_out = self._timed_out()
-                    self._fail_proc(proc, timed_out)
+                    self._fail_proc(proc, timed_out, force=True)
                     raise timed_out
             first_error = next((w.error for w in waiters if w.error is not None), None)
             if first_error is not None:

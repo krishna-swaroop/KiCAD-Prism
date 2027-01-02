@@ -64,18 +64,28 @@ def topic(system_id: str) -> str:
     return f"system:{system_id}"
 
 
-#: ``document.design`` in SQL.
-_DESIGN = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in system_document.PRESENTATION) + """]) || COALESCE((
+def _occurrences_sql(col: str) -> str:
+    return (
+        f"CASE WHEN jsonb_typeof({col} -> 'occurrences') = 'array' THEN COALESCE(("
+        "SELECT jsonb_agg(CASE WHEN t.o ->> 'kind' = 'board' AND jsonb_typeof(t.o -> 'source') = 'object'"
+        " AND (t.o -> 'source') ? 'follow'"
+        " THEN jsonb_set(t.o, '{source}', (t.o -> 'source') - 'follow') ELSE t.o END ORDER BY t.ord)"
+        f" FROM jsonb_array_elements({col} -> 'occurrences') WITH ORDINALITY AS t(o, ord)), '[]'::jsonb)"
+        f" ELSE {col} -> 'occurrences' END"
+    )
+
+
+#: ``document.design`` in SQL, split into non-occurrence keys and ``follow``-stripped occurrences so neither
+#: ``s.document`` nor ``r.working`` has to be scanned twice or rebuilt with ``||`` for the comparison.
+_DESIGN_BODY = "((s.document - ARRAY[" + ", ".join(f"'{key}'" for key in (*system_document.PRESENTATION, "occurrences")) + """]) || COALESCE((
         SELECT jsonb_build_object('formboard', jsonb_object_agg(
                    l.key, CASE WHEN l.value ? 'lx' THEN jsonb_build_object('lx', l.value -> 'lx', 'ly', l.value -> 'ly')
                                ELSE jsonb_build_object('turn', l.value -> 'turn') END))
-        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb)
-    || CASE WHEN s.document ? 'occurrences' THEN jsonb_build_object('occurrences', COALESCE((
-        SELECT jsonb_agg(CASE WHEN t.o ->> 'kind' = 'board' AND (t.o -> 'source') ? 'follow'
-                              THEN jsonb_set(t.o, '{source}', (t.o -> 'source') - 'follow')
-                              ELSE t.o END ORDER BY t.ord)
-        FROM jsonb_array_elements(s.document -> 'occurrences') WITH ORDINALITY AS t(o, ord)), '[]'::jsonb))
-       ELSE '{}'::jsonb END)"""
+        FROM jsonb_each(s.document -> 'layout') l WHERE l.value ? 'lx' OR l.value ? 'turn' HAVING count(*) > 0), '{}'::jsonb))"""
+_UNEXPORTED = (
+    f"(r.number IS NULL OR {_DESIGN_BODY} IS DISTINCT FROM (r.working - 'occurrences')"
+    f" OR {_occurrences_sql('s.document')} IS DISTINCT FROM {_occurrences_sql('r.working')})"
+)
 _FROM = """
     FROM ws_systems s LEFT JOIN ws_folders f ON f.id = s.folder_id
     LEFT JOIN LATERAL (
@@ -85,7 +95,7 @@ _FROM = """
 """
 _SUMMARY = f"""
     s.id, s.name, s.folder_id, s.edit, s.created_by, s.created_at, s.updated_by, s.updated_at,
-    r.number, r.label, r.exported_at, (r.number IS NULL OR {_DESIGN} IS DISTINCT FROM r.working) AS unexported
+    r.number, r.label, r.exported_at, {_UNEXPORTED} AS unexported
 """
 _REVISION = "system_id, number, label, contains, exported_by, exported_at"
 

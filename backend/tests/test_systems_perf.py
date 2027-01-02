@@ -72,8 +72,8 @@ class SystemScalingTests(StoreCase):
             (system_scene, "board_bundle", lambda project, commit, *, requested_by: {
                 "status": "ready", "bundleUrl": f"/bundle/{project}", "detail": None,
             }),
-            (system_scene, "device_model", lambda component, revision, *, requested_by: {"status": "ready", "model": None}),
-            (system_scene, "mating_model", lambda mpn, *, requested_by: {"status": "ready", "model": None, "matrixMm": None}),
+            (system_scene, "device_models", lambda pairs, *, requested_by: {p: {"status": "ready", "model": None} for p in pairs}),
+            (system_scene, "mating_models", lambda mpns, *, requested_by: {m: {"status": "ready", "model": None, "matrixMm": None} for m in mpns}),
         ):
             patcher = patch.object(target, name, value)
             patcher.start()
@@ -191,15 +191,17 @@ class SystemScalingTests(StoreCase):
         self.assertEqual(counts_40, counts_5, f"query count grew with packages: 5={counts_5} 40={counts_40}")
 
     def test_tall_parts_missing_model_is_cached_and_pending_marks_view_pending(self) -> None:
+        from app.systems.engine import NO_PARTS_MODEL
+
         calls = 0
         pending = True
 
-        def read_parts(project: str, commit: str) -> Path | None:
+        def read_parts(project: str, commit: str):
             nonlocal calls
             calls += 1
             if pending:
                 raise DesignDataPending(["viewer/models/components.glb"])
-            return None
+            return NO_PARTS_MODEL
 
         self.engine = Engine(
             read_board_paths=self._board,
@@ -259,6 +261,97 @@ class SystemScalingTests(StoreCase):
         read2 = self.store.read("admin", system["id"], engine=self.engine)
         self.assertFalse(read2["unexportedChanges"])
         self.assertEqual(self.export(system)["created"], False)
+
+    def test_old_revision_with_follow_in_working_does_not_show_unexported(self) -> None:
+        from psycopg.types.json import Jsonb
+
+        system = self.make(ops=[board("u1", "board_00")])
+        with self.schema.connection() as conn:
+            conn.execute(
+                "UPDATE ws_systems SET document = jsonb_set(document, '{occurrences,0,source,follow}', 'false'::jsonb) WHERE id = %s",
+                (system["id"],),
+            )
+            doc = dict(conn.execute("SELECT document FROM ws_systems WHERE id = %s", (system["id"],)).fetchone()["document"])
+            # Simulate a pre-PR revision whose stored working JSONB still contains source.follow.
+            old_working = {k: v for k, v in doc.items() if k not in ("layout", "retiredIds", "harnessNumbers", "dismissedSuggestions", "dismissedSubportSuggestions")}
+            real_view = self.engine.view(doc, role="admin")
+            conn.execute(
+                "INSERT INTO ws_system_revisions (system_id, number, label, working, document, view, contains, exported_by)"
+                " VALUES (%s, 1, 'old', %s, %s, %s, ARRAY[]::text[], 'a')",
+                (system["id"], Jsonb(old_working), Jsonb(doc), Jsonb(real_view)),
+            )
+            conn.commit()
+        read = self.store.read("admin", system["id"], engine=self.engine)
+        self.assertFalse(read["unexportedChanges"])
+        listed = next(s for s in self.store.list("admin") if s["id"] == system["id"])
+        self.assertFalse(listed["unexportedChanges"])
+        again = self.export(system)
+        self.assertEqual((again["number"], again["created"]), (1, False))
+
+    def test_tall_parts_caches_only_final_missing_models_not_unavailable(self) -> None:
+        from app.systems import engine as system_engine
+
+        # 1) Plain None (non-final/unavailable) is NOT cached: a subsequent DesignDataPending returns None (unsettled).
+        state = {"mode": "none"}
+
+        def read_parts(_project: str, _commit: str) -> Path | None:
+            if state["mode"] == "pending":
+                raise DesignDataPending(["viewer/models/components.glb"])
+            return None
+
+        eng = Engine(read_board_paths=self._board, read_parts_model=read_parts, connect=self._counting_connect,
+                     worker=self.worker, read_catalog=self._catalog)
+        self.assertEqual(eng.tall_parts("board_00", COMMIT_A), [])
+        state["mode"] = "pending"
+        self.assertIsNone(eng.tall_parts("board_00", COMMIT_A))
+
+        # 2) load_parts_model returns final sentinel only for absent/not-applicable/skipped, not unavailable/failed.
+        for label, opened, expect_cached in (
+            ("absent", SimpleNamespace(absent=True, failure=None), True),
+            ("not-applicable", SimpleNamespace(absent=False, failure=None, readiness=lambda p: {p[0]: SimpleNamespace(state="not-applicable")}), True),
+            ("skipped", SimpleNamespace(absent=False, failure=None, readiness=lambda p: {p[0]: SimpleNamespace(state="skipped")}), True),
+            ("unavailable", SimpleNamespace(absent=False, failure=None, readiness=lambda p: {p[0]: SimpleNamespace(state="unavailable")}), False),
+            ("failed", SimpleNamespace(absent=False, failure="boom", readiness=lambda p: {p[0]: SimpleNamespace(state="failed")}), False),
+        ):
+            with self.subTest(label=label), patch("app.services.design_bundle.reader.open_revision", lambda *_a, opened=opened, **_kw: opened):
+                calls = 0
+
+                def reader(p: str, c: str):
+                    nonlocal calls
+                    calls += 1
+                    return system_engine.load_parts_model(p, c)
+
+                e2 = Engine(read_board_paths=self._board, read_parts_model=reader, connect=self._counting_connect,
+                            worker=self.worker, read_catalog=self._catalog)
+                self.assertEqual(e2.tall_parts("board_00", COMMIT_A), [])
+                self.assertEqual(e2.tall_parts("board_00", COMMIT_A), [])
+                self.assertEqual(calls, 1 if expect_cached else 2, label)
+
+    def test_tall_parts_batch_crash_retries_board_by_board_and_leaves_retryable_unsettled(self) -> None:
+        good_model = self.root / "good.glb"
+        poison_model = self.root / "poison.glb"
+        good_model.write_bytes(b"good")
+        poison_model.write_bytes(b"poison")
+
+        class CrashingTallWorker:
+            def tall_parts_many(self, models: dict[str, Path]):
+                raise bundle_cli.CliFailure("worker crashed on poison", exit_code=1, retryable=True)
+
+            def tall_parts(self, path: Path):
+                if path == poison_model:
+                    raise bundle_cli.CliFailure("worker crashed on poison", exit_code=1, retryable=True)
+                return [{"name": "U1", "boundsMm": {"minMm": [0, 0, 1], "maxMm": [10, 10, 20]}}]
+
+        def read_parts(project: str, _commit: str) -> Path:
+            return good_model if project == "board_00" else poison_model
+
+        eng = Engine(read_board_paths=self._board, read_parts_model=read_parts, connect=self._counting_connect,
+                     worker=CrashingTallWorker(), read_catalog=self._catalog)  # type: ignore[arg-type]
+        found = eng.tall_parts_many([("board_00", COMMIT_A), ("board_01", COMMIT_A)])
+        self.assertEqual(len(found[("board_00", COMMIT_A)]), 1)  # type: ignore[arg-type]
+        # Retryable failure on poison board is unsettled (None) and not cached.
+        self.assertIsNone(found[("board_01", COMMIT_A)])
+        self.assertNotIn(("board_01", COMMIT_A), eng._tall_kept)
 
     def test_working_copy_bom_reuses_view_cache(self) -> None:
         system = self.make(ops=[board("u1", "board_00")])
@@ -456,6 +549,55 @@ class SystemWorkerUnitTests(unittest.TestCase):
                             ensure_ascii=False, separators=(",", ":"))[:-1].encode("utf-8")
         spliced = json.loads((prefix + b"," + body[1:]).decode("utf-8"))
         self.assertEqual(spliced, {"systemId": "sys_1", "etag": 'W/"system:sys_1:1"', **parsed})
+
+    def test_timeout_kills_stuck_worker_without_deadlocking_on_write_lock(self) -> None:
+        import subprocess
+        import sys
+        import threading
+        import time
+
+        # Spawn a real child that never reads stdin (simulating a wedged engine).
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(lambda: (proc.kill(), proc.wait(timeout=2.0)) if proc.poll() is None else None)
+        worker = SystemWorker(locate=lambda: sys.executable, timeout=0.3)
+        worker._proc = proc
+        worker._binary_sig = (sys.executable, 0)
+        worker._binary_checked_at = time.monotonic()
+
+        # Keep _ensure_started returning our stuck proc on attempt 0, then fail cleanly on attempt 1.
+        calls = {"n": 0}
+
+        def ensure():
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                return proc
+            raise bundle_cli.CliFailure("stopped", exit_code=1, retryable=True)
+
+        errors_seen: list[BaseException] = []
+
+        def run_call(payload: dict) -> None:
+            try:
+                worker._send(payload)
+            except BaseException as exc:  # noqa: BLE001
+                errors_seen.append(exc)
+
+        with patch.object(worker, "_ensure_started", ensure):
+            # 3 MB payload overflows the OS pipe buffer and blocks inside proc.stdin.write under _write_lock.
+            t_big = threading.Thread(target=run_call, args=({"kind": "big", "pad": "x" * (3 * 1024 * 1024)},))
+            t_small = threading.Thread(target=run_call, args=({"kind": "small"},))
+            t_small.start()
+            time.sleep(0.05)
+            t_big.start()
+            t_small.join(timeout=3.0)
+            t_big.join(timeout=3.0)
+        self.assertFalse(t_small.is_alive(), "small request deadlocked in _terminate waiting on _write_lock")
+        self.assertFalse(t_big.is_alive(), "big writer remained blocked after timeout")
+        self.assertEqual(len(errors_seen), 2)
+        for exc in errors_seen:
+            self.assertIsInstance(exc, bundle_cli.CliFailure)
 
 
 class BatchedCatalogModelsUnitTests(unittest.TestCase):
