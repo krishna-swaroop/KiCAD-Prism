@@ -25,6 +25,8 @@ export function WarningRow({ warning, onOpen }: {
         setNote("");
         setOpen(false);
     };
+    const confirmable = warning.confirmable !== false;
+    const hasActions = canEdit && (Boolean(warning.fix) || confirmable);
     return (
         <li className="space-y-1.5">
             <div className="flex items-start gap-2">
@@ -37,36 +39,38 @@ export function WarningRow({ warning, onOpen }: {
                     <span className="min-w-0 flex-1">{warning.message}</span>
                 )}
             </div>
-            {canEdit && (
+            {hasActions && (
                 <div className="flex flex-wrap items-center gap-1.5 pl-5">
                     {warning.fix && (
                         <Button variant="outline" size="xs" onClick={() => onSetup((setup) => withWarningFix(setup, warning))}>
                             {warning.fix.label}
                         </Button>
                     )}
-                    <Popover open={open} onOpenChange={setOpen}>
-                        <PopoverTrigger asChild>
-                            <Button variant="ghost" size="xs">
-                                <Check className="size-3" aria-hidden /> Confirm
-                            </Button>
-                        </PopoverTrigger>
-                        <PopoverContent align="start" className="w-72 p-3">
-                            <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); confirm(); }}>
-                                <Input
-                                    autoFocus
-                                    className="h-7 text-xs"
-                                    aria-label="Note"
-                                    placeholder="Why this is right"
-                                    value={note}
-                                    onChange={(event) => setNote(event.target.value)}
-                                />
-                                <div className="flex justify-end gap-1.5">
-                                    <Button type="button" variant="ghost" size="xs" onClick={() => setOpen(false)}>Cancel</Button>
-                                    <Button type="submit" size="xs" disabled={!note.trim()}>Confirm</Button>
-                                </div>
-                            </form>
-                        </PopoverContent>
-                    </Popover>
+                    {confirmable && (
+                        <Popover open={open} onOpenChange={setOpen}>
+                            <PopoverTrigger asChild>
+                                <Button variant="ghost" size="xs">
+                                    <Check className="size-3" aria-hidden /> Confirm
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" className="w-72 p-3">
+                                <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); confirm(); }}>
+                                    <Input
+                                        autoFocus
+                                        className="h-7 text-xs"
+                                        aria-label="Note"
+                                        placeholder="Why this is right"
+                                        value={note}
+                                        onChange={(event) => setNote(event.target.value)}
+                                    />
+                                    <div className="flex justify-end gap-1.5">
+                                        <Button type="button" variant="ghost" size="xs" onClick={() => setOpen(false)}>Cancel</Button>
+                                        <Button type="submit" size="xs" disabled={!note.trim()}>Confirm</Button>
+                                    </div>
+                                </form>
+                            </PopoverContent>
+                        </Popover>
+                    )}
                 </div>
             )}
         </li>

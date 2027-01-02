@@ -39878,6 +39878,13 @@
             },
             "title": "Unconfirmed",
             "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SetupWarning"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -39891,6 +39898,67 @@
           "unconfirmed"
         ],
         "title": "SetupReadiness",
+        "type": "object"
+      },
+      "SetupWarning": {
+        "additionalProperties": false,
+        "description": "Something in the setup that looks wrong before a run.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "confirm_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Key"
+          },
+          "confirmable": {
+            "default": true,
+            "title": "Confirmable",
+            "type": "boolean"
+          },
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WarningFix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "node": {
+            "title": "Node",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "code",
+          "node",
+          "fact_key",
+          "message"
+        ],
+        "title": "SetupWarning",
         "type": "object"
       },
       "SheetPdf": {
@@ -48644,6 +48712,13 @@
           "setup_id": {
             "title": "Setup Id",
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
@@ -50656,6 +50731,40 @@
           "state"
         ],
         "title": "WaiverProposed",
+        "type": "object"
+      },
+      "WarningFix": {
+        "additionalProperties": false,
+        "description": "A concrete fact edit offered by a warning; never applied without user action.",
+        "properties": {
+          "fact_key": {
+            "title": "Fact Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "default": "user",
+            "enum": [
+              "user",
+              "project",
+              "assumed"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "label",
+          "fact_key",
+          "value"
+        ],
+        "title": "WarningFix",
         "type": "object"
       },
       "WatchRequest": {

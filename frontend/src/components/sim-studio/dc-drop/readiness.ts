@@ -57,10 +57,17 @@ export function withWarningFix(setup: SimSetup, warning: SetupWarning): SimSetup
 
 /** The setup with a warning confirmed once as right, with the user's note. */
 export function withWarningConfirmed(setup: SimSetup, warning: SetupWarning, note: string): SimSetup {
+    if (warning.confirmable === false) return setup;
     const trimmed = note.trim();
     if (!trimmed) return setup;
     const next = structuredClone(setup);
-    putProvenance(next, `confirmed/${warning.key}`, { source: "user", note: trimmed });
+    const base = `confirmed/${warning.key}`;
+    if (next.provenance) {
+        for (const key of Object.keys(next.provenance)) {
+            if (key === base || key.startsWith(`${base}@`)) delete next.provenance[key];
+        }
+    }
+    putProvenance(next, warning.confirm_key ?? base, { source: "user", note: trimmed });
     return next;
 }
 

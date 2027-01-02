@@ -8,6 +8,8 @@ note under ``provenance["confirmed/<key>"]`` stays quiet.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections import defaultdict
 from typing import Any, Literal, Mapping, Optional
@@ -23,12 +25,14 @@ from app.sim_studio.rail_links import joins
 from app.sim_studio.supply_currents import best_efficiency
 
 CONFIRM_PREFIX = "confirmed/"
+#: Warning codes that reflect a hard engine refusal and cannot be confirmed away.
+NON_CONFIRMABLE_CODES = frozenset({"disconnected-copper"})
 
 #: Net names like VIN_LDO_1V8 or F_VIN_12V name the downstream regulator, not the net's own voltage.
 _REGULATOR_INPUT_NET = re.compile(r"(?:^|[_\-/])(?:F_)?V?IN[_\-]", re.IGNORECASE)
-#: Net names that explicitly denote a motor / power-stage / PoE supply.
+#: Net names that explicitly denote a motor / power-stage supply (excludes MOTHERBOARD, MOTION, POE).
 _MOTOR_NET = re.compile(
-    r"(?:^|[_\-/])(?:V?MOT\w*|MOTOR\w*|VM_?\d*|VMOTOR\w*|VDRIVE\w*|V_?MOTOR\w*|V_?DRV\w*|POE\w*)(?:[_\-/]|$)",
+    r"(?:^|[_\-/])(?:V_?MOT(?:OR)?\d*|MOTOR\d*|VM_?\d*|V_?DRIVE\d*|V_?DRV\d*)(?:[_\-/]|$)",
     re.IGNORECASE,
 )
 _MOTOR_PART = re.compile(
@@ -57,7 +61,7 @@ class WarningFix(Strict):
 class SetupWarning(Strict):
     """Something in the setup that looks wrong before a run."""
 
-    #: Stable identifier, e.g. ``linear-step-up/u4``; confirmed at ``provenance["confirmed/<key>"]``.
+    #: Stable identifier, e.g. ``linear-step-up/u4``.
     key: str
     code: str
     #: Canvas element: ``rail:3v3``, ``load:u7``, ``converter:u3``, ``source:j1`` or ``board``.
@@ -67,12 +71,24 @@ class SetupWarning(Strict):
     #: One sentence naming the part or rail, what looks wrong, and why.
     message: str
     fix: Optional[WarningFix] = None
+    #: Whether confirming this warning with a note silences it (false for hard engine errors).
+    confirmable: bool = True
+    #: Exact provenance key tying a confirmation to the current values (``confirmed/<key>@<digest>``).
+    confirm_key: Optional[str] = None
 
 
-def is_confirmed(setup: SimSetup, warning_key: str) -> bool:
-    """Whether ``warning_key`` has been confirmed with a non-empty note."""
+def _confirm_key(key: str, *values: Any) -> str:
+    payload = json.dumps(values, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:8]
+    return f"{CONFIRM_PREFIX}{key}@{digest}"
 
-    entry = (setup.provenance or {}).get(f"{CONFIRM_PREFIX}{warning_key}")
+
+def is_confirmed(setup: SimSetup, warning: SetupWarning) -> bool:
+    """Whether ``warning`` is confirmable and confirmed with a note for its current values."""
+
+    if not warning.confirmable or not warning.confirm_key:
+        return False
+    entry = (setup.provenance or {}).get(warning.confirm_key)
     return bool(entry and (entry.note or "").strip())
 
 
@@ -126,14 +142,19 @@ def _check_linear_step_up(setup: SimSetup) -> list[SetupWarning]:
             continue
         if out_rail.voltage_v > in_rail.voltage_v * (1 + 1e-6):
             part = _part_name(converter.component, converter.id)
+            key = f"linear-step-up/{converter.id}"
             out.append(SetupWarning(
-                key=f"linear-step-up/{converter.id}",
+                key=key,
                 code="linear-step-up",
                 node=f"converter:{converter.id}",
                 fact_key=f"converters/{converter.id}/kind",
                 message=(
                     f"{part} is linear, so its {_leaf(out_rail.net)} output ({out_rail.voltage_v:g} V) "
                     f"cannot be above its {_leaf(in_rail.net)} input ({in_rail.voltage_v:g} V)."
+                ),
+                confirm_key=_confirm_key(
+                    key, converter.kind, converter.input_rail, in_rail.net, round(in_rail.voltage_v, 6),
+                    out_rail.id, out_rail.net, round(out_rail.voltage_v, 6),
                 ),
             ))
     return out
@@ -185,8 +206,9 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
             if not convs and watts > 0 and _is_connector(part, board.parts.get(part, {})):
                 connector_warned.add(ref)
                 fact_key = f"part_facts/{ref}/dissipation_w"
+                key = f"connector-heat/{part}"
                 out.append(SetupWarning(
-                    key=f"connector-heat/{part}",
+                    key=key,
                     code="connector-heat",
                     node=node,
                     fact_key=fact_key,
@@ -195,6 +217,7 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
                         f"until its Heat is set to 0 W."
                     ),
                     fix=WarningFix(label="Set heat to 0 W", fact_key=fact_key, value=0.0, source="user"),
+                    confirm_key=_confirm_key(key, part, round(watts, 6)),
                 ))
         if watts > 0:
             board_heat[ref] = (watts, node)
@@ -227,12 +250,14 @@ def _check_heat(setup: SimSetup, board: BoardFacts) -> list[SetupWarning]:
                     f"{part} gives off {watts:.3g} W with no heatsink; "
                     "check its current or set Heat if power leaves the board."
                 )
+            key = f"outlier-heat/{part}"
             out.append(SetupWarning(
-                key=f"outlier-heat/{part}",
+                key=key,
                 code="outlier-heat",
                 node=node,
                 fact_key=f"part_facts/{ref}/dissipation_w",
                 message=msg,
+                confirm_key=_confirm_key(key, part, round(watts, 4)),
             ))
     return out
 
@@ -254,12 +279,14 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
             and not _REGULATOR_INPUT_NET.search(leaf)
             and abs(named_v - rail.voltage_v) / max(named_v, rail.voltage_v) > 0.15
         ):
+            key = f"rail-voltage-net/{rail.id}"
             out.append(SetupWarning(
-                key=f"rail-voltage-net/{rail.id}",
+                key=key,
                 code="rail-voltage-net",
                 node=f"rail:{rail.id}",
                 fact_key=fact_key,
                 message=f"{leaf} is set to {rail.voltage_v:g} V, while its net name states {named_v:g} V.",
+                confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), round(named_v, 6)),
             ))
 
         # 5b: part voltage rating below rail nominal voltage.
@@ -269,18 +296,20 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
             part = _part_name(ref, ref)
             nets = pi_validation.part_nets(board, part)
             if net in nets and (nets & grounds):
+                key = f"rail-voltage-rating/{rail.id}/{part}"
                 out.append(SetupWarning(
-                    key=f"rail-voltage-rating/{rail.id}/{part}",
+                    key=key,
                     code="rail-voltage-rating",
                     node=f"rail:{rail.id}",
                     fact_key=fact_key,
                     message=f"{leaf} is set to {rail.voltage_v:g} V, above {part}'s {pf.max_voltage_v:g} V rating.",
+                    confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), part, round(pf.max_voltage_v, 6)),
                 ))
 
         # 5c: motor/power-stage supply at a logic voltage (<= 3.6 V).
         if rail.voltage_v <= 3.6:
             why: str | None = None
-            if _MOTOR_NET.search(leaf):
+            if named_v is None and _MOTOR_NET.search(leaf):
                 why = f"net {leaf}"
             else:
                 for load in setup.loads:
@@ -299,12 +328,14 @@ def _check_rail_voltages(setup: SimSetup, board: BoardFacts) -> list[SetupWarnin
                         why = f"{part} ({info.get('value') or 'motor driver'})"
                         break
             if why is not None:
+                key = f"rail-voltage-motor/{rail.id}"
                 out.append(SetupWarning(
-                    key=f"rail-voltage-motor/{rail.id}",
+                    key=key,
                     code="rail-voltage-motor",
                     node=f"rail:{rail.id}",
                     fact_key=fact_key,
                     message=f"{leaf} is set to {rail.voltage_v:g} V, which looks too low for a motor supply ({why}).",
+                    confirm_key=_confirm_key(key, net, round(rail.voltage_v, 6), why),
                 ))
     return out
 
@@ -352,12 +383,14 @@ def _check_different_ground(setup: SimSetup, board: BoardFacts) -> list[SetupWar
         part = _part_name(component, ident)
         net_leaf = _leaf(rails[rail_id].net)
         other_text = ", ".join(name.rsplit("/", 1)[-1] for name in other)
+        key = f"different-ground/{kind}:{ident}"
         out.append(SetupWarning(
-            key=f"different-ground/{kind}:{ident}",
+            key=key,
             code="different-ground",
             node=f"{kind}:{ident}",
             fact_key=f"terminals/{terminal_id}/reference",
             message=f"{part} on {net_leaf} returns on {other_text}, not on the rail's reference {expected.rsplit('/', 1)[-1]}.",
+            confirm_key=_confirm_key(key, rail_id, rails[rail_id].net, expected, other),
         ))
     return out
 
@@ -365,18 +398,19 @@ def _check_different_ground(setup: SimSetup, board: BoardFacts) -> list[SetupWar
 def _check_copper(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | None) -> list[SetupWarning]:
     if not copper:
         return []
-    out: list[SetupWarning] = []
-    for item in copper_connectivity.disconnected(setup, board, copper, skip_return_mismatch=True):
-        part = _part_name(item.component, item.id)
-        net_leaf = item.net.rsplit("/", 1)[-1]
-        out.append(SetupWarning(
-            key=f"disconnected-copper/{item.kind}:{item.id}/{item.side}",
+    found = copper_connectivity.disconnected(setup, board, copper, skip_return_mismatch=True)
+    return [
+        SetupWarning(
+            key=group.key,
             code="disconnected-copper",
-            node=f"{item.kind}:{item.id}",
-            fact_key=f"terminals/{item.terminal_id}/reference",
-            message=f"{part}'s {item.side} pad on {net_leaf} is not joined by copper to any source.",
-        ))
-    return out
+            node=group.node,
+            fact_key=group.fact_key,
+            message=group.message,
+            confirmable=False,
+            confirm_key=None,
+        )
+        for group in copper_connectivity.group_disconnected(setup, found)
+    ]
 
 
 def check(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | None = None) -> list[SetupWarning]:
@@ -389,4 +423,4 @@ def check(setup: SimSetup, board: BoardFacts, copper: Mapping[str, NetCopper] | 
         *_check_rail_voltages(setup, board),
         *_check_heat(setup, board),
     ]
-    return [item for item in found if not is_confirmed(setup, item.key)]
+    return [item for item in found if not is_confirmed(setup, item)]

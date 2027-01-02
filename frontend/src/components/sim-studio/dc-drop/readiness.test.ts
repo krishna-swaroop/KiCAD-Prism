@@ -97,6 +97,7 @@ describe("the missing list", () => {
             key: "connector-heat/J2", code: "connector-heat", node: "load:u2-3v3",
             fact_key: "part_facts/main:J2/dissipation_w", message: "J2 is a connector.",
             fix: { label: "Set heat to 0 W", fact_key: "part_facts/main:J2/dissipation_w", value: 0, source: "user" },
+            confirmable: true, confirm_key: "confirmed/connector-heat/J2@1111aaaa",
         };
         const withWarn = { ...report([]), warnings: [warning] } as unknown as SetupReadiness;
         expect(gapsByNode(withWarn).get("load:u2-3v3")).toBe(1);
@@ -106,9 +107,21 @@ describe("the missing list", () => {
         expect(fixed.part_facts?.["main:J2"]?.dissipation_w).toBe(0);
         expect(fixed.provenance?.["part_facts/main:J2/dissipation_w"]).toEqual({ source: "user" });
 
-        // Blank note does nothing; non-empty note records confirmation.
+        // Blank note does nothing; non-empty note records confirmation under confirm_key and prunes stale digests.
         expect(withWarningConfirmed(setup, warning, "   ")).toBe(setup);
         const confirmed = withWarningConfirmed(setup, warning, "  On-board heater plug  ");
-        expect(confirmed.provenance?.["confirmed/connector-heat/J2"]).toEqual({ source: "user", note: "On-board heater plug" });
+        expect(confirmed.provenance?.["confirmed/connector-heat/J2@1111aaaa"]).toEqual({ source: "user", note: "On-board heater plug" });
+
+        const updatedWarning: SetupWarning = { ...warning, confirm_key: "confirmed/connector-heat/J2@2222bbbb" };
+        const reconfirmed = withWarningConfirmed(confirmed, updatedWarning, "Updated rating");
+        expect(reconfirmed.provenance?.["confirmed/connector-heat/J2@1111aaaa"]).toBeUndefined();
+        expect(reconfirmed.provenance?.["confirmed/connector-heat/J2@2222bbbb"]).toEqual({ source: "user", note: "Updated rating" });
+
+        // Non-confirmable warning is a no-op.
+        const copper: SetupWarning = {
+            key: "disconnected-copper/load:u2-3v3/supply", code: "disconnected-copper", node: "load:u2-3v3",
+            fact_key: "terminals/t/reference", message: "Disconnected.", confirmable: false, confirm_key: null,
+        };
+        expect(withWarningConfirmed(setup, copper, "ignore")).toBe(setup);
     });
 });

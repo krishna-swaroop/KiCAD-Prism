@@ -261,14 +261,21 @@ def preflight(
             _power_tree(setup, analysis.id, analysis.rails, f"/analyses/{position}", issues)
     if dc:
         dc_pos = next(pos for pos, analysis in enumerate(setup.analyses) if isinstance(analysis, DcDropAnalysis))
+        expected = copper_connectivity.nets_to_check(setup, facts)
         if copper:
-            for item in copper_connectivity.disconnected(setup, facts, copper):
-                part = split_ref(item.component)[1] if ":" in item.component else item.component
-                issues.error(
-                    "disconnected-copper",
-                    f"/analyses/{dc_pos}/rails",
-                    f"{part}'s {item.side} pad on {item.net.rsplit('/', 1)[-1]} is not joined by copper to any source.",
-                    item.component,
+            found = copper_connectivity.disconnected(setup, facts, copper)
+            for group in copper_connectivity.group_disconnected(setup, found):
+                issues.error("disconnected-copper", f"/analyses/{dc_pos}/rails", group.message, *group.refs)
+            unchecked = sorted(expected - set(copper))
+            if unchecked:
+                shown = ", ".join(net.rsplit("/", 1)[-1] for net in unchecked[:4])
+                if len(unchecked) > 4:
+                    shown += f" and {len(unchecked) - 4} more"
+                issues.warning(
+                    "connectivity-not-checked",
+                    "/analyses",
+                    f"Copper connectivity was not checked on {shown}; "
+                    "the engine checks those nets when it meshes the board.",
                 )
         else:
             issues.warning("connectivity-not-checked", "/analyses",

@@ -7058,6 +7058,19 @@ class SetupReadiness(TypedDict, total=False):
     revision: int
     setup_id: str
     unconfirmed: list[str]
+    warnings: list[SetupWarning]
+
+
+class SetupWarning(TypedDict, total=False):
+    """Something in the setup that looks wrong before a run."""
+    code: str
+    confirm_key: str | None
+    confirmable: bool
+    fact_key: str
+    fix: WarningFix | None
+    key: str
+    message: str
+    node: str
 
 
 class SheetPdf(TypedDict, total=True):
@@ -8463,6 +8476,7 @@ class TreeUpdate(TypedDict, total=False):
     refused: dict[str, str]
     revision: int
     setup_id: str
+    warnings: list[str]
 
 
 class UnmatchedChanged(TypedDict, total=True):
@@ -8808,6 +8822,14 @@ class Wait(TypedDict, total=True):
 class WaiverProposed(TypedDict, total=True):
     id: str
     state: str
+
+
+class WarningFix(TypedDict, total=False):
+    """A concrete fact edit offered by a warning; never applied without user action."""
+    fact_key: str
+    label: str
+    source: str
+    value: Any
 
 
 class WatchRequest(TypedDict, total=False):

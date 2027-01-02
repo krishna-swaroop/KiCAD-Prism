@@ -457,7 +457,7 @@ export interface WarningFix {
 }
 
 export interface SetupWarning {
-    /** Stable identifier; confirmed under `provenance["confirmed/<key>"]`. */
+    /** Stable identifier. */
     key: string;
     code: string;
     /** Canvas element (`rail:3v3`, `load:u7`, `converter:u3`, `source:j1`) or `board`. */
@@ -466,6 +466,10 @@ export interface SetupWarning {
     fact_key: string;
     message: string;
     fix?: WarningFix | null;
+    /** Whether confirming this warning with a note silences it (false for hard engine errors). */
+    confirmable?: boolean;
+    /** Exact provenance key tying confirmation to current values (`confirmed/<key>@<digest>`). */
+    confirm_key?: string | null;
 }
 
 export interface SetupReadiness {

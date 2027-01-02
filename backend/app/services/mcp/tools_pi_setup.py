@@ -401,7 +401,11 @@ def _readiness(arguments: dict[str, Any], report: dict[str, Any]) -> Output:
     if warns := report.get("warnings") or []:
         out.table(
             "warnings", ["confirm", "edit", "what"],
-            [[f"confirmed/{unboarded(item['key'])}", unboarded(item["fact_key"]), unboarded(item["message"])] for item in warns],
+            [[
+                unboarded(item["confirm_key"]) if item.get("confirmable", True) and item.get("confirm_key") else None,
+                unboarded(item["fact_key"]),
+                unboarded(item["message"]),
+            ] for item in warns],
         )
     _missing(out, counts)
     if alike:

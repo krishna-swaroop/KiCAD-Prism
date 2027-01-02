@@ -27,6 +27,18 @@ const warning: SetupWarning = {
     fact_key: "part_facts/main:J2/dissipation_w",
     message: "J2 is a connector drawing 125 W, which thermal treats as heat on the board until its Heat is set to 0 W.",
     fix: { label: "Set heat to 0 W", fact_key: "part_facts/main:J2/dissipation_w", value: 0, source: "user" },
+    confirmable: true,
+    confirm_key: "confirmed/connector-heat/J2@deadbeef",
+};
+
+const copperWarning: SetupWarning = {
+    key: "disconnected-copper/load:j2-5v/supply",
+    code: "disconnected-copper",
+    node: "load:j2-5v",
+    fact_key: "terminals/j2-t/reference",
+    message: "J2's supply pad on +5V is not joined by copper to any source.",
+    confirmable: false,
+    confirm_key: null,
 };
 
 const report: SetupReadiness = {
@@ -68,8 +80,17 @@ describe("setup warnings UI", () => {
         fireEvent.change(input, { target: { value: "Heater plug" } });
         expect((submit as HTMLButtonElement).disabled).toBe(false);
         fireEvent.click(submit);
-        expect(updates[1].provenance?.["confirmed/connector-heat/J2"]).toEqual({ source: "user", note: "Heater plug" });
+        expect(updates[1].provenance?.["confirmed/connector-heat/J2@deadbeef"]).toEqual({ source: "user", note: "Heater plug" });
         unmount();
+
+        // Non-confirmable warning (e.g. disconnected-copper) never offers Confirm even for editors.
+        const copperReport: SetupReadiness = { ...report, warnings: [copperWarning] };
+        const { unmount: unmountCopper } = render(wrap(true, onSetup)(
+            <MissingPanel report={copperReport} error={null} stale={false} onRetry={vi.fn()} onOpen={vi.fn()} onAccept={vi.fn()} onIssue={vi.fn()} onWarning={onWarning} />,
+        ));
+        expect(screen.getByText(copperWarning.message)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+        unmountCopper();
 
         // Viewer sees the warning but no fix or confirm controls.
         render(wrap(false)(

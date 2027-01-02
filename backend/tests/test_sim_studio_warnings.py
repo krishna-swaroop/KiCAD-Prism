@@ -162,6 +162,8 @@ class CopperConnectivityTest(unittest.TestCase):
         disc = {item.key: item for item in report.warnings if item.code == "disconnected-copper"}
         self.assertIn("disconnected-copper/load:u1/supply", disc)
         self.assertIn("disconnected-copper/load:j2/return", disc)
+        self.assertFalse(disc["disconnected-copper/load:u1/supply"].confirmable)
+        self.assertIsNone(disc["disconnected-copper/load:u1/supply"].confirm_key)
         self.assertIn("U1", disc["disconnected-copper/load:u1/supply"].message)
         self.assertIn("supply", disc["disconnected-copper/load:u1/supply"].message)
 
@@ -175,6 +177,126 @@ class CopperConnectivityTest(unittest.TestCase):
         copper = {"+3V3": NetCopper(islands=(frozenset({"U5.2", "U1.1", "J2.1"}),)), "GND": NetCopper()}
         report = _read(doc, facts, copper=copper)
         self.assertEqual([item for item in report.warnings if item.code == "disconnected-copper"], [])
+
+    def test_partial_copper_still_reports_connectivity_not_checked(self) -> None:
+        facts = small_board()
+        doc = small_setup()
+        # Only +3V3 answered; +12V and GND are missing.
+        copper = {"+3V3": NetCopper(islands=(frozenset({"U1.1"}),))}
+        issues = validation.preflight(SimSetup.model_validate(doc), facts, copper=copper)
+        self.assertEqual(len([item for item in issues if item.code == "disconnected-copper" and item.severity == "error"]), 1)
+        unchecked = [item for item in issues if item.code == "connectivity-not-checked"]
+        self.assertEqual(len(unchecked), 1)
+        self.assertIn("+12V", unchecked[0].message)
+        self.assertIn("GND", unchecked[0].message)
+
+    def test_disconnected_copper_cannot_be_confirmed_or_hidden(self) -> None:
+        facts = small_board()
+        doc = small_setup()
+        copper = {"+3V3": NetCopper(islands=(frozenset({"U1.1"}),)), "GND": NetCopper(), "+12V": NetCopper()}
+        report = _read(doc, facts, copper=copper)
+        self.assertEqual(len(report.warnings), 1)
+        self.assertFalse(report.warnings[0].confirmable)
+
+        # fact_edit (used by REST /facts and MCP pi_set_facts) refuses confirming disconnected-copper,
+        # even when readiness did not carry copper.
+        for key in (
+            "confirmed/disconnected-copper/load:u1/supply",
+            "confirmed/disconnected-copper/net/+3V3/supply",
+            "confirmed/disconnected-copper/board",
+        ):
+            with self.assertRaisesRegex(FactError, "cannot be confirmed"):
+                fact_edit.apply(doc, [FactEntry(key=key, value=True, source="user", note="ignore")], _read(doc, facts), facts)
+
+        # Even if written directly into provenance, the warning stays visible so it matches preflight.
+        forced = copy.deepcopy(doc)
+        forced["provenance"] = {"confirmed/disconnected-copper/load:u1/supply": {"source": "user", "note": "forced"}}
+        after = _read(forced, facts, copper=copper)
+        self.assertEqual([item.key for item in after.warnings], ["disconnected-copper/load:u1/supply"])
+
+        # MCP pi_readiness does not print a confirm key for disconnected-copper.
+        rendered = tools_pi_setup._readiness({}, report.model_dump(mode="json")).render()
+        self.assertIn("not joined by copper", rendered)
+        self.assertNotIn("confirmed/", rendered)
+
+    def test_many_disconnected_loads_group_by_net_side_or_board(self) -> None:
+        parts: dict[str, dict[str, Any]] = {"J1": {}}
+        pads: list[tuple[str, str, str, str, str]] = [
+            ("J1", "1", "+3V3", "1", "power_out"),
+            ("J1", "2", "+5V", "2", "power_out"),
+            ("J1", "3", "GND", "3", "power_in"),
+        ]
+        terminals: list[dict[str, Any]] = [
+            {"id": "j1-3v3", "positive": ["main:J1.1"], "reference": ["main:J1.3"]},
+            {"id": "j1-5v", "positive": ["main:J1.2"], "reference": ["main:J1.3"]},
+        ]
+        loads: list[dict[str, Any]] = []
+        for idx in range(1, 13):
+            ref = f"U{idx}"
+            parts[ref] = {}
+            net = "+3V3" if idx <= 6 else "+5V"
+            rail = "3v3" if idx <= 6 else "5v"
+            pads.extend([(ref, "1", net, "VCC", "power_in"), (ref, "2", "GND", "GND", "power_in")])
+            terminals.append({"id": f"t{idx}", "positive": [f"main:{ref}.1"], "reference": [f"main:{ref}.2"]})
+            loads.append({"id": f"u{idx}", "rail": rail, "terminal": f"t{idx}", "current_a": 0.1, "distribution": "uniform", "component": f"main:{ref}"})
+
+        facts = _board_with(parts, ("+3V3", "+5V", "GND"), tuple(pads))
+        doc: dict[str, Any] = {
+            "schema": "prism.sim.setup", "version": "a0", "name": "many", "bundle": {"board_id": "main"}, "materials": {"slices": {}},
+            "components": {}, "probes": [],
+            "rails": [{"id": "3v3", "net": "main:+3V3", "voltage_v": 3.3}, {"id": "5v", "net": "main:+5V", "voltage_v": 5.0}],
+            "terminals": terminals,
+            "sources": [
+                {"id": "s3", "rail": "3v3", "terminal": "j1-3v3", "component": "main:J1"},
+                {"id": "s5", "rail": "5v", "terminal": "j1-5v", "component": "main:J1"},
+            ],
+            "loads": loads,
+            "converters": [],
+            "analyses": [{"id": "dc", "kind": "dc-drop", "rails": ["3v3", "5v"]}],
+        }
+
+        # 5 of 12 loads on +3V3 supply disconnected -> grouped into 1 (net, side) warning & 1 preflight error.
+        partial_copper = {
+            "+3V3": NetCopper(islands=tuple(frozenset({f"U{i}.1"}) for i in range(1, 6))),
+            "+5V": NetCopper(),
+            "GND": NetCopper(),
+        }
+        report = _read(doc, facts, copper=partial_copper)
+        copper_warns = [item for item in report.warnings if item.code == "disconnected-copper"]
+        self.assertEqual(len(copper_warns), 1)
+        self.assertEqual(copper_warns[0].key, "disconnected-copper/net/+3V3/supply")
+        self.assertEqual(copper_warns[0].node, "rail:3v3")
+        self.assertFalse(copper_warns[0].confirmable)
+        self.assertIn("5 parts on +3V3", copper_warns[0].message)
+        self.assertIn("U1, U2, U3, U4 and 1 more", copper_warns[0].message)
+
+        preflight_errors = [
+            item for item in validation.preflight(SimSetup.model_validate(doc), facts, copper=partial_copper)
+            if item.code == "disconnected-copper" and item.severity == "error"
+        ]
+        self.assertEqual(len(preflight_errors), 1)
+        self.assertEqual(preflight_errors[0].message, copper_warns[0].message)
+
+        # Unrouted board: 10 of 12 loads disconnected across 2 nets -> collapses to 1 board-level line.
+        unrouted_copper = {
+            "+3V3": NetCopper(islands=tuple(frozenset({f"U{i}.1"}) for i in range(1, 6))),
+            "+5V": NetCopper(islands=tuple(frozenset({f"U{i}.1"}) for i in range(7, 12))),
+            "GND": NetCopper(islands=tuple(frozenset({f"U{i}.2"}) for i in range(1, 11))),
+        }
+        board_report = _read(doc, facts, copper=unrouted_copper)
+        board_warns = [item for item in board_report.warnings if item.code == "disconnected-copper"]
+        self.assertEqual(len(board_warns), 1)
+        self.assertEqual(board_warns[0].key, "disconnected-copper/board")
+        self.assertEqual(board_warns[0].node, "board")
+        self.assertIn("11 of 12 loads", board_warns[0].message)
+        self.assertIn("and 7 more", board_warns[0].message)
+
+        board_errors = [
+            item for item in validation.preflight(SimSetup.model_validate(doc), facts, copper=unrouted_copper)
+            if item.code == "disconnected-copper" and item.severity == "error"
+        ]
+        self.assertEqual(len(board_errors), 1)
+        self.assertEqual(board_errors[0].message, board_warns[0].message)
 
 
 class HeatWarningsTest(unittest.TestCase):
@@ -333,6 +455,29 @@ class LinearRailAndGroundWarningsTest(unittest.TestCase):
         self.assertIn("rail-voltage-rating/5v/C1", keys)
         self.assertIn("rail-voltage-motor/vdrive", keys)
 
+    def test_motor_net_regex_excludes_motherboard_motion_and_poe(self) -> None:
+        non_motor = ("MOTHERBOARD_3V3", "MOTION_3V3", "POE_3V3", "MOTOR_3V3", "MOTHERBOARD", "MOTION", "POE")
+        motor = ("VMOT", "V_MOTOR", "VDRIVE")
+        all_nets = (*non_motor, *motor, "GND")
+        pads = [
+            ("J1", str(i + 1), net, str(i + 1), "power_out") for i, net in enumerate((*non_motor, *motor))
+        ] + [("J1", "99", "GND", "99", "power_in")]
+        facts = _board_with({"J1": {}}, all_nets, tuple(pads))
+        rails = [{"id": f"r{i}", "net": f"main:{net}", "voltage_v": 3.3} for i, net in enumerate((*non_motor, *motor))]
+        terminals = [{"id": f"t{i}", "positive": [f"main:J1.{i + 1}"], "reference": ["main:J1.99"]} for i in range(len(rails))]
+        sources = [{"id": f"s{i}", "rail": f"r{i}", "terminal": f"t{i}", "component": "main:J1"} for i in range(len(rails))]
+        doc: dict[str, Any] = {
+            "schema": "prism.sim.setup", "version": "a0", "name": "motor-neg", "bundle": {"board_id": "main"}, "materials": {"slices": {}},
+            "components": {}, "probes": [], "rails": rails, "terminals": terminals, "sources": sources, "loads": [], "converters": [],
+            "analyses": [{"id": "dc", "kind": "dc-drop", "rails": [r["id"] for r in rails]}],
+        }
+        warned_nets = {
+            rails[int(item.key.split("/")[1][1:])]["net"].split(":", 1)[1]
+            for item in _read(doc, facts).warnings
+            if item.code == "rail-voltage-motor"
+        }
+        self.assertEqual(warned_nets, set(motor))
+
     def test_part_on_different_ground_warns_without_duplicating_copper_return(self) -> None:
         facts = _board_with(
             {"J1": {}, "U1": {}},
@@ -373,26 +518,137 @@ class WarningConfirmationAndMcpTest(unittest.TestCase):
         with self.assertRaisesRegex(FactError, "requires a note"):
             fact_edit.apply(doc, [FactEntry(key="confirmed/connector-heat/J2", value=True, source="user")], report, facts)
 
-        # Confirmed with a note -> valid SimSetup and warning stays quiet.
+        # Confirmed with a note -> valid SimSetup, stored with value digest, and warning stays quiet.
+        expected_key = report.warnings[0].confirm_key
+        self.assertIsNotNone(expected_key)
+        self.assertTrue(expected_key.startswith("confirmed/connector-heat/J2@"))
         confirmed, keys = fact_edit.apply(
             doc, [FactEntry(key="confirmed/connector-heat/J2", value=True, source="user", note="Heater plug dissipates on board")], report, facts,
         )
-        self.assertEqual(keys, ["confirmed/connector-heat/J2"])
+        self.assertEqual(keys, [expected_key])
         SimSetup.model_validate(confirmed)
         self.assertEqual(_read(confirmed, facts).warnings, [])
 
-        # Removing confirmation brings the warning back.
-        unconfirmed, _ = fact_edit.apply(confirmed, [FactEntry(key="confirmed/connector-heat/J2", value=None, source="user")], _read(confirmed, facts), facts)
+        # Changing the underlying value makes the warning reappear (confirmation does not outlive its value).
+        changed = copy.deepcopy(confirmed)
+        changed["loads"][1]["current_a"] = 0.8  # 2.64 W instead of 1.65 W
+        reappeared = _read(changed, facts)
+        self.assertEqual([item.key for item in reappeared.warnings], ["connector-heat/J2"])
+        self.assertNotEqual(reappeared.warnings[0].confirm_key, expected_key)
+
+        # Confirming with the stale digested key is refused.
+        with self.assertRaisesRegex(FactError, "values have changed"):
+            fact_edit.apply(changed, [FactEntry(key=expected_key, value=True, source="user", note="stale")], reappeared, facts)
+
+        # Re-confirming at the new value prunes the stale confirmation entry.
+        reconfirmed, _ = fact_edit.apply(
+            changed, [FactEntry(key=reappeared.warnings[0].confirm_key, value=True, source="user", note="Now 6.6 W heater")], reappeared, facts,
+        )
+        self.assertNotIn(expected_key, reconfirmed.get("provenance") or {})
+        self.assertIn(reappeared.warnings[0].confirm_key, reconfirmed.get("provenance") or {})
+        self.assertEqual(_read(reconfirmed, facts).warnings, [])
+
+        # Removing confirmation (by bare key) brings the warning back.
+        unconfirmed, _ = fact_edit.apply(reconfirmed, [FactEntry(key="confirmed/connector-heat/J2", value=None, source="user")], _read(reconfirmed, facts), facts)
         self.assertEqual([item.key for item in _read(unconfirmed, facts).warnings], ["connector-heat/J2"])
+
+    def test_confirmation_expires_when_values_change_for_every_rule(self) -> None:
+        facts = _board_with(
+            {
+                "J1": {}, "U1": {"value": "DRV8301", "description": "Motor driver"},
+                "U2": {}, "U3": {}, "U4": {}, "U5": {}, "C1": {"value": "10uF"},
+            },
+            ("SBC_3.3V", "VDRIVE", "VOUT_HI", "GND", "GND_ISO", "GND_ALT"),
+            (
+                ("J1", "1", "SBC_3.3V", "1", "power_out"), ("J1", "2", "VDRIVE", "2", "power_out"), ("J1", "3", "GND", "3", "power_in"),
+                ("U5", "1", "SBC_3.3V", "IN", "power_in"), ("U5", "2", "VOUT_HI", "OUT", "power_out"), ("U5", "3", "GND", "GND", "power_in"),
+                ("U1", "1", "VDRIVE", "PVDD", "power_in"), ("U1", "2", "GND", "GND", "power_in"),
+                ("U2", "1", "SBC_3.3V", "VCC", "power_in"), ("U2", "2", "GND_ISO", "GND", "power_in"), ("U2", "3", "GND_ALT", "GND2", "power_in"),
+                ("U3", "1", "SBC_3.3V", "VCC", "power_in"), ("U3", "2", "GND", "GND", "power_in"),
+                ("U4", "1", "SBC_3.3V", "VCC", "power_in"), ("U4", "2", "GND", "GND", "power_in"),
+                ("C1", "1", "SBC_3.3V", "1", "passive"), ("C1", "2", "GND", "2", "passive"),
+            ),
+        )
+        doc: dict[str, Any] = {
+            "schema": "prism.sim.setup", "version": "a0", "name": "expire", "bundle": {"board_id": "main"}, "materials": {"slices": {}},
+            "components": {}, "probes": [],
+            "rails": [
+                {"id": "sbc", "net": "main:SBC_3.3V", "voltage_v": 5.0},
+                {"id": "vd", "net": "main:VDRIVE", "voltage_v": 3.3},
+                {"id": "hi", "net": "main:VOUT_HI", "voltage_v": 9.0},
+            ],
+            "terminals": [
+                {"id": "j1-sbc", "positive": ["main:J1.1"], "reference": ["main:J1.3"]},
+                {"id": "j1-vd", "positive": ["main:J1.2"], "reference": ["main:J1.3"]},
+                {"id": "u5-in", "positive": ["main:U5.1"], "reference": ["main:U5.3"]},
+                {"id": "u5-out", "positive": ["main:U5.2"], "reference": ["main:U5.3"]},
+                {"id": "u1-t", "positive": ["main:U1.1"], "reference": ["main:U1.2"]},
+                {"id": "u2-t", "positive": ["main:U2.1"], "reference": ["main:U2.2"]},
+                {"id": "u3-t", "positive": ["main:U3.1"], "reference": ["main:U3.2"]},
+                {"id": "u4-t", "positive": ["main:U4.1"], "reference": ["main:U4.2"]},
+            ],
+            "sources": [
+                {"id": "s-sbc", "rail": "sbc", "terminal": "j1-sbc", "component": "main:J1"},
+                {"id": "s-vd", "rail": "vd", "terminal": "j1-vd", "component": "main:J1"},
+                {"id": "s-hi", "rail": "hi", "terminal": "u5-out", "component": "main:U5"},
+            ],
+            "loads": [
+                {"id": "u1-l", "rail": "vd", "terminal": "u1-t", "current_a": 0.1, "distribution": "uniform", "component": "main:U1"},
+                {"id": "u2-l", "rail": "sbc", "terminal": "u2-t", "current_a": 0.1, "distribution": "uniform", "component": "main:U2"},
+                {"id": "u3-l", "rail": "sbc", "terminal": "u3-t", "current_a": 0.1, "distribution": "uniform", "component": "main:U3"},
+                {"id": "u4-l", "rail": "sbc", "terminal": "u4-t", "current_a": 3.0, "distribution": "uniform", "component": "main:U4"},
+            ],
+            "converters": [
+                {"id": "u5-c", "component": "main:U5", "input_rail": "sbc", "input_terminal": "u5-in", "output_source": "s-hi", "kind": "linear"},
+            ],
+            "part_facts": {"main:C1": {"max_voltage_v": 4.0}},
+            "analyses": [{"id": "dc", "kind": "dc-drop", "rails": ["sbc", "vd", "hi"]}],
+        }
+
+        initial = _read(doc, facts)
+        by_code = {item.code: item for item in initial.warnings}
+        expected_codes = {"rail-voltage-net", "rail-voltage-rating", "rail-voltage-motor", "linear-step-up", "outlier-heat", "different-ground"}
+        self.assertEqual(set(by_code), expected_codes)
+
+        # Confirm all 6 warnings.
+        entries = [FactEntry(key=item.confirm_key, value=True, source="user", note="checked") for item in initial.warnings]
+        confirmed, _ = fact_edit.apply(doc, entries, initial, facts)
+        self.assertEqual(_read(confirmed, facts).warnings, [])
+
+        # 1. rail-voltage-net & rail-voltage-rating: SBC_3.3V raised from 5 V to 48 V.
+        d1 = copy.deepcopy(confirmed)
+        d1["rails"][0]["voltage_v"] = 48.0
+        codes1 = {item.code for item in _read(d1, facts).warnings}
+        self.assertTrue({"rail-voltage-net", "rail-voltage-rating"} <= codes1)
+
+        # 2. rail-voltage-motor: VDRIVE changed from 3.3 V to 1.8 V.
+        d2 = copy.deepcopy(confirmed)
+        d2["rails"][1]["voltage_v"] = 1.8
+        self.assertIn("rail-voltage-motor", {item.code for item in _read(d2, facts).warnings})
+
+        # 3. linear-step-up: VOUT_HI changed from 9 V to 12 V.
+        d3 = copy.deepcopy(confirmed)
+        d3["rails"][2]["voltage_v"] = 12.0
+        self.assertIn("linear-step-up", {item.code for item in _read(d3, facts).warnings})
+
+        # 4. outlier-heat: U4 current increased from 3 A to 5 A.
+        d4 = copy.deepcopy(confirmed)
+        d4["loads"][3]["current_a"] = 5.0
+        self.assertIn("outlier-heat", {item.code for item in _read(d4, facts).warnings})
+
+        # 5. different-ground: U2 return changed from GND_ISO to GND_ALT.
+        d5 = copy.deepcopy(confirmed)
+        d5["terminals"][5]["reference"] = ["main:U2.3"]
+        self.assertIn("different-ground", {item.code for item in _read(d5, facts).warnings})
 
     def test_mcp_pi_readiness_renders_warnings_table(self) -> None:
         facts = small_board()
         doc = small_setup()
         doc["loads"][1]["current_a"] = 0.5
-        report = _read(doc, facts).model_dump(mode="json")
-        rendered = tools_pi_setup._readiness({}, report).render()
+        report = _read(doc, facts)
+        rendered = tools_pi_setup._readiness({}, report.model_dump(mode="json")).render()
         self.assertIn("warnings", rendered)
-        self.assertIn("confirmed/connector-heat/J2", rendered)
+        self.assertIn(report.warnings[0].confirm_key, rendered)
         self.assertIn("part_facts/J2/dissipation_w", rendered)
 
 

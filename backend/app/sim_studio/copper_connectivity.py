@@ -9,10 +9,11 @@ available, checks skip gracefully rather than blocking readiness.
 from __future__ import annotations
 
 import logging
+import re
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from app.sim_studio.board_facts import BoardFacts, split_pin_ref, split_ref
 from app.sim_studio.models import SimSetup
@@ -56,6 +57,108 @@ class DisconnectedLoad:
     net: str
     side: str  # "supply" | "return"
     pads: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DisconnectedGroup:
+    """One or more disconnected loads grouped into a single readiness or preflight finding."""
+
+    key: str
+    node: str
+    fact_key: str
+    message: str
+    refs: tuple[str, ...]
+
+
+_BOARD_COLLAPSE_MIN = 6
+_PREVIEW_PARTS = 4
+
+
+def _natural_key(text: str) -> list[int | str]:
+    return [int(token) if token.isdigit() else token.lower() for token in re.split(r"(\d+)", text)]
+
+
+def _part_label(component: str, fallback: str) -> str:
+    return split_ref(component)[1] if ":" in component else (component or fallback)
+
+
+def _preview(parts: Sequence[str], limit: int = _PREVIEW_PARTS) -> str:
+    shown = ", ".join(parts[:limit])
+    return f"{shown} and {len(parts) - limit} more" if len(parts) > limit else shown
+
+
+def _dc_elements(setup: SimSetup) -> list[tuple[str, str, str, str, str]]:
+    solved = {rail for analysis in setup.analyses if analysis.kind == "dc-drop" for rail in analysis.rails}
+    rails = {rail.id for rail in setup.rails if not solved or rail.id in solved}
+    return [
+        ("load", load.id, load.component or load.id, load.terminal, load.rail)
+        for load in setup.loads if load.rail in rails
+    ] + [
+        ("converter", converter.id, converter.component, converter.input_terminal, converter.input_rail)
+        for converter in setup.converters if converter.input_rail in rails
+    ]
+
+
+def group_disconnected(setup: SimSetup, items: Sequence[DisconnectedLoad]) -> list[DisconnectedGroup]:
+    """Group disconnected loads so unrouted boards do not flood readiness or preflight.
+
+    Collapses to one board-level line when most loads are affected, otherwise one
+    line per ``(net, side)`` (preserving single-part detail when a group has one item).
+    """
+
+    if not items:
+        return []
+    total = len(_dc_elements(setup))
+    affected = {(item.kind, item.id) for item in items}
+    if len(affected) >= _BOARD_COLLAPSE_MIN and len(affected) * 2 > total:
+        parts = sorted({_part_label(item.component, item.id) for item in items}, key=_natural_key)
+        nets = sorted({item.net.rsplit("/", 1)[-1] for item in items}, key=_natural_key)
+        where = f"on {nets[0]}" if len(nets) == 1 else f"across {len(nets)} nets"
+        return [DisconnectedGroup(
+            key="disconnected-copper/board",
+            node="board",
+            fact_key="analyses",
+            message=(
+                f"{len(affected)} of {total} loads {where} are not joined by copper to any source "
+                f"({_preview(parts)}); the board may not be fully routed."
+            ),
+            refs=tuple(sorted({item.component for item in items})),
+        )]
+
+    by_net_side: dict[tuple[str, str], list[DisconnectedLoad]] = defaultdict(list)
+    for item in items:
+        by_net_side[(item.net, item.side)].append(item)
+
+    groups: list[DisconnectedGroup] = []
+    for (net, side), members in sorted(by_net_side.items(), key=lambda entry: (_natural_key(entry[0][0]), entry[0][1])):
+        net_leaf = net.rsplit("/", 1)[-1]
+        if len(members) == 1:
+            one = members[0]
+            part = _part_label(one.component, one.id)
+            groups.append(DisconnectedGroup(
+                key=f"disconnected-copper/{one.kind}:{one.id}/{one.side}",
+                node=f"{one.kind}:{one.id}",
+                fact_key=f"terminals/{one.terminal_id}/reference",
+                message=f"{part}'s {one.side} pad on {net_leaf} is not joined by copper to any source.",
+                refs=(one.component,),
+            ))
+            continue
+        parts = sorted({_part_label(item.component, item.id) for item in members}, key=_natural_key)
+        rail_ids = {item.rail_id for item in members}
+        single_rail = next(iter(rail_ids)) if len(rail_ids) == 1 else None
+        node = f"rail:{single_rail}" if single_rail else "board"
+        fact_key = f"rails/{single_rail}/net" if single_rail else "analyses"
+        groups.append(DisconnectedGroup(
+            key=f"disconnected-copper/net/{net}/{side}",
+            node=node,
+            fact_key=fact_key,
+            message=(
+                f"{len(members)} parts on {net_leaf} have {side} pads not joined by copper to any source "
+                f"({_preview(parts)})."
+            ),
+            refs=tuple(sorted({item.component for item in members})),
+        ))
+    return groups
 
 
 def parse_topology(document: Mapping[str, Any]) -> dict[str, NetCopper]:
@@ -147,13 +250,7 @@ def disconnected(
                 rail_ref_nets.setdefault(source.rail, set()).add(net)
 
     found: list[DisconnectedLoad] = []
-    elements: list[tuple[str, str, str, str, str]] = [
-        ("load", load.id, load.component or load.id, load.terminal, load.rail)
-        for load in setup.loads if load.rail in rails
-    ] + [
-        ("converter", converter.id, converter.component, converter.input_terminal, converter.input_rail)
-        for converter in setup.converters if converter.input_rail in rails
-    ]
+    elements = _dc_elements(setup)
 
     for kind, ident, component, terminal_id, rail_id in elements:
         term = terminals.get(terminal_id)
