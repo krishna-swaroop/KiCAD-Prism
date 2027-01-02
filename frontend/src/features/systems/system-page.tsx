@@ -389,7 +389,7 @@ function OpenSystem({ systemId, user }: { systemId: string; user: User | null })
   const showItems = (items: string[]) => {
     const net = findingTrace(items);
     const subject = net ? null : subjectOf(document, items);
-    if (net) follow(net); else if (subject) show(subject);
+    if (net) follow(net); else if (subject) show(subject, true);
   };
   const newHarness = (links: Stretch[] | null) => { if (links) createHarness(harnessName(document), links); else setCreating(true); };
   const resetRoutes = (ids: string[]) => copy.apply([{ op: "set-layout", items: Object.fromEntries(ids.map((id) => [id, null])) }]);

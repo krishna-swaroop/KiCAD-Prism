@@ -167,6 +167,20 @@ const SegmentView = memo(function SegmentView({ row, known, request, onSelect, o
   );
 });
 
+const NAMES_SHOWN = 8;
+
+/** The other names of a net. A ground can have hundreds. */
+function OtherNames({ names }: { names: string[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all || names.length <= NAMES_SHOWN + 1 ? names : names.slice(0, NAMES_SHOWN);
+  return (
+    <Fact label="Also called">
+      <span className="font-mono [overflow-wrap:anywhere]">{shown.join(", ")}</span>
+      {shown.length < names.length ? <Button size="xs" variant="ghost" className="-ml-1 mt-1 text-muted-foreground" onClick={() => setAll(true)}>{`${names.length - shown.length} more`}</Button> : null}
+    </Fact>
+  );
+}
+
 /** A net's way through the system: each board it reaches, how it got there and where it stops. */
 export function TracePanel({ request, patches, trace, error, onSelect, onTrace, onClose }: {
   request: TraceRequest; patches?: SystemDocument["patches"];
@@ -192,7 +206,7 @@ export function TracePanel({ request, patches, trace, error, onSelect, onTrace, 
       {names.length > 1 || (item && names.length) ? (
         <Section>
           {item && names.length ? <Fact label="From"><span className="font-mono [overflow-wrap:anywhere]">{item}</span></Fact> : null}
-          {names.length > 1 ? <Fact label="Also called"><span className="font-mono [overflow-wrap:anywhere]">{names.slice(1).join(", ")}</span></Fact> : null}
+          {names.length > 1 ? <OtherNames key={names[0]} names={names.slice(1)} /> : null}
         </Section>
       ) : null}
       {error ? <p role="alert" className="p-3 text-xs text-destructive-text">{error}</p> : null}
