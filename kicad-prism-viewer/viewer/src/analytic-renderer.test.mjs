@@ -1119,3 +1119,44 @@ test("a mask step in view counts as used, so a still view keeps it; one too smal
   renderer.encodeConformalIn(pass, mask, { low, foot }, [], null, () => null);
   assert.equal(renderer.lastWallUseAt, 0);
 });
+
+test("quiet boards during X-ray do not request inner slices even though showBoard is false", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  Object.assign(renderer, { hasInnerSlices: true, separated: false, renderer: { innerCopperMode: "none" }, outerLayerIds: new Set([1, 2]) });
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: true, showBoard: false }, new Set([1, 2])), false);
+  assert.equal(renderer.innerNeeded({ xray: true, quiet: false, showBoard: false }, new Set([1, 2])), true);
+  assert.equal(renderer.innerNeeded({ xray: false, quiet: false, showBoard: false }, new Set([1, 2])), true);
+});
+
+test("releaseLoweredData frees slice lowered arrays while preserving netIndex, netLayers and stats", () => {
+  const renderer = Object.create(AnalyticRenderer.prototype);
+  const shapes = new Uint32Array(20);
+  const sf = new Float32Array(shapes.buffer);
+  shapes[1] = 0; // operation 0
+  sf.set([1, 0, 0, 1, 10, 20, -1, -2, 3, 4], 4);
+  const lowered = { shapes, covers: new Uint32Array(0), batches: new Uint32Array(0), fanVertices: new Float32Array(6), subtractShapes: 0, stats: { operations: 1 } };
+  const slice = { key: "cu:top", role: "copper", face: "top", layerId: 1, z: 0, geoKey: { sliceKey: "cu:top" }, shapeCount: 1, subtractShapes: 0, batches: [], fanVertexCount: 3, coverCount: 0, approximations: lowered.stats, lowered };
+  const low = { lowered };
+  const foot = { lowered };
+  Object.assign(renderer, {
+    slices: [slice],
+    twins: new Map([[slice, { low, foot, copper: slice }]]),
+    onTopTwins: null,
+    operationNets: new Uint32Array([7]),
+    holeCentres: new Set(),
+    hasInnerSlices: false,
+    innerLoaded: true,
+    overlay: { mode: 0 },
+    barrels: null,
+    walls: null,
+    stencil: true,
+    gpuMemoryBytes: () => 128,
+  });
+  renderer.releaseLoweredData();
+  assert.equal(slice.lowered, null);
+  assert.equal(low.lowered, null);
+  assert.equal(foot.lowered, null);
+  assert.deepEqual([...renderer.netLayers(7)], [1]);
+  assert.ok(renderer.netIndex().slices.get(7)?.has(slice));
+  assert.equal(renderer.stats().slices[0].fanVertices, 3);
+});

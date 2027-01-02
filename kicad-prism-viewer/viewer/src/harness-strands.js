@@ -165,10 +165,14 @@ function joints(lines) {
  */
 export function drawnTubes(tubes, budget = STRAND_SAMPLE_BUDGET) {
   let used = 0;
+  let truncated = false;
   const lines = tubes.map((tube) => {
     const line = tube.strands?.length ? centreline(tube) : null;
     const takes = line ? cost(line, tube.strands) : 0;
-    if (!line || used + takes > budget) return { tube, line: null };
+    if (!line || used + takes > budget) {
+      if (line && used + takes > budget) truncated = true;
+      return { tube, line: null };
+    }
     used += takes;
     return { tube, line };
   });
@@ -190,5 +194,5 @@ export function drawnTubes(tubes, budget = STRAND_SAMPLE_BUDGET) {
       });
     }
   }
-  return { tubes: out, used };
+  return { tubes: out, used, truncated };
 }

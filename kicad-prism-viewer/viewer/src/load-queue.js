@@ -12,17 +12,40 @@ export class LoadQueue {
     this.running = 0;
     /** Designs loading. */
     this.held = new Set();
+    this.paused = false;
+    this.cancelled = false;
   }
 
   /** Run `task` in its turn: after any other load of `design`. */
   run(design, task) {
+    if (this.cancelled) return Promise.resolve();
     return new Promise((resolve, reject) => {
       this.waiting.push({ design, task, resolve, reject });
       this.next();
     });
   }
 
+  /** Pause starting new queued tasks (e.g. while the 3D tab is hidden). */
+  pause() {
+    this.paused = true;
+  }
+
+  /** Resume starting queued tasks when the view becomes visible again. */
+  resume() {
+    if (!this.paused) return;
+    this.paused = false;
+    this.next();
+  }
+
+  /** Drop all queued tasks on unmount/dispose without starting them. */
+  cancel() {
+    this.cancelled = true;
+    const dropped = this.waiting.splice(0);
+    for (const entry of dropped) entry.resolve();
+  }
+
   next() {
+    if (this.paused || this.cancelled) return;
     while (this.running < this.atOnce) {
       const at = this.waiting.findIndex(({ design }) => !this.held.has(design));
       if (at < 0) return;

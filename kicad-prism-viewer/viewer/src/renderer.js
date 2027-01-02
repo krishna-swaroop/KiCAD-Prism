@@ -875,6 +875,8 @@ export class Renderer {
     this.depthFormat = this.stencil ? "depth32float-stencil8" : "depth32float";
     // Bumped by every change that alters the picture outside the per-frame inputs.
     this.version = 0;
+    this.sceneVersion = 0;
+    this._ownGpuBytes = null;
     this.barrelColor = [0.55, 0.35, 0.16, 0.78];
     this.alwaysInstanced = Boolean(shareFrom);
     // Scene-wide number of this renderer's first occurrence (Globals.occurrenceBase).
@@ -1452,23 +1454,27 @@ export class Renderer {
   }
 
   gpuMemoryBytes() {
-    let bytes = 0;
-    for (const entry of this.entries) {
-      if (entry.sharedKey) continue;
-      bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
-    }
-    if (!this.shareFrom && this.sharedAllocations) {
-      for (const shared of this.sharedAllocations.values()) {
-        bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
+    if (this._ownGpuBytes == null) {
+      let bytes = 0;
+      for (const entry of this.entries) {
+        if (entry.sharedKey) continue;
+        bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
       }
+      if (!this.shareFrom && this.sharedAllocations) {
+        for (const shared of this.sharedAllocations.values()) {
+          bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
+        }
+      }
+      for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
+        this.barrelRecordBuffer, this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer,
+        this.listBuffer, this.argsBuffer, this.classesBuffer,
+        this.featureMaskBuffer, this.netMaskBuffer, this.cull?.lods]) bytes += buffer?.size || 0;
+      bytes += this.analytic?.gpuMemoryBytes() || 0;
+      this._ownGpuBytes = bytes;
     }
+    let bytes = this._ownGpuBytes;
     // The arena's chunks are shared; their unused space is counted once, by the renderer that owns them.
     if (!this.shareFrom) bytes += this.arenaSlackBytes();
-    for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
-      this.barrelRecordBuffer, this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer,
-      this.listBuffer, this.argsBuffer, this.classesBuffer,
-      this.featureMaskBuffer, this.netMaskBuffer, this.cull?.lods]) bytes += buffer?.size || 0;
-    bytes += this.analytic?.gpuMemoryBytes() || 0;
     bytes += this.meshOverlay?.gpuMemoryBytes() || 0;
     bytes += this.targetMemoryBytes();
     bytes += this.highlightPass?.gpuMemoryBytes() || 0;
@@ -1756,9 +1762,17 @@ export class Renderer {
     );
   }
 
+  /** Clear cached GPU byte count when buffers change without a full picture invalidation. */
+  invalidateGpuBytes() {
+    this._ownGpuBytes = null;
+    if (this.shareFrom) this.shareFrom._ownGpuBytes = null;
+  }
+
   /** Mark the picture stale after a change the per-frame inputs do not show. */
   invalidate() {
     this.version += 1;
+    (this.shareFrom || this).sceneVersion += 1;
+    this.invalidateGpuBytes();
     this.drawStateCache = null;
   }
 
@@ -2188,6 +2202,10 @@ export class Renderer {
     this.disposed = true;
     this.highlightPass?.dispose();
     this.highlightPass = null;
+    this.relief?.destroy?.();
+    this.relief = null;
+    this.analytic?.destroy?.();
+    this.analytic = null;
     this.meshOverlay?.destroy();
     this.meshOverlay = null;
     this.removeEntries(this.entries);
@@ -2209,6 +2227,11 @@ export class Renderer {
     this.insetColor?.texture.destroy();
     this.pickTexture?.destroy();
     this.featureMaskBuffer?.destroy?.();
+    this.netMaskBuffer?.destroy?.();
+    this.layerOffsetBuffer?.destroy?.();
+    this.globalBuffer?.destroy?.();
+    this.analyticGlobalBuffer?.destroy?.();
+    this.placementBuffer?.destroy?.();
     this.occurrenceBuffer?.destroy?.();
     this.barrelRecordBuffer?.destroy?.();
     this.listBuffer?.destroy?.();
@@ -2229,6 +2252,11 @@ export class Renderer {
     this.pickTexture = null;
     this.pickTextureView = null;
     this.featureMaskBuffer = null;
+    this.netMaskBuffer = null;
+    this.layerOffsetBuffer = null;
+    this.globalBuffer = null;
+    this.analyticGlobalBuffer = null;
+    this.placementBuffer = null;
     this.drawStateCache = null;
     this.bundleCache.clear();
     if (this.shareFrom) return;

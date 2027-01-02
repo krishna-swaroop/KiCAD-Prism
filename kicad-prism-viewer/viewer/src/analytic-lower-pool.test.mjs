@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { decodeLowered, encodeLowered, loweredSliceKey, readLowered, writeLowered } from "./analytic-lower-cache.js";
-import { lowerSlicesInWorkers, MAX_LOWER_WORKERS, shareSlices, sliceWeights, workerCount } from "./analytic-lower-client.js";
+import { globalHostedPack, GlobalLowerPool, lowerSlicesInWorkers, MAX_LOWER_WORKERS, shareSlices, sliceWeights, workerCount } from "./analytic-lower-client.js";
 
 test("slices are shared by weight, heaviest first, each group in load order", () => {
   const weights = new Map([["copper.front", 26100], ["copper.back", 10618], ["mask.front", 6040], ["mask.back", 5000], ["silk", 10]]);
@@ -59,4 +59,23 @@ test("cached slices are read back by bundle key, WASM and tolerance", async () =
   assert.deepEqual([...hits.keys()], ["copper.front"]);
   assert.equal((await readLowered(store, { ...identity, wasmKey: "ffff" }, ["copper.front"])).size, 0, "another WASM misses");
   assert.equal((await readLowered(null, identity, ["copper.front"])).size, 0, "no cache, no hits");
+});
+
+test("globalHostedPack forwards a lazy byte loader without pinning pack bytes", async () => {
+  const calls = [];
+  const fakePool = {
+    async ask(packKey, bytesOrLoader, wasmUrl, type, payload) {
+      calls.push({ packKey, isFn: typeof bytesOrLoader === "function", wasmUrl, type, payload });
+      if (type === "barrels") return { barrels: { floats: new Float32Array(), words: new Uint32Array(), skipped: 0 } };
+      if (type === "binding") return { binding: { refdes: "U1" } };
+      return { indices: new Uint32Array(0) };
+    },
+  };
+  const loader = async () => new Uint8Array([1, 2, 3]);
+  const pack = globalHostedPack(fakePool, "k1", loader, { chunks: [] }, "x.wasm");
+  await pack.barrels();
+  assert.deepEqual(await pack.binding(0), { refdes: "U1" });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every((c) => c.isFn), "loader callback passed rather than retained bytes");
+  GlobalLowerPool.retireShared();
 });

@@ -45,12 +45,14 @@ export class SceneRenderer {
     this.tubes ??= new TubeRenderer(this.host);
     this.tubes.setTubes(tubes, colorOf);
     this.tubeVersion += 1;
+    this.host.sceneVersion += 1;
   }
 
   /** Recolour the tubes (a selection or drag preview changed) without re-uploading geometry. */
   setTubeColors(colorOf) {
     this.tubes?.setColors(colorOf);
     this.tubeVersion += 1;
+    this.host.sceneVersion += 1;
   }
 
   /** A renderer for one asset, created on first use. */
@@ -72,7 +74,11 @@ export class SceneRenderer {
       renderer.setBoardBounds(UNIT_BOX);
       renderer.setLodOverride(LOD_BOX);
     }
-    renderer.boxColor = [...color];
+    const prev = renderer.boxColor;
+    if (!prev || prev.length !== color.length || prev.some((v, i) => v !== color[i])) {
+      renderer.boxColor = [...color];
+      renderer.invalidate();
+    }
     return renderer;
   }
 
@@ -81,6 +87,8 @@ export class SceneRenderer {
     if (!renderer) return;
     renderer.dispose();
     this.assets.delete(id);
+    this.host.sceneVersion += 1;
+    this.host.invalidateGpuBytes?.();
   }
 
   /** The placed renderers, in the order of the last `setOccurrences`. */
@@ -105,6 +113,7 @@ export class SceneRenderer {
       base += renderer.occurrenceCount;
     }
     this.occurrenceCount = base;
+    this.host.sceneVersion += 1;
   }
 
   /** The renderer and local index of a scene-wide occurrence number, or null. */
@@ -125,7 +134,11 @@ export class SceneRenderer {
   setSelectedOccurrence(index) {
     const found = index >= 0 ? this.locate(index) : null;
     for (const renderer of this.renderers) {
-      renderer.selectedOccurrence = !renderer.standIn && found?.renderer === renderer ? found.local : -1;
+      const next = !renderer.standIn && found?.renderer === renderer ? found.local : -1;
+      if (renderer.selectedOccurrence !== next) {
+        renderer.selectedOccurrence = next;
+        this.host.sceneVersion += 1;
+      }
     }
   }
 

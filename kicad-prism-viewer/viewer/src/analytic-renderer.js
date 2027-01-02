@@ -29,7 +29,7 @@ import {
   plainSlab, planOpenings, withPackedEdges,
 } from "./analytic-prepare.js";
 export { bucketEdgeRange, bucketFanBatch, bucketShapeRange, dilateClip };
-import { netLayerIndex } from "./net-layers.js";
+import { netLayerIndex, summarizeCopperSlice } from "./net-layers.js";
 import { frustumPlanes } from "./occurrences.js";
 
 const BLEND = {
@@ -1183,11 +1183,12 @@ export class AnalyticRenderer {
     if (!slice || (slice.role !== undefined && slice.role !== "copper")) return false;
     this.lastWallUseAt = performance.now();
     if (slice.wallsLoaded) return true;
-    const lowered = slice.lowered;
-    const target = this.detailWalls.get(lowered);
+    const geoKey = slice.geoKey || slice.lowered;
+    const target = geoKey && this.detailWalls.get(geoKey);
     if (target) {
       Object.assign(slice, target.uploaded);
       slice.wallsLoaded = true;
+      slice.wallsPending = false;
       slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
       const staleTwin = this.onTopTwins?.get(slice);
       if (staleTwin) {
@@ -1196,19 +1197,36 @@ export class AnalyticRenderer {
       }
       return true;
     }
-    if (!lowered) return false;
-    const uploaded = this.hold(lowered, () => this.uploadEdges(lowered, slice.key, {
+    if (slice.lowered) return this.applySliceWalls(slice, slice.lowered);
+    if (slice.wallsPending || typeof this.onRequestWalls !== "function") return false;
+    slice.wallsPending = true;
+    void Promise.resolve(this.onRequestWalls(slice)).then((lowered) => {
+      if (this.destroyed) return;
+      if (lowered && this.slices.includes(slice)) this.applySliceWalls(slice, lowered, true);
+      else slice.wallsPending = false;
+    }, () => { slice.wallsPending = false; });
+    return false;
+  }
+
+  /** Upload wall edge/cut buffers for `slice` from `lowered` (synchronously or after async reload). */
+  applySliceWalls(slice, lowered, invalidate = false) {
+    if (!slice || !lowered) return false;
+    const geoKey = slice.geoKey || lowered;
+    const uploaded = this.hold(geoKey, () => this.uploadEdges(lowered, slice.key, {
       subMap: slice.subMap, addMap: slice.addMap, addCount: slice.addCount,
     }), "edges");
-    this.detailWalls.set(lowered, { uploaded });
+    this.detailWalls.set(geoKey, { uploaded });
     Object.assign(slice, uploaded);
     slice.wallsLoaded = true;
+    slice.wallsPending = false;
     slice.bindGroup = this.deferBindGroups ? null : this.bindGroup(slice);
     const staleTwin = this.onTopTwins?.get(slice);
     if (staleTwin) {
       staleTwin.uniform.destroy();
       this.onTopTwins.delete(slice);
     }
+    if (invalidate) this.renderer.invalidate?.();
+    else this.renderer.invalidateGpuBytes?.();
     return true;
   }
 
@@ -1218,12 +1236,13 @@ export class AnalyticRenderer {
   applyMaskStep(mask, entry, step) {
     if (!entry?.foot || entry.stepLoaded || !step) return false;
     const copper = entry.copper;
-    const openings = this.uploadOpenings(copper, mask, step);
+    const stepKeyObj = entry.stepGeoKey || (entry.stepGeoKey = { kind: "step", key: `${copper.key}:${mask.key}` });
+    const openings = this.uploadOpenings(copper, mask, step, stepKeyObj);
     Object.assign(entry.foot, openings);
     entry.foot.bindGroup = this.deferBindGroups ? null : this.bindGroup(entry.foot);
     entry.stepLoaded = true;
     entry.stepPending = false;
-    this.detailSteps.set(mask, step);
+    this.detailSteps.set(mask, stepKeyObj);
     this.lastWallUseAt = performance.now();
     this.renderer.invalidate?.();
     return true;
@@ -1239,7 +1258,7 @@ export class AnalyticRenderer {
     if (entry.stepLoaded) return true;
     const copper = entry.copper;
     if (!copper) return false;
-    const existing = mask.step || this.detailSteps.get(mask);
+    const existing = mask.step;
     if (existing) return this.applyMaskStep(mask, entry, existing);
     if (entry.stepPending) return false;
     if (typeof this.onRequestStep === "function") {
@@ -1261,8 +1280,9 @@ export class AnalyticRenderer {
   evictDetailBuffers() {
     let freed = 0;
     for (const slice of this.slices) {
-      if (slice.wallsLoaded && slice.lowered) {
-        const tag = this._edgeTag(slice.lowered);
+      const geoKey = slice.geoKey || slice.lowered;
+      if (slice.wallsLoaded && geoKey) {
+        const tag = this._edgeTag(geoKey);
         if (this.held.has(tag)) {
           this.geometry.release(tag);
           this.held.delete(tag);
@@ -1274,6 +1294,7 @@ export class AnalyticRenderer {
         slice.regionTiles = null;
         slice.skirtTiles = null;
         slice.wallsLoaded = false;
+        slice.wallsPending = false;
         slice.bindGroup = this.bindGroup(slice);
         freed += 1;
       }
@@ -1281,10 +1302,10 @@ export class AnalyticRenderer {
     this.detailWalls.clear();
     for (const [mask, entry] of this.twins || []) {
       if (!entry.stepLoaded || !entry.copper) continue;
-      const step = this.detailSteps.get(mask) || mask.step;
-      if (step && this.held.has(step)) {
-        this.geometry.release(step);
-        this.held.delete(step);
+      const stepKeyObj = this.detailSteps.get(mask) || entry.stepGeoKey || mask.step;
+      if (stepKeyObj && this.held.has(stepKeyObj)) {
+        this.geometry.release(stepKeyObj);
+        this.held.delete(stepKeyObj);
       }
       entry.foot.shapes = entry.copper.shapes;
       entry.foot.edges = this.emptyEdges;
@@ -1313,10 +1334,10 @@ export class AnalyticRenderer {
    * Upload a mask's step around `copper` (see `planOpenings`): `step` as the
    * workers prepared it, or planned here.
    */
-  uploadOpenings(copper, mask, step = null) {
+  uploadOpenings(copper, mask, step = null, stepGeoKey = null) {
     const planned = step || planOpenings(copper.lowered, mask.lowered);
     // Step shapes are concatenated with mask openings; never reuse copper's remapped shape tiles.
-    return this.hold(planned, () => ({
+    return this.hold(stepGeoKey || planned, () => ({
       ...this.uploadEdges(planned, `${copper.key}-step`),
       shapes: this.buffer(planned.shapes, GPUBufferUsage.STORAGE, `analytic-step-shapes-${copper.key}`),
       subtractShapeTiles: null,
@@ -1347,10 +1368,11 @@ export class AnalyticRenderer {
 
   uploadSlice(slice) {
     const { lowered } = slice;
+    const geoKey = slice.geoKey || lowered;
     const isCopper = slice.role === undefined || slice.role === "copper";
     const usage = GPUBufferUsage.STORAGE;
     // Slices lowered once (a dielectric's two faces, a design's copies) share their buffers.
-    const uploaded = this.hold(lowered, () => {
+    const uploaded = this.hold(geoKey, () => {
       if (lowered.prebucketed) {
         const batches = [];
         for (let offset = 0, bIdx = 0; offset < lowered.batches.length; offset += BATCH_WORDS, bIdx += 1) {
@@ -1425,7 +1447,7 @@ export class AnalyticRenderer {
       regionEdges: 0, skirtEdges: 0, regionTiles: null, skirtTiles: null, wallsLoaded: false,
     };
     if (isCopper && !this.deferWalls) {
-      const edgeRes = this.hold(lowered, () => this.uploadEdges(lowered, slice.key, {
+      const edgeRes = this.hold(geoKey, () => this.uploadEdges(lowered, slice.key, {
         subMap: uploaded.subMap, addMap: uploaded.addMap, addCount: uploaded.addCount,
       }), "edges");
       wallFields = { ...edgeRes, wallsLoaded: true };
@@ -1434,9 +1456,13 @@ export class AnalyticRenderer {
       ...slice,
       ...uploaded,
       ...wallFields,
+      geoKey,
       uniform: this.device.createBuffer({ label: `analytic-slice-${slice.key}`, size: SLICE_UNIFORM_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
       shapeCount: lowered.shapes.length / SHAPE_WORDS,
       subtractShapes: lowered.subtractShapes,
+      fanVertexCount: lowered.fanVertices.length / 2,
+      coverCount: lowered.covers.length / COVER_WORDS,
+      approximations: lowered.stats,
       field: this.fieldOf(slice.key),
     };
     gpu.bindGroup = this.deferBindGroups ? null : this.bindGroup(gpu);
@@ -1558,7 +1584,7 @@ export class AnalyticRenderer {
   innerNeeded(context, visibleLayers = null) {
     if (!this.hasInnerSlices) return false;
     if (context?.compareMode || (context?.xray && !context?.quiet)) return true;
-    if (context && context.showBoard === false) return true;
+    if (context && context.showBoard === false && !context.quiet) return true;
     if (this.renderer?.innerCopperMode && this.renderer.innerCopperMode !== "none") return true;
     if (this.separated) return true;
     if (visibleLayers && visibleLayers.size && this.outerLayerIds?.size) {
@@ -1608,7 +1634,7 @@ export class AnalyticRenderer {
       if (gpu.role === "dielectric" && gpu.lowered) {
         if (!PLAIN_SLABS.has(gpu.lowered)) PLAIN_SLABS.set(gpu.lowered, plainSlab(gpu.lowered));
         const plain = PLAIN_SLABS.get(gpu.lowered);
-        if (plain) gpu.plain = this.uploadSlice({ ...gpu, lowered: plain, plain: null, tier: 1 });
+        if (plain) gpu.plain = this.uploadSlice({ ...gpu, geoKey: gpu.plainGeoKey || plain, lowered: plain, plain: null, tier: 1 });
       }
       this.slices.push(gpu);
       added.push(gpu);
@@ -1638,24 +1664,28 @@ export class AnalyticRenderer {
     if (!drop.length) return 0;
     const keptKeys = new Set();
     for (const slice of keep) {
-      if (slice.lowered) {
-        keptKeys.add(slice.lowered);
-        const edgeTag = EDGE_TAGS.get(slice.lowered);
+      const key = slice.geoKey || slice.lowered;
+      if (key) {
+        keptKeys.add(key);
+        const edgeTag = EDGE_TAGS.get(key);
         if (edgeTag) keptKeys.add(edgeTag);
       }
-      if (slice.plain?.lowered) keptKeys.add(slice.plain.lowered);
+      const plainKey = slice.plain?.geoKey || slice.plain?.lowered;
+      if (plainKey) keptKeys.add(plainKey);
     }
     const dropKeys = new Set();
     for (const slice of drop) {
       slice.uniform.destroy();
       slice.plain?.uniform?.destroy();
-      if (slice.lowered) {
-        dropKeys.add(slice.lowered);
-        this.detailWalls?.delete(slice.lowered);
-        const edgeTag = EDGE_TAGS.get(slice.lowered);
+      const key = slice.geoKey || slice.lowered;
+      if (key) {
+        dropKeys.add(key);
+        this.detailWalls?.delete(key);
+        const edgeTag = EDGE_TAGS.get(key);
         if (edgeTag) dropKeys.add(edgeTag);
       }
-      if (slice.plain?.lowered) dropKeys.add(slice.plain.lowered);
+      const plainKey = slice.plain?.geoKey || slice.plain?.lowered;
+      if (plainKey) dropKeys.add(plainKey);
     }
     for (const key of dropKeys) {
       if (!keptKeys.has(key) && this.held.has(key)) {
@@ -2143,7 +2173,13 @@ export class AnalyticRenderer {
       }
     };
     for (const slice of this.slices) {
-      if (!(slice.role === undefined || slice.role === "copper") || !slice.lowered) continue;
+      if (!(slice.role === undefined || slice.role === "copper")) continue;
+      if (!slice.lowered) {
+        if (slice._netSummary) {
+          for (const [net, box] of slice._netSummary.extents) grow(net, slice, box[0], box[1], box[2], box[3]);
+        }
+        continue;
+      }
       const { shapes, covers } = slice.lowered;
       const sw = new Uint32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
       const sf = new Float32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
@@ -2750,9 +2786,9 @@ export class AnalyticRenderer {
         shapes: slice.shapeCount,
         subtractShapes: slice.subtractShapes,
         regionBatches: slice.batches.length,
-        fanVertices: slice.lowered.fanVertices.length / 2,
-        covers: slice.lowered.covers.length / COVER_WORDS,
-        approximations: slice.lowered.stats,
+        fanVertices: slice.fanVertexCount ?? (slice.lowered ? slice.lowered.fanVertices.length / 2 : 0),
+        covers: slice.coverCount ?? (slice.lowered ? slice.lowered.covers.length / COVER_WORDS : 0),
+        approximations: slice.approximations ?? slice.lowered?.stats,
       })),
       overlay: this.overlay.mode,
       barrels: this.barrels ? { count: this.barrels.count, skipped: this.barrels.skipped } : null,
@@ -2773,8 +2809,36 @@ export class AnalyticRenderer {
       if (slice.role !== "dielectric" || !slice.lowered) continue;
       if (!PLAIN_SLABS.has(slice.lowered)) PLAIN_SLABS.set(slice.lowered, plainSlab(slice.lowered));
       const plain = PLAIN_SLABS.get(slice.lowered);
-      if (plain) slice.plain = this.uploadSlice({ ...slice, lowered: plain, plain: null });
+      if (plain) slice.plain = this.uploadSlice({ ...slice, geoKey: slice.plainGeoKey || plain, lowered: plain, plain: null });
     }
+  }
+
+  /**
+   * Release CPU-side lowered typed arrays after GPU upload while keeping compact
+   * net summaries so X-ray/isolation still work without pinning 10-40 MB per board.
+   */
+  releaseLoweredData() {
+    const summaryByGeoKey = new Map();
+    for (const slice of this.slices) {
+      if ((slice.role === undefined || slice.role === "copper") && slice.lowered && !slice._netSummary) {
+        const key = slice.geoKey || slice.lowered;
+        let summary = summaryByGeoKey.get(key);
+        if (!summary) {
+          summary = summarizeCopperSlice(slice, this.operationNets, this.holeCentres);
+          summaryByGeoKey.set(key, summary);
+        }
+        slice._netSummary = summary;
+      }
+      slice.lowered = null;
+      slice.step = null;
+      if (slice.plain) slice.plain.lowered = null;
+    }
+    for (const entry of this.twins?.values() || []) {
+      if (entry.low) entry.low.lowered = null;
+      if (entry.foot) entry.foot.lowered = null;
+      if (entry.copper) entry.copper.lowered = null;
+    }
+    for (const twin of this.onTopTwins?.values() || []) twin.lowered = null;
   }
 
   /** The slice a face draws: a separated stack's laminate as its plain slab. */

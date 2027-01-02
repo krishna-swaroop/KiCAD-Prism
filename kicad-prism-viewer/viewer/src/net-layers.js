@@ -29,9 +29,17 @@ export function netLayerIndex(slices, operationNets, centres) {
   };
   const seen = new Set();
   for (const slice of slices) {
-    if (!(slice.role === undefined || slice.role === "copper") || !slice.lowered || seen.has(slice.lowered)) continue;
-    // A slab's two faces share one lowering.
-    seen.add(slice.lowered);
+    if (!(slice.role === undefined || slice.role === "copper")) continue;
+    const idKey = slice.geoKey || slice.lowered || slice;
+    if (seen.has(idKey)) continue;
+    seen.add(idKey);
+    if (!slice.lowered) {
+      if (slice._netSummary) {
+        for (const net of slice._netSummary.routed) add(routed, net, slice.layerId);
+        for (const net of slice._netSummary.lands) add(lands, net, slice.layerId);
+      }
+      continue;
+    }
     const { shapes, covers, batches, subtractShapes = 0 } = slice.lowered;
     const words = new Uint32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
     const floats = new Float32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
@@ -51,4 +59,51 @@ export function netLayerIndex(slices, operationNets, centres) {
   }
   for (const [net, layers] of lands) if (!routed.has(net)) routed.set(net, layers);
   return routed;
+}
+
+/** Compact per-slice net summary (extents + routed/land net sets) so lowered arrays can be freed. */
+export function summarizeCopperSlice(slice, operationNets, centres) {
+  const extents = new Map();
+  const routed = new Set();
+  const lands = new Set();
+  if (!slice?.lowered || !operationNets?.length) return { extents, routed, lands };
+  const { shapes, covers, batches, subtractShapes = 0 } = slice.lowered;
+  const sw = new Uint32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
+  const sf = new Float32Array(shapes.buffer, shapes.byteOffset, shapes.byteLength / 4);
+  const grow = (net, x0, y0, x1, y1) => {
+    const e = extents.get(net);
+    if (!e) extents.set(net, [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)]);
+    else {
+      e[0] = Math.min(e[0], x0, x1); e[1] = Math.min(e[1], y0, y1);
+      e[2] = Math.max(e[2], x0, x1); e[3] = Math.max(e[3], y0, y1);
+    }
+  };
+  const subOffset = subtractShapes * SHAPE_WORDS;
+  for (let r = 0; r + SHAPE_WORDS <= sw.length; r += SHAPE_WORDS) {
+    const net = operationNets[sw[r + 1]] || 0;
+    if (!net) continue;
+    const [m4, m5, m6, m7, tx, ty, lx, ly, hx, hy] = [sf[r + 4], sf[r + 5], sf[r + 6], sf[r + 7], sf[r + 8], sf[r + 9], sf[r + 10], sf[r + 11], sf[r + 12], sf[r + 13]];
+    const xs = [m4 * lx + m5 * ly, m4 * hx + m5 * ly, m4 * lx + m5 * hy, m4 * hx + m5 * hy];
+    const ys = [m6 * lx + m7 * ly, m6 * hx + m7 * ly, m6 * lx + m7 * hy, m6 * hx + m7 * hy];
+    grow(net, Math.min(...xs) + tx, Math.min(...ys) + ty, Math.max(...xs) + tx, Math.max(...ys) + ty);
+    if (r >= subOffset) {
+      if (centres?.has(pointKey(tx, ty))) lands.add(net);
+      else routed.add(net);
+    }
+  }
+  const cw = new Uint32Array(covers.buffer, covers.byteOffset, covers.byteLength / 4);
+  const cf = new Float32Array(covers.buffer, covers.byteOffset, covers.byteLength / 4);
+  for (let r = 0; r + COVER_WORDS <= cw.length; r += COVER_WORDS) {
+    const net = operationNets[cw[r]] || 0;
+    if (net) grow(net, cf[r + 2], cf[r + 3], cf[r + 4], cf[r + 5]);
+  }
+  for (let batch = 0; batches && batch + BATCH_WORDS <= batches.length; batch += BATCH_WORDS) {
+    const [subtract, , , first, count] = batches.subarray(batch, batch + BATCH_WORDS);
+    if (subtract) continue;
+    for (let cover = first; cover < first + count; cover += 1) {
+      const net = operationNets[covers[cover * COVER_WORDS]];
+      if (net) routed.add(net);
+    }
+  }
+  return { extents, routed, lands };
 }

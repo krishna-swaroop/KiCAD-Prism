@@ -5,10 +5,12 @@ import {
   DEFAULT_HARNESS_COLOR,
   PREVIEW_ALPHA,
   SELECTED_HARNESS_COLOR,
+  harnessEntrySignature,
   harnessOverlayItems,
   harnessSignature,
   harnessTubes,
 } from "./harness-descriptor.js";
+import { drawnTubes } from "./harness-strands.js";
 
 test("shapes descriptor segments into tubes, with the amber default and flags", () => {
   const tubes = harnessTubes([{
@@ -67,4 +69,26 @@ test("the signature changes with the harnesses or their visibility", () => {
   assert.equal(harnessSignature(true, harnesses), harnessSignature(true, [...harnesses]));
   assert.notEqual(harnessSignature(true, harnesses), harnessSignature(false, harnesses));
   assert.notEqual(harnessSignature(true, harnesses), harnessSignature(true, [{ harness: "H1", segments: [], handles: [] }]));
+});
+
+test("per-harness entry signatures match identical content and drawnTubes reports budget truncation", () => {
+  const a = { harness: "H1", segments: [{ id: "s1", samplesMm: [0, 0, 0, 10, 0, 0], radiusMm: 1 }] };
+  const b = { harness: "H1", segments: [{ id: "s1", samplesMm: [0, 0, 0, 10, 0, 0], radiusMm: 1 }] };
+  const c = { harness: "H1", segments: [{ id: "s1", samplesMm: [1, 0, 0, 10, 0, 0], radiusMm: 1 }] };
+  assert.equal(harnessEntrySignature(a), harnessEntrySignature(b));
+  assert.notEqual(harnessEntrySignature(a), harnessEntrySignature(c));
+
+  const tubes = harnessTubes([{
+    harness: "H1",
+    segments: [{
+      id: "s1",
+      samplesMm: [0, 0, 0, 50, 0, 0, 100, 0, 0],
+      radiusMm: 2,
+      strands: [{ id: "w1", xMm: 0, yMm: 0, radiusMm: 0.5, color: [1, 0, 0, 1] }],
+    }],
+  }]);
+  const full = drawnTubes(tubes, 10_000);
+  const capped = drawnTubes(tubes, 1);
+  assert.equal(full.truncated, false);
+  assert.equal(capped.truncated, true);
 });

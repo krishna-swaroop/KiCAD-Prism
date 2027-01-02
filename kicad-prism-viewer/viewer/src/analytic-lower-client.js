@@ -356,6 +356,12 @@ export class GlobalLowerPool {
     return globalPoolInstance;
   }
 
+  /** Retire any active shared workers immediately (e.g. when unmounting the viewer). */
+  static retireShared() {
+    if (!globalPoolInstance) return;
+    globalPoolInstance.retire();
+  }
+
   constructor(url, maxWorkers) {
     this.url = url;
     this.maxWorkers = maxWorkers;
@@ -445,7 +451,7 @@ export class GlobalLowerPool {
     return live.reduce((best, m) => (m.depth < best.depth ? m : best), live[0]);
   }
 
-  async ensureOpen(member, packKey, bytes, wasmUrl) {
+  async ensureOpen(member, packKey, bytesOrLoader, wasmUrl) {
     const key = packKey || "default";
     const existing = member.openPacks.get(key);
     if (existing && member.alive) {
@@ -455,6 +461,7 @@ export class GlobalLowerPool {
       if (cachedHeader) return cachedHeader;
       member.openPacks.delete(key);
     }
+    const bytes = typeof bytesOrLoader === "function" ? await bytesOrLoader() : bytesOrLoader;
     if (!bytes) throw new Error("pack bytes missing for global worker");
     const module = await compiledWasm(wasmUrl);
     const copy = (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).slice();
@@ -582,19 +589,19 @@ export class GlobalLowerPool {
 }
 
 /** Pack proxy bound to the shared `GlobalLowerPool` (holds no permanent worker per board). */
-export function globalHostedPack(pool, packKey, bytes, header, wasmUrl) {
+export function globalHostedPack(pool, packKey, bytesOrLoader, header, wasmUrl) {
   const count = operationCount(header);
   return {
     header,
     hosted: true,
     async barrels() {
-      return (await pool.ask(packKey, bytes, wasmUrl, "barrels")).barrels;
+      return (await pool.ask(packKey, bytesOrLoader, wasmUrl, "barrels")).barrels;
     },
     async netIndices() {
-      return (await pool.ask(packKey, bytes, wasmUrl, "netIndices", { count })).indices;
+      return (await pool.ask(packKey, bytesOrLoader, wasmUrl, "netIndices", { count })).indices;
     },
     async binding(index) {
-      return (await pool.ask(packKey, bytes, wasmUrl, "binding", { index })).binding;
+      return (await pool.ask(packKey, bytesOrLoader, wasmUrl, "binding", { index })).binding;
     },
     free() {},
   };

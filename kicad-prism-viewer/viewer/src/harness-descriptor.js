@@ -125,6 +125,19 @@ export function harnessOverlayItems(harnesses) {
   return { handles, flags };
 }
 
+const entrySignatureCache = new WeakMap();
+
+/** Per-harness content signature, cached by object identity so unchanged references cost O(1). */
+export function harnessEntrySignature(entry) {
+  if (!entry || typeof entry !== "object") return JSON.stringify(entry);
+  let sig = entrySignatureCache.get(entry);
+  if (sig === undefined) {
+    sig = JSON.stringify(entry);
+    entrySignatureCache.set(entry, sig);
+  }
+  return sig;
+}
+
 /** A stable signature of what the harness rendering needs; upload only when it changes. */
 export function harnessSignature(showHarnesses, harnesses) {
   return JSON.stringify([Boolean(showHarnesses), list(harnesses)]);
