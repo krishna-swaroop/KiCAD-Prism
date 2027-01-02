@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyticOperationFeature, applyAnalyticVectors, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
+import { analyticOperationFeature, applyAnalyticVectors, attachAnalyticPack, describeAnalyticHit, fieldAlongRay, operationSliceKey, planArrows, sampleFieldRaster, viaOperations } from "./analytic-board.js";
+import { encodeLowered } from "./analytic-lower-cache.js";
 import { ANALYTIC_OPERATION_FEATURES } from "./analytic-scene.js";
+import { AnalyticRenderer } from "./analytic-renderer.js";
+import { SharedGeometry } from "./shared-geometry.js";
 
 // A 4 x 2 raster of v = x (mm) on a 1 mm pitch, origin at (0, 0); one hole.
 const field = {
@@ -200,4 +203,250 @@ test("arrows are laid on inner copper that is still loading", () => {
   applyAnalyticVectors({ analytic }, { quantity: "j", units: "A/m^2", x: grid(1), y: grid(0) });
   const words = new Uint32Array(drawn.data);
   assert.deepEqual(new Set(Array.from({ length: drawn.count }, (_, k) => words[k * 12 + 8])), new Set([1, 2]));
+});
+
+function withWebGpuStubs(fn) {
+  const prev = {
+    GPUBufferUsage: globalThis.GPUBufferUsage,
+    GPUTextureUsage: globalThis.GPUTextureUsage,
+    GPUShaderStage: globalThis.GPUShaderStage,
+    GPUColorWrite: globalThis.GPUColorWrite,
+  };
+  globalThis.GPUBufferUsage = { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32, INDEX: 16 };
+  globalThis.GPUTextureUsage = { TEXTURE_BINDING: 4, COPY_DST: 2 };
+  globalThis.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
+  globalThis.GPUColorWrite = { ALL: 15 };
+  return Promise.resolve().then(fn).finally(() => {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  });
+}
+
+function makeStubDevice() {
+  const buf = (size = 16) => ({ size, destroyed: false, destroy() { this.destroyed = true; } });
+  const tex = () => ({ destroyed: false, createView: () => ({}), destroy() { this.destroyed = true; } });
+  return {
+    createBuffer: ({ size }) => buf(size),
+    createTexture: () => tex(),
+    createSampler: () => ({}),
+    createShaderModule: () => ({}),
+    createBindGroupLayout: () => ({}),
+    createPipelineLayout: () => ({}),
+    createRenderPipeline: () => ({}),
+    createRenderPipelineAsync: async () => ({}),
+    createBindGroup({ entries }) {
+      for (const entry of entries || []) {
+        if (entry?.resource && "buffer" in entry.resource && !entry.resource.buffer) {
+          throw new TypeError("GPUBindGroupEntry.resource.buffer must not be null");
+        }
+      }
+      return {};
+    },
+    queue: { writeBuffer() {}, writeTexture() {} },
+  };
+}
+
+function makeStubRenderer(device) {
+  const buf = () => ({ size: 64, destroy() {} });
+  return {
+    device,
+    format: "bgra8unorm",
+    stencil: true,
+    sampleCount: 1,
+    disposed: false,
+    entries: [],
+    globalBuffer: buf(),
+    analyticGlobalBuffer: buf(),
+    netMaskBuffer: buf(),
+    layerOffsetBuffer: buf(),
+    occurrenceBuffer: buf(),
+    placementBuffer: buf(),
+    invalidate() {},
+    invalidateGpuBytes() {},
+    dispose() {
+      this.disposed = true;
+      this.globalBuffer = null;
+      this.analyticGlobalBuffer = null;
+      this.netMaskBuffer = null;
+      this.layerOffsetBuffer = null;
+      this.occurrenceBuffer = null;
+      this.placementBuffer = null;
+    },
+  };
+}
+
+function makeMinimalPack(loweredByKey, { onBarrels } = {}) {
+  const bounds = { min_x_nm: 0, min_y_nm: 0, max_x_nm: 10_000_000, max_y_nm: 10_000_000 };
+  const header = {
+    stack: {
+      slices: [
+        { order: 0, key: "copper.front", role: "conductor", kicad_layer: "F.Cu", thickness_nm: 35_000 },
+        { order: 1, key: "copper.in1", role: "conductor", kicad_layer: "In1.Cu", thickness_nm: 35_000 },
+        { order: 2, key: "copper.back", role: "conductor", kicad_layer: "B.Cu", thickness_nm: 35_000 },
+      ],
+    },
+    chunks: [
+      { slice_key: "copper.front", first_operation_index: 0, operation_count: 1, bounds },
+      { slice_key: "copper.in1", first_operation_index: 1, operation_count: 1, bounds },
+      { slice_key: "copper.back", first_operation_index: 2, operation_count: 1, bounds },
+    ],
+  };
+  const sliceData = (key) => loweredByKey.get(key) || {
+    shapes: new Uint32Array(20),
+    subtractShapes: 0,
+    fanVertices: new Float32Array(0),
+    covers: new Uint32Array(0),
+    batches: new Uint32Array(0),
+    contourEdges: new Float32Array([0, 0, 10, 0, 10, 0, 10, 10, 10, 10, 0, 10, 0, 10, 0, 0]),
+    contourEdgeOperations: new Uint32Array([0, 0, 0, 0]),
+    outlineEdges: new Float32Array(0),
+    outlineShapes: new Uint32Array(0),
+    stats: { operations: 1, degraded: false },
+  };
+  return {
+    header,
+    hosted: true,
+    async barrels() {
+      if (onBarrels) await onBarrels();
+      return { floats: new Float32Array(0), words: new Uint32Array(0), skipped: 0 };
+    },
+    async netIndices() { return new Uint32Array([0, 0, 0]); },
+    async binding() { return null; },
+    lowerSlice(key) { return sliceData(key); },
+    free() {},
+  };
+}
+
+test("Finding 1: second copy attaches after releaseLowered without OPFS, and loads inner/walls with its own loader after first copy is removed", async () => {
+  await withWebGpuStubs(async () => {
+    const device = makeStubDevice();
+    const layers = [
+      { id: 1, name: "F.Cu", kind: "copper", z_mm: 1.5825, thickness_mm: 0.035 },
+      { id: 2, name: "In1.Cu", kind: "copper", z_mm: 0.7975, thickness_mm: 0.035 },
+      { id: 3, name: "B.Cu", kind: "copper", z_mm: 0.0175, thickness_mm: 0.035 },
+    ];
+    const pack1 = makeMinimalPack(new Map());
+    const pack2 = makeMinimalPack(new Map());
+    let firstAborted = false;
+    let firstLoaderCalls = 0;
+    let secondLoaderCalls = 0;
+    const fakeGlobalPool = {
+      async lower(_packKey, bytesOrLoader, _wasmUrl, keys) {
+        const bytes = typeof bytesOrLoader === "function" ? await bytesOrLoader() : bytesOrLoader;
+        if (!bytes) throw new Error("pack bytes missing for global worker");
+        const out = new Map();
+        for (const k of keys) out.set(k, encodeLowered(pack1.lowerSlice(k)));
+        return out;
+      },
+      async ask() { return { clip: null }; },
+    };
+    const ensureBytes1 = async () => {
+      firstLoaderCalls += 1;
+      if (firstAborted) throw new Error("first copy aborted");
+      return new Uint8Array([1, 2, 3, 4]);
+    };
+    const ensureBytes2 = async () => {
+      secondLoaderCalls += 1;
+      return new Uint8Array([1, 2, 3, 4]);
+    };
+
+    const first = await attachAnalyticPack({
+      renderer: makeStubRenderer(device),
+      layers,
+      colorFor: () => [0.8, 0.5, 0.2, 1],
+      pack: pack1,
+      cache: null,
+      globalPool: fakeGlobalPool,
+      packKey: "board-a",
+      ensureBytes: ensureBytes1,
+    });
+    // Simulate LRU eviction emptying the first copy's lowered slices, then removing the first copy.
+    first.releaseLowered();
+    assert.equal(first.lowered.size, 0);
+
+    // Attach second copy after releaseLowered with no OPFS cache, using its own ensureBytes.
+    const second = await attachAnalyticPack({
+      renderer: makeStubRenderer(device),
+      layers,
+      colorFor: () => [0.8, 0.5, 0.2, 1],
+      pack: pack2,
+      cache: null,
+      globalPool: fakeGlobalPool,
+      packKey: "board-a",
+      ensureBytes: ensureBytes2,
+      copyOf: first,
+    });
+    assert.ok(second.analytic.slices.length > 0, "second copy attached after releaseLowered without OPFS");
+
+    // Now remove/abort first copy and release second copy's lowered slices too.
+    firstAborted = true;
+    second.releaseLowered();
+    const prevFirstCalls = firstLoaderCalls;
+
+    // Inner layers, walls, and steps on second copy must use second copy's loader, never the removed first copy's.
+    const inner = await second.loadInner();
+    assert.ok(inner.slices.length > 0, "second copy must load inner slices after first copy is removed");
+    assert.equal(firstLoaderCalls, prevFirstCalls, "removed first copy's loader must never be called");
+    assert.ok(secondLoaderCalls >= 2, "second copy used its own byte loader");
+
+    const walls = await second.analytic.onRequestWalls(second.analytic.slices[0]);
+    assert.ok(walls, "onRequestWalls must succeed on copy after releaseLowered without OPFS");
+
+    const step = await second.analytic.onRequestStep(second.analytic.slices[0], second.analytic.slices[0]);
+    assert.ok(step, "onRequestStep must succeed on copy after releaseLowered without OPFS");
+
+    // Verify stepGeoKeyFor shares the exact same key object across copies.
+    assert.equal(
+      first.analytic.stepGeoKeyFor({ key: "copper.front" }, { key: "mask.front" }),
+      second.analytic.stepGeoKeyFor({ key: "copper.front" }, { key: "mask.front" }),
+      "copies must share mask step geoKey object",
+    );
+
+    first.analytic.destroy();
+    second.analytic.destroy();
+  });
+});
+
+test("Finding 3: removing a board while attaching destroys AnalyticRenderer and leaks no SharedGeometry buffers", async () => {
+  await withWebGpuStubs(async () => {
+    const device = makeStubDevice();
+    const renderer = makeStubRenderer(device);
+    const layers = [
+      { id: 1, name: "F.Cu", kind: "copper", z_mm: 1.5825, thickness_mm: 0.035 },
+      { id: 3, name: "B.Cu", kind: "copper", z_mm: 0.0175, thickness_mm: 0.035 },
+    ];
+    // Dispose renderer mid-attach (during pack.barrels(), after slices have been uploaded to SharedGeometry).
+    const pack = makeMinimalPack(new Map(), {
+      onBarrels() {
+        renderer.dispose();
+      },
+    });
+    const fakeGlobalPool = {
+      async lower(_packKey, bytesOrLoader, _wasmUrl, keys) {
+        const bytes = typeof bytesOrLoader === "function" ? await bytesOrLoader() : bytesOrLoader;
+        const out = new Map();
+        for (const k of keys) out.set(k, encodeLowered(pack.lowerSlice(k)));
+        return out;
+      },
+      async ask() { return { clip: null }; },
+    };
+    await assert.rejects(
+      attachAnalyticPack({
+        renderer,
+        layers,
+        colorFor: () => [0.8, 0.5, 0.2, 1],
+        pack,
+        cache: null,
+        globalPool: fakeGlobalPool,
+        packKey: "board-drop",
+        ensureBytes: async () => new Uint8Array([9, 9, 9]),
+      }),
+    );
+    // Access the SharedGeometry table for this device via a fresh AnalyticRenderer on the same device.
+    const probe = new AnalyticRenderer(makeStubRenderer(device));
+    assert.equal(probe.geometry.entries.size, 0, "no GPU buffers may remain leaked in SharedGeometry after aborted attach");
+    probe.destroy();
+  });
 });

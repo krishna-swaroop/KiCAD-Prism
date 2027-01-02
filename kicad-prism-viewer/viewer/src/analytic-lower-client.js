@@ -224,6 +224,14 @@ export class LowerPool {
 function stop(member, reason) {
   member.alive = false;
   member.worker.terminate();
+  if (member.highQueue?.length || member.normalQueue?.length) {
+    const queued = [...(member.highQueue || []), ...(member.normalQueue || [])];
+    if (member.highQueue) member.highQueue.length = 0;
+    if (member.normalQueue) member.normalQueue.length = 0;
+    member.depth = 0;
+    const err = new Error(reason);
+    for (const task of queued) task.reject(err);
+  }
   const waiting = [...member.pending.values()];
   member.pending.clear();
   for (const settle of waiting) settle({ error: reason });
@@ -359,7 +367,10 @@ export class GlobalLowerPool {
   /** Retire any active shared workers immediately (e.g. when unmounting the viewer). */
   static retireShared() {
     if (!globalPoolInstance) return;
-    globalPoolInstance.retire();
+    const pool = globalPoolInstance;
+    globalPoolInstance = null;
+    pool.closed = true;
+    pool.retire();
   }
 
   constructor(url, maxWorkers) {
@@ -410,7 +421,8 @@ export class GlobalLowerPool {
 
   bumpIdle() {
     if (this.retireTimer) clearTimeout(this.retireTimer);
-    if (this.inFlight > 0 || !this.members.length) return;
+    this.retireTimer = null;
+    if (this.closed || this.inFlight > 0 || !this.members.length) return;
     this.retireTimer = setTimeout(() => {
       if (this.inFlight === 0) this.retire();
     }, GLOBAL_IDLE_RETIRE_MS);
@@ -452,18 +464,22 @@ export class GlobalLowerPool {
   }
 
   async ensureOpen(member, packKey, bytesOrLoader, wasmUrl) {
+    if (!member.alive) throw new Error("worker retired");
     const key = packKey || "default";
     const existing = member.openPacks.get(key);
     if (existing && member.alive) {
       member.openPacks.delete(key);
       member.openPacks.set(key, existing);
       const cachedHeader = await existing;
+      if (!member.alive) throw new Error("worker retired");
       if (cachedHeader) return cachedHeader;
       member.openPacks.delete(key);
     }
     const bytes = typeof bytesOrLoader === "function" ? await bytesOrLoader() : bytesOrLoader;
+    if (!member.alive) throw new Error("worker retired");
     if (!bytes) throw new Error("pack bytes missing for global worker");
     const module = await compiledWasm(wasmUrl);
+    if (!member.alive) throw new Error("worker retired");
     const copy = (bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)).slice();
     const opening = new Promise((resolve) => {
       member.pending.set(0, (data) => resolve(data.error ? null : data.header));
@@ -510,6 +526,7 @@ export class GlobalLowerPool {
             if (!hdr) throw new Error("could not open pack in global worker");
           }
           try {
+            if (!member.alive) throw new Error("worker retired");
             return await new Promise((resolve, reject) => {
               const id = this.nextId++;
               member.pending.set(id, (data) => (data.error ? reject(new Error(data.error)) : resolve(data)));

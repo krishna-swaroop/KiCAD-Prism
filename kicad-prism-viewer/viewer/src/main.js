@@ -25,7 +25,7 @@ import {
   planComponentVisibility,
   planXrayVisibility,
 } from "./component-visibility.js";
-import { componentPrefetchFits, componentRetryDue, noteComponentFailure } from "./component-retry.js";
+import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
 import {
   applyIsolationPrefs,
   applyNetProbePrefs,
@@ -82,6 +82,7 @@ import { sharedHold } from "./shared-geometry.js";
 import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
+import { componentEntryBytes, projectWorldBoxPx, stepSystemTiers } from "./system-tiers.js";
 
 const COPPER_TILE_GPU_BUDGET_BYTES = 512 * 1024 * 1024;
 const COPPER_TILE_PREFETCH_MARGIN = 0.65;
@@ -882,41 +883,62 @@ function makePackByteLoader(packUrl, b, wasmUrl) {
   };
 }
 
+function makeLazyStoredPack(record, globalPool, packKey, ensureBytes, wasmUrl) {
+  return lazyStoredPack(record, async () => {
+    const fetched = await ensureBytes();
+    if (globalPool) {
+      const header = await globalPool.header(packKey, fetched, wasmUrl);
+      if (header) return globalHostedPack(globalPool, packKey, ensureBytes, header, wasmUrl);
+    }
+    return openAnalyticPack(fetched);
+  });
+}
+
 /**
  * V2a (ADR amendment V2 §2.1): open an analytic bundle's pack and build the
  * board scene from its header and the stackup. The pack stays open, in a
  * worker, on `b.analyticSource` for the board's attach.
  */
 async function openAnalyticSource(b, token, performanceTimings) {
+  const assets = b.semanticGeometry.assets || {};
+  const cacheKey = b.semanticGeometry.cache_key || "";
+  const wasmUrl = analyticWasmUrl();
+  const packKey = cacheKey || assets.analytic_pack || "";
+  const globalPool = GlobalLowerPool.shared();
   const drawn = system && systemBoards().find((other) => other !== b && other.bundleUrl === b.bundleUrl && other.analytic);
   if (drawn) {
-    const { pack, stackup } = drawn.analytic;
+    const { pack: drawnPack, stackup, cachedRecord } = drawn.analytic;
+    const ensureBytes = assets.analytic_pack ? makePackByteLoader(assets.analytic_pack, b, wasmUrl) : null;
+    let copyPack;
+    if (cachedRecord && ensureBytes) {
+      copyPack = sharedHold(makeLazyStoredPack(cachedRecord, globalPool, packKey, ensureBytes, wasmUrl));
+    } else if (drawnPack?.hosted && globalPool && ensureBytes) {
+      copyPack = sharedHold(globalHostedPack(globalPool, packKey, ensureBytes, drawnPack.header, wasmUrl));
+    } else {
+      copyPack = drawnPack.again();
+    }
     b.analyticSource = {
       bytes: null,
-      pack: pack.again(),
+      pack: copyPack,
       stackup,
+      cachedRecord: cachedRecord || null,
       pool: null,
-      globalPool: GlobalLowerPool.shared(),
-      packKey: b.semanticGeometry?.cache_key || "",
-      ensureBytes: null,
+      globalPool,
+      packKey,
+      ensureBytes,
       cachedClip: drawn.analytic.clipMask || null,
       attaching: false,
       copyOf: drawn.analytic,
     };
     b.stackup = stackup;
-    b.scene.manifest = analyticSceneManifest(pack.header, stackup);
+    b.scene.manifest = analyticSceneManifest(drawnPack.header, stackup);
     return true;
   }
-  const assets = b.semanticGeometry.assets || {};
   if (!assets.analytic_pack) throw new Error("The analytic bundle names no pack");
-  const cacheKey = b.semanticGeometry.cache_key || "";
   const cacheIdentity = b.assetCache && cacheKey
     ? { cacheKey, wasmKey: analyticWasmKey(), toleranceNm: DEFAULT_TOLERANCE_NM }
     : null;
   const stackupPromise = assets.stackup ? fetchJson(assets.stackup, b).catch(() => null) : Promise.resolve(null);
-  const wasmUrl = analyticWasmUrl();
-  const packKey = cacheKey || assets.analytic_pack;
-  const globalPool = GlobalLowerPool.shared();
   const ensureBytes = makePackByteLoader(assets.analytic_pack, b, wasmUrl);
   let started = performance.now();
   // Check OPFS Tier 0 record BEFORE fetching board.kmpack or spawning any worker.
@@ -937,16 +959,9 @@ async function openAnalyticSource(b, token, performanceTimings) {
     performanceTimings.analytic_pack_open_ms = performance.now() - started;
     performanceTimings.analytic_pack_hosted = true;
     if (!viewerSessionActive(token) || b.abort?.signal?.aborted) return false;
-    const pack = lazyStoredPack(cachedRecord, async () => {
-      const fetched = await ensureBytes();
-      if (globalPool) {
-        const header = await globalPool.header(packKey, fetched, wasmUrl);
-        if (header) return globalHostedPack(globalPool, packKey, ensureBytes, header, wasmUrl);
-      }
-      return openAnalyticPack(fetched);
-    });
+    const pack = makeLazyStoredPack(cachedRecord, globalPool, packKey, ensureBytes, wasmUrl);
     b.analyticSource = {
-      bytes: null, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
+      bytes: null, pack: sharedHold(pack), stackup, cachedRecord, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
     };
     b.stackup = stackup;
     b.scene.manifest = analyticSceneManifest(pack.header, stackup);
@@ -970,7 +985,7 @@ async function openAnalyticSource(b, token, performanceTimings) {
     return false;
   }
   b.analyticSource = {
-    bytes, pack: sharedHold(pack), stackup, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
+    bytes, pack: sharedHold(pack), stackup, cachedRecord: null, pool: null, globalPool, packKey, ensureBytes, cachedClip, attaching: false, copyOf: null,
   };
   b.stackup = stackup;
   b.scene.manifest = analyticSceneManifest(pack.header, stackup);
@@ -1010,6 +1025,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
     packKey: source.packKey,
     ensureBytes: source.ensureBytes,
     cachedClip: source.cachedClip,
+    netIds: source.copyOf?.netIds || null,
     copyOf: source.copyOf,
   };
   const started = performance.now();
@@ -1040,6 +1056,7 @@ async function loadAnalyticBoard(token, b, performanceTimings) {
   }
   b.renderer.setAnalytic(full.analytic);
   full.stackup = source.stackup;
+  full.cachedRecord = source.cachedRecord || null;
   b.analytic = full;
   applyVias(b);
   full.analytic.onInnerSlices = () => innerCopperArrived(b);
@@ -3909,7 +3926,12 @@ function evictComponentTier(b, now, force = false) {
 /** Unload a board's GPU analytic slices and renderer to recover GPU budget; reloads from cache on demand. */
 function unloadSystemBoard(b, now) {
   if (!system || !b?.renderer || b.loadState !== "loaded") return false;
-  b.evictedGpuBytes = b.renderer.gpuMemoryBytes();
+  const beforeGpu = system.scene.gpuMemoryBytes();
+  const compBytes = componentEntryBytes(b.scene.componentEntries);
+  if (b.scene.componentTier === "loaded" && compBytes > 0) {
+    b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes || 0, compBytes);
+  }
+  const ownNonTarget = Math.max(0, b.renderer.gpuMemoryBytes() - b.renderer.targetMemoryBytes());
   b.evictedAt = now;
   b.abort?.abort();
   releaseAnalytic(b);
@@ -3918,32 +3940,42 @@ function unloadSystemBoard(b, now) {
   b.scene.componentEntries = [];
   b.scene.componentTier = "idle";
   b.loadState = "evicted";
+  const freed = Math.max(0, beforeGpu - system.scene.gpuMemoryBytes());
+  b.evictedGpuBytes = Math.max(freed, ownNonTarget);
   if (board === b) unfocusBoard();
   return true;
 }
 
-/** Projected radius in CSS pixels of `b`'s largest visible occurrence, or 0 when hidden/off-screen. */
+/** Projected radius in CSS pixels of `b`'s largest visible occurrence (loaded or evicted), or 0 when hidden/off-screen. */
 function boardScreenPx(b, planes, lod) {
-  if (!b?.renderer?.occurrenceCount || !lod) return 0;
-  const localBounds = b.scene.runtimeBounds;
-  if (!localBounds) return 0;
-  const matrices = b.renderer.occurrenceMatrices || [];
+  if (!b || !lod) return 0;
   let best = 0;
-  for (let i = 0; i < matrices.length; i += 1) {
-    const box = transformBounds(matrices[i], localBounds);
-    if (!box || (planes && boxOutside(planes, box))) continue;
-    const radius = boundsRadius(box);
-    let px;
-    if (lod.orthographic) {
-      px = radius * lod.pixelScale;
-    } else {
-      const cx = (box[0] + box[3]) * 0.5 - lod.eye[0];
-      const cy = (box[1] + box[4]) * 0.5 - lod.eye[1];
-      const cz = (box[2] + box[5]) * 0.5 - lod.eye[2];
-      const dist = Math.hypot(cx, cy, cz);
-      px = radius * lod.pixelScale / Math.max(0.001, dist);
+  if (b.renderer?.occurrenceCount && b.scene.runtimeBounds) {
+    const localBounds = b.scene.runtimeBounds;
+    const matrices = b.renderer.occurrenceMatrices || [];
+    for (let i = 0; i < matrices.length; i += 1) {
+      const box = transformBounds(matrices[i], localBounds);
+      const px = projectWorldBoxPx(box, planes, lod);
+      if (px > best) best = px;
     }
+    return best;
+  }
+  if (!system) return 0;
+  let sawPlaced = false;
+  for (const item of system.placed || []) {
+    if (item.occurrence?.assetId !== b.key || !item.worldBounds) continue;
+    sawPlaced = true;
+    const px = projectWorldBoxPx(item.worldBounds, planes, lod);
     if (px > best) best = px;
+  }
+  if (!sawPlaced && b.bundleToBoard && b.scene.runtimeBounds && system.descriptor) {
+    for (const occ of drawnOccurrences(system.descriptor)) {
+      if (occ.assetId !== b.key) continue;
+      const world = explodedWorldMatrix(occ.worldMatrix, occ.explode, system.explode);
+      const box = transformBounds(assetOccurrenceMatrix(world, b.bundleToBoard), b.scene.runtimeBounds);
+      const px = projectWorldBoxPx(box, planes, lod);
+      if (px > best) best = px;
+    }
   }
   return best;
 }
@@ -3952,155 +3984,42 @@ function manageSystemTiers(now) {
   if (!system) return;
   if (now - (system.tiersCheckedAt || 0) < 250) return;
   system.tiersCheckedAt = now;
-  const boards = systemBoards();
-  const budget = state.gpuBudgetBytes;
-  let totalGpu = system.scene.gpuMemoryBytes();
+  const allBoards = [...system.boards.values()];
   const planes = panel?.matrix ? frustumPlanes(panel.matrix) : null;
   const lod = panel?.lod || null;
-  const thresholds = system.scene.lodThresholds || LOD_THRESHOLDS;
-  const smallSystem = system.boards.size <= SMALL_SYSTEM_BOARDS;
+  const placedAssetIds = system.descriptor
+    ? new Set(drawnOccurrences(system.descriptor).map((o) => o.assetId).filter(Boolean))
+    : new Set();
 
-  let inFlightComponents = 0;
-  const candidates = [];
-  for (const b of boards) {
-    if (!b.renderer) continue;
-    const px = boardScreenPx(b, planes, lod);
-    b.lastProjectedPx = px;
-    if (px > 0 && b.renderer.occurrenceCount > 0) b.lastVisibleAt = now;
-    const counts = b.renderer.cullCounts;
-    const isFull = counts.full > 0 || px >= thresholds.fullPx * 0.85;
-    const isApproaching = !isFull && (counts.board > 0 || px >= thresholds.boardPx * 0.65);
-    const smallWanted = smallSystem && b.renderer.occurrenceCount > 0;
-    if (isFull || ((isApproaching || smallWanted) && totalGpu < budget)) {
-      b.scene.componentsWantedAt = now;
-    }
-    if (
-      b.scene.componentTier === "failed"
-      && componentRetryDue(now, b.scene.componentFailures, b.scene.componentRetryAt)
-    ) {
-      b.scene.componentTier = "idle";
-    }
-    if (b.scene.componentTier === "loading") inFlightComponents += 1;
-    if (b.scene.componentTier === "idle" && b.semanticGeometry.assets?.components_glb) {
-      if (isFull) candidates.push({ b, priority: 2, px });
-      else if (isApproaching || smallWanted) candidates.push({ b, priority: 1, px });
-    }
-    b.gpuBytes = b.renderer.gpuMemoryBytes();
-  }
-
-  // Load components for nearest / largest-on-screen boards first within GPU budget.
-  if (candidates.length && inFlightComponents < MAX_CONCURRENT_COMPONENT_LOADS) {
-    candidates.sort((a, c) => (c.priority - a.priority) || (c.px - a.px));
-    let projectedGpu = totalGpu;
-    for (const { b, priority } of candidates) {
-      if (inFlightComponents >= MAX_CONCURRENT_COMPONENT_LOADS) break;
-      const estBytes = b.scene.componentEvictedBytes || 4 * 1024 * 1024;
-      if (priority < 2 && !componentPrefetchFits(projectedGpu, budget, estBytes)) continue;
-      inFlightComponents += 1;
-      projectedGpu += estBytes;
+  stepSystemTiers({
+    now,
+    boards: allBoards,
+    budget: state.gpuBudgetBytes,
+    thresholds: system.scene.lodThresholds || LOD_THRESHOLDS,
+    smallSystem: system.boards.size <= SMALL_SYSTEM_BOARDS,
+    hasLod: Boolean(lod),
+    maxConcurrentComponents: MAX_CONCURRENT_COMPONENT_LOADS,
+    wallIdleEvictMs: WALL_IDLE_EVICT_MS,
+    innerIdleEvictMs: INNER_IDLE_EVICT_MS,
+    componentIdleEvictMs: COMPONENT_IDLE_EVICT_MS,
+    getTotalGpu: () => system.scene.gpuMemoryBytes(),
+    getBoardPx: (b) => boardScreenPx(b, planes, lod),
+    isBoardPlaced: (b) => (b.renderer ? b.renderer.occurrenceCount > 0 : placedAssetIds.has(b.key)),
+    canReload: (b) => assetLoadable(b.asset),
+    canEvictInner: (b) => !boardSeparated(b) && boardShown(b) && !systemXray() && b.renderer?.innerCopperMode === "none",
+    loadComponents: (b) => {
       void loadComponents(activeViewerToken, b)
         .catch((error) => console.warn("Failed to load components", error));
-    }
-  }
-
-  const detailReclaimThreshold = 450 * 1024 * 1024;
-  if (totalGpu > detailReclaimThreshold) {
-    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
-      if (totalGpu <= detailReclaimThreshold) break;
-      const analytic = b.analytic?.analytic;
-      if (!analytic || now - (analytic.lastWallUseAt || 0) <= 5000) continue;
-      if (analytic.evictDetailBuffers?.()) {
-        b.gpuBytes = b.renderer.gpuMemoryBytes();
-        totalGpu = system.scene.gpuMemoryBytes();
-      }
-    }
-  }
-  if (totalGpu > detailReclaimThreshold) {
-    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
-      if (totalGpu <= detailReclaimThreshold) break;
-      const analytic = b.analytic?.analytic;
-      if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= 5000) continue;
-      if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
-      if (analytic.evictInnerSlices?.()) {
-        b.gpuBytes = b.renderer.gpuMemoryBytes();
-        totalGpu = system.scene.gpuMemoryBytes();
-      }
-    }
-  }
-  if (totalGpu > budget) {
-    // Pass 1: evict idle Tier 2 deferred copper walls and conformal steps (oldest first).
-    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastWallUseAt || 0) - (c.analytic?.analytic?.lastWallUseAt || 0))) {
-      if (totalGpu <= budget) break;
-      const analytic = b.analytic?.analytic;
-      if (!analytic || now - (analytic.lastWallUseAt || 0) <= WALL_IDLE_EVICT_MS) continue;
-      if (analytic.evictDetailBuffers?.()) {
-        b.gpuBytes = b.renderer.gpuMemoryBytes();
-        totalGpu = system.scene.gpuMemoryBytes();
-      }
-    }
-  }
-  if (totalGpu > budget) {
-    // Pass 2: evict idle Tier 1 inner slices on solid unexploded boards (oldest first).
-    for (const b of [...boards].sort((a, c) => (a.analytic?.analytic?.lastInnerUseAt || 0) - (c.analytic?.analytic?.lastInnerUseAt || 0))) {
-      if (totalGpu <= budget) break;
-      const analytic = b.analytic?.analytic;
-      if (!analytic || !analytic.innerLoaded || now - (analytic.lastInnerUseAt || 0) <= INNER_IDLE_EVICT_MS) continue;
-      if (boardSeparated(b) || !boardShown(b) || systemXray() || b.renderer.innerCopperMode !== "none") continue;
-      if (analytic.evictInnerSlices?.()) {
-        b.gpuBytes = b.renderer.gpuMemoryBytes();
-        totalGpu = system.scene.gpuMemoryBytes();
-      }
-    }
-  }
-  if (totalGpu > budget) {
-    // Pass 3: evict component tiers — idle first, then forced on non-full / smallest boards if still over budget.
-    const byDistance = [...boards].sort((a, c) => (a.renderer.cullCounts.full - c.renderer.cullCounts.full)
-      || ((a.lastProjectedPx || 0) - (c.lastProjectedPx || 0))
-      || (a.scene.componentsWantedAt - c.scene.componentsWantedAt));
-    for (const force of [false, true]) {
-      for (const b of byDistance) {
-        if (totalGpu <= budget) break;
-        if (force && b === board && b.renderer.cullCounts.full > 0) continue;
-        if (evictComponentTier(b, now, force)) {
-          const before = totalGpu;
-          b.gpuBytes = b.renderer.gpuMemoryBytes();
-          totalGpu = system.scene.gpuMemoryBytes();
-          // A copy sharing its parts with another frees nothing: keep the most they ever took.
-          b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, before - totalGpu);
-        }
-      }
-    }
-  }
-  if (totalGpu > budget) {
-    // Pass 4: unload whole boards to recover budget — hidden first, then off-screen, then smallest unfocused.
-    const unloadOrder = [...boards].filter((b) => b.renderer && b.loadState === "loaded").sort((a, c) => {
-      const rank = (x) => (x.renderer.occurrenceCount === 0 ? 0 : (x.lastProjectedPx || 0) === 0 ? 1 : x === board ? 3 : 2);
-      return (rank(a) - rank(c))
-        || ((a.lastProjectedPx || 0) - (c.lastProjectedPx || 0))
-        || ((a.lastVisibleAt || 0) - (c.lastVisibleAt || 0));
-    });
-    let unloaded = false;
-    for (const b of unloadOrder) {
-      if (totalGpu <= budget) break;
-      if (unloadSystemBoard(b, now)) {
-        unloaded = true;
-        totalGpu = system.scene.gpuMemoryBytes();
-      }
-    }
-    if (unloaded) placeSystem({ relabel: false });
-  }
-  // Reload evicted boards that are placed and now fit back within budget.
-  if (totalGpu < budget * 0.9 && system.descriptor) {
-    const placedAssetIds = new Set((system.descriptor.occurrences || []).map((o) => o.assetId).filter(Boolean));
-    const toReload = [...system.boards.values()]
-      .filter((b) => b.loadState === "evicted" && placedAssetIds.has(b.key) && assetLoadable(b.asset) && now - (b.evictedAt || 0) > 1000)
-      .sort((a, c) => (c.lastProjectedPx || 0) - (a.lastProjectedPx || 0));
-    for (const b of toReload) {
-      if (totalGpu + (b.evictedGpuBytes || 0) >= budget * 0.9) continue;
-      totalGpu += b.evictedGpuBytes || 0;
+    },
+    evictDetail: (b) => Boolean(b.analytic?.analytic?.evictDetailBuffers?.()),
+    evictInner: (b) => Boolean(b.analytic?.analytic?.evictInnerSlices?.()),
+    evictComponents: (b, force) => evictComponentTier(b, now, force),
+    unloadBoard: (b) => unloadSystemBoard(b, now),
+    reloadBoard: (b) => {
       void loadSystemBoard(b, activeViewerToken);
-    }
-  }
+    },
+    onBoardsUnloaded: () => placeSystem({ relabel: false }),
+  });
 }
 
 function manageTiers(now, b = board) {

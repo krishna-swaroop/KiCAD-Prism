@@ -83,10 +83,17 @@ export async function attachAnalyticPack({
     mark = now;
   };
   let packBytes = bytes || null;
-  const loadPackBytes = async () => {
-    if (packBytes) return packBytes;
-    if (ensureBytes) packBytes = await ensureBytes();
-    return packBytes;
+  let pendingPackBytes = null;
+  const loadPackBytes = () => {
+    if (packBytes) return Promise.resolve(packBytes);
+    if (!ensureBytes) return Promise.resolve(null);
+    if (!pendingPackBytes) {
+      pendingPackBytes = Promise.resolve(ensureBytes()).then((loaded) => {
+        packBytes = loaded;
+        return loaded;
+      }).finally(() => { pendingPackBytes = null; });
+    }
+    return pendingPackBytes;
   };
   // The caller may have opened the pack already (`pack`): in the bundle viewer it is
   // either cached (`lazyStoredPack`) or hosted by the shared pool (`globalHostedPack`).
@@ -123,7 +130,7 @@ export async function attachAnalyticPack({
   const edgeKeys = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.key));
   const wasmUrl = wasm ?? analyticWasmUrl();
   const fromWorkers = !missing.length ? new Map()
-    : globalPool ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", await loadPackBytes(), wasmUrl, missing, tolerance, weights, store, edgeKeys)
+    : globalPool ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", loadPackBytes, wasmUrl, missing, tolerance, weights, store, edgeKeys)
     : pool ? await pool.lower(missing, tolerance, weights, store, edgeKeys)
     : await lowerSlicesInWorkers(await loadPackBytes(), missing, tolerance, wasmUrl, { weights, edgeKeys });
   timings.lowerIn = !missing.length ? "none" : fromWorkers ? "workers" : "main";
@@ -166,102 +173,115 @@ export async function attachAnalyticPack({
   lap("lower");
   // Compiled off the frame since boot (main.js); a no-op once they are cached.
   await AnalyticRenderer.prewarm(renderer);
+  if (renderer.disposed) {
+    if (local && local !== pack) local.free();
+    throw new Error("renderer disposed during analytic attach");
+  }
   const sharedSteps = copyOf?.steps || new Map();
   const analytic = new AnalyticRenderer(renderer);
-  analytic.deferBindGroups = true;
-  analytic.deferWalls = deferWalls;
-  analytic.planned = planned;
-  analytic.hasInnerSlices = tier1Planned.length > 0;
-  analytic.innerLoaded = tier1Planned.length === 0;
-  analytic.outerLayerIds = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.layerId));
-  const { onRequestWalls, onRequestStep, loadInner, releaseLowered } = createAnalyticLoaders({
-    analytic, lowered, sharedSteps, geoKeys, wallOutlines, planned, tier1Planned, byId, layers, zOffset, colorFor,
-    cache, cacheIdentity, pool, globalPool, packKey, wasm, wasmUrl, tolerance, toleranceNm, weights, store: loaderStore,
-    getPackBytes: ensureBytes ? ensureBytes : () => Promise.resolve(packBytes),
-    copyOf,
-  });
-  analytic.onRequestWalls = onRequestWalls;
-  analytic.onRequestStep = onRequestStep;
-  analytic.onRequestInnerSlices = tier1Planned.length ? loadInner : null;
-  await analytic.setSlicesSliced(slices, 8);
-  lap("slices");
-  // Barrels and drill walls from the pack's holes replace the bundle's mesh barrels.
-  // Castellated holes are cut by the board's outline (any dielectric's).
-  const outline = slices.find((slice) => slice.role === "dielectric" && slice.lowered?.contourEdges?.length)?.lowered.contourEdges;
-  // The board clip, pre-rasterized and pre-dilated in a worker and cached in OPFS.
-  let clipMask = cachedClip || copyOf?.clipMask || null;
-  let wroteClip = Promise.resolve();
-  if (!clipMask && outline?.length) {
-    if (cacheIdentity) {
-      clipMask = (await readLowered(cache.store, cacheIdentity, [CLIP_RECORD_KEY])).get(CLIP_RECORD_KEY) || null;
-    }
-    if (!clipMask) {
-      if (globalPool) {
-        try {
-          clipMask = (await globalPool.ask(packKey || cacheIdentity?.cacheKey || "", null, wasmUrl, "clip", { outline })).clip;
-        } catch {
-          clipMask = null;
+  try {
+    analytic.deferBindGroups = true;
+    analytic.deferWalls = deferWalls;
+    analytic.planned = planned;
+    analytic.hasInnerSlices = tier1Planned.length > 0;
+    analytic.innerLoaded = tier1Planned.length === 0;
+    analytic.outerLayerIds = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.layerId));
+    const { onRequestWalls, onRequestStep, loadInner, releaseLowered, stepGeoKeyFor: getStepGeoKey } = createAnalyticLoaders({
+      analytic, lowered, sharedSteps, geoKeys, wallOutlines, planned, tier1Planned, byId, layers, zOffset, colorFor,
+      cache, cacheIdentity, pool, globalPool, packKey, wasm, wasmUrl, tolerance, toleranceNm, weights, store: loaderStore,
+      getPackBytes: ensureBytes ? ensureBytes : () => Promise.resolve(packBytes),
+    });
+    analytic.onRequestWalls = onRequestWalls;
+    analytic.onRequestStep = onRequestStep;
+    analytic.stepGeoKeyFor = getStepGeoKey;
+    analytic.onRequestInnerSlices = tier1Planned.length ? loadInner : null;
+    await analytic.setSlicesSliced(slices, 8);
+    if (renderer.disposed) throw new Error("renderer disposed during analytic attach");
+    lap("slices");
+    // Barrels and drill walls from the pack's holes replace the bundle's mesh barrels.
+    // Castellated holes are cut by the board's outline (any dielectric's).
+    const outline = slices.find((slice) => slice.role === "dielectric" && slice.lowered?.contourEdges?.length)?.lowered.contourEdges;
+    // The board clip, pre-rasterized and pre-dilated in a worker and cached in OPFS.
+    let clipMask = cachedClip || copyOf?.clipMask || null;
+    let wroteClip = Promise.resolve();
+    if (!clipMask && outline?.length) {
+      if (cacheIdentity) {
+        clipMask = (await readLowered(cache.store, cacheIdentity, [CLIP_RECORD_KEY])).get(CLIP_RECORD_KEY) || null;
+      }
+      if (!clipMask) {
+        if (globalPool) {
+          try {
+            clipMask = (await globalPool.ask(packKey || cacheIdentity?.cacheKey || "", null, wasmUrl, "clip", { outline })).clip;
+          } catch {
+            clipMask = null;
+          }
+        }
+        if (!clipMask) clipMask = rasterizeBoardClip(outline);
+        if (clipMask && cacheIdentity) {
+          wroteClip = writeLowered(cache.store, cacheIdentity, new Map([[CLIP_RECORD_KEY, clipMask]]));
         }
       }
-      if (!clipMask) clipMask = rasterizeBoardClip(outline);
-      if (clipMask && cacheIdentity) {
-        wroteClip = writeLowered(cache.store, cacheIdentity, new Map([[CLIP_RECORD_KEY, clipMask]]));
+    }
+    const barrels = await pack.barrels();
+    if (renderer.disposed) throw new Error("renderer disposed during analytic attach");
+    // Pass all planned slices (Tier 0 + Tier 1) so blind/buried/through barrels stay exact.
+    analytic.setBarrels(planBarrels(pack.header, barrels, planned, outline));
+    analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
+    analytic.setBoardClipMask(clipMask);
+    lap("barrels");
+    // A hit is a barrel only if the pack has one for that operation; overlays also carry plane values.
+    const barrelOperations = new Set();
+    for (let index = 0; index < barrels.words.length; index += BARREL_WORDS) barrelOperations.add(barrels.words[index]);
+    analytic.edgePlated = Boolean(pack.header.stack?.edge_plating);
+    for (const slice of slices) {
+      if (slice.role === "dielectric" && slice.lowered?.contourEdges?.length && !wallOutlines.has(slice.key)) {
+        wallOutlines.set(slice.key, { contourEdges: slice.lowered.contourEdges.slice() });
       }
     }
-  }
-  const barrels = await pack.barrels();
-  // Pass all planned slices (Tier 0 + Tier 1) so blind/buried/through barrels stay exact.
-  analytic.setBarrels(planBarrels(pack.header, barrels, planned, outline));
-  analytic.holeCentres = holeCentres(barrels.floats, BARREL_FLOATS);
-  analytic.setBoardClipMask(clipMask);
-  lap("barrels");
-  // A hit is a barrel only if the pack has one for that operation; overlays also carry plane values.
-  const barrelOperations = new Set();
-  for (let index = 0; index < barrels.words.length; index += BARREL_WORDS) barrelOperations.add(barrels.words[index]);
-  analytic.edgePlated = Boolean(pack.header.stack?.edge_plating);
-  for (const slice of slices) {
-    if (slice.role === "dielectric" && slice.lowered?.contourEdges?.length && !wallOutlines.has(slice.key)) {
-      wallOutlines.set(slice.key, { contourEdges: slice.lowered.contourEdges.slice() });
+    analytic.setWalls(planWalls(planned, wallOutlines, layers, zOffset));
+    lap("walls");
+    // Net glow and isolation read each operation's viewer net.
+    // Per pack, not per slice: a later phase passes the first one's.
+    const netIndices = knownNetIds ? null : await pack.netIndices?.();
+    if (renderer.disposed) throw new Error("renderer disposed during analytic attach");
+    const netIds = knownNetIds || operationNetIds(netIndices ? { header: pack.header, netIndices: () => netIndices } : pack, nets);
+    analytic.setOperationNets(netIds);
+    analytic.deferBindGroups = false;
+    analytic.rebind();
+    lap("nets");
+    // With the board's record, every Tier 0 slice and clip stored: mark `.tier0` for pack-less reloads.
+    let cacheWrites = Promise.resolve();
+    if (cacheIdentity && !copyOf) {
+      const record = netIndices ? writeLowered(cache.store, cacheIdentity, new Map([[BOARD_RECORD_KEY, boardRecord(pack.header, barrels, netIndices)]])) : Promise.resolve();
+      const workerKeys = store ? [...fresh.keys(), ...freshSteps.keys()].filter(fromWorker) : [];
+      const tier0Ok = workerKeys.every((key) => adopted.has(key));
+      const allComplete = tier1Planned.length === 0 || tier1Planned.every((slice) => lowered.has(slice.key));
+      cacheWrites = Promise.all([written, record, wroteClip, ...(store?.writes || [])]).then(async () => {
+        if (tier0Ok && netIndices) await markTier0Cached(cache.store, cacheIdentity);
+        if (allComplete && tier0Ok) return markLoweringCached(cache.store, cacheIdentity);
+        return undefined;
+      });
     }
-  }
-  analytic.setWalls(planWalls(planned, wallOutlines, layers, zOffset));
-  lap("walls");
-  // Net glow and isolation read each operation's viewer net.
-  // Per pack, not per slice: a later phase passes the first one's.
-  const netIndices = knownNetIds ? null : await pack.netIndices?.();
-  const netIds = knownNetIds || operationNetIds(netIndices ? { header: pack.header, netIndices: () => netIndices } : pack, nets);
-  analytic.setOperationNets(netIds);
-  analytic.deferBindGroups = false;
-  analytic.rebind();
-  lap("nets");
-  // With the board's record, every Tier 0 slice and clip stored: mark `.tier0` for pack-less reloads.
-  let cacheWrites = Promise.resolve();
-  if (cacheIdentity && !copyOf) {
-    const record = netIndices ? writeLowered(cache.store, cacheIdentity, new Map([[BOARD_RECORD_KEY, boardRecord(pack.header, barrels, netIndices)]])) : Promise.resolve();
-    const workerKeys = store ? [...fresh.keys(), ...freshSteps.keys()].filter(fromWorker) : [];
-    const tier0Ok = workerKeys.every((key) => adopted.has(key));
-    const allComplete = tier1Planned.length === 0 || tier1Planned.every((slice) => lowered.has(slice.key));
-    cacheWrites = Promise.all([written, record, wroteClip, ...(store?.writes || [])]).then(async () => {
-      if (tier0Ok && netIndices) await markTier0Cached(cache.store, cacheIdentity);
-      if (allComplete && tier0Ok) return markLoweringCached(cache.store, cacheIdentity);
-      return undefined;
+    const featuresBySource = new Map();
+    for (const feature of features || []) {
+      if (!feature?.sourceUid) continue;
+      if (!featuresBySource.has(feature.sourceUid)) featuresBySource.set(feature.sourceUid, []);
+      featuresBySource.get(feature.sourceUid).push(feature);
+    }
+    lap("features");
+    if (local && local !== pack) local.free();
+    steps.forEach(([mask], index) => {
+      if (mask.step) sharedSteps.set(stepKeys[index], mask.step);
     });
+    // Release raw pack bytes once initial Tier 0 attach is done; on-demand callers re-fetch via ensureBytes.
+    if (ensureBytes) packBytes = null;
+    // `cacheWrites` settles once the cache holds this board (the workers' writes included).
+    return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, geoKeys, wallOutlines, loadInner, releaseLowered, clipMask, steps: sharedSteps };
+  } catch (error) {
+    analytic.destroy();
+    if (local && local !== pack) local.free();
+    throw error;
   }
-  const featuresBySource = new Map();
-  for (const feature of features || []) {
-    if (!feature?.sourceUid) continue;
-    if (!featuresBySource.has(feature.sourceUid)) featuresBySource.set(feature.sourceUid, []);
-    featuresBySource.get(feature.sourceUid).push(feature);
-  }
-  lap("features");
-  if (local && local !== pack) local.free();
-  steps.forEach(([mask], index) => {
-    if (mask.step) sharedSteps.set(stepKeys[index], mask.step);
-  });
-  // Release raw pack bytes once initial Tier 0 attach is done; on-demand callers re-fetch via ensureBytes.
-  if (ensureBytes) packBytes = null;
-  // `cacheWrites` settles once the cache holds this board (the workers' writes included).
-  return { cacheWrites, pack, analytic, unmatched, lowerMs, timings, zOffset, operations: operationCount(pack.header), overlay: null, netIds, featuresBySource, barrelOperations, lowered, geoKeys, wallOutlines, loadInner, releaseLowered, clipMask, steps: sharedSteps };
 }
 
 function makeSliceStore(cache, cacheIdentity, adopted) {
@@ -291,6 +311,13 @@ function plainGeoKeyFor(geoKeys, key) {
   return token;
 }
 
+function stepGeoKeyFor(geoKeys, copperKey, maskKey) {
+  const sKey = `step:${copperKey}:${maskKey}`;
+  let token = geoKeys.get(sKey);
+  if (!token) geoKeys.set(sKey, (token = { kind: "step", key: `${copperKey}:${maskKey}` }));
+  return token;
+}
+
 /**
  * Isolated closure scope for long-lived analytic callbacks so none of
  * `attachAnalyticPack`'s temporary buffers (`bytes`, `fresh`, `fromWorkers`,
@@ -299,7 +326,7 @@ function plainGeoKeyFor(geoKeys, key) {
 function createAnalyticLoaders({
   analytic, lowered, sharedSteps, geoKeys, wallOutlines, planned, tier1Planned, byId, layers, zOffset, colorFor,
   cache, cacheIdentity, pool, globalPool, packKey, wasm, wasmUrl, tolerance, toleranceNm, weights, store,
-  getPackBytes, copyOf,
+  getPackBytes,
 }) {
   const fetchLoweredSlices = async (sliceKeys, slicePlans) => {
     const out = new Map();
@@ -314,12 +341,24 @@ function createAnalyticLoaders({
     const needLower = pending.filter((key) => !out.has(key));
     if (needLower.length) {
       const reqEdgeKeys = new Set(slicePlans.filter((s) => s.role === undefined || s.role === "copper").map((s) => s.key));
-      const reqBytes = await getPackBytes();
-      const workerOut = globalPool && reqBytes
-        ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", reqBytes, wasmUrl, needLower, tolerance, weights, store, reqEdgeKeys)
-        : pool?.members?.length
-          ? await pool.lower(needLower, tolerance, weights, store, reqEdgeKeys)
-          : (reqBytes ? await lowerSlicesInWorkers(reqBytes, needLower, tolerance, wasmUrl, { weights, edgeKeys: reqEdgeKeys }) : null);
+      let workerOut = null;
+      if (globalPool) {
+        try {
+          workerOut = await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", getPackBytes, wasmUrl, needLower, tolerance, weights, store, reqEdgeKeys);
+        } catch {
+          workerOut = null;
+        }
+      } else if (pool?.members?.length) {
+        workerOut = await pool.lower(needLower, tolerance, weights, store, reqEdgeKeys);
+      }
+      let reqBytes = null;
+      const missingAfterPool = needLower.some((key) => !workerOut?.get(key));
+      if (missingAfterPool) {
+        reqBytes = await getPackBytes();
+        if (!workerOut && !globalPool && !pool?.members?.length && reqBytes) {
+          workerOut = await lowerSlicesInWorkers(reqBytes, needLower, tolerance, wasmUrl, { weights, edgeKeys: reqEdgeKeys });
+        }
+      }
       const freshReq = new Map();
       for (const key of needLower) {
         const sent = workerOut?.get(key);
@@ -405,7 +444,7 @@ function createAnalyticLoaders({
     return plannedStep;
   };
   let innerPromise = null;
-  const loadInner = copyOf?.loadInner || (() => {
+  const loadInner = () => {
     if (innerPromise) return innerPromise;
     innerPromise = (async () => {
       const innerKeys = [...new Set(tier1Planned.map((slice) => slice.key))];
@@ -426,13 +465,14 @@ function createAnalyticLoaders({
       return { slices: built, walls: planWalls(planned, wallOutlines, layers, zOffset) };
     })().finally(() => { innerPromise = null; });
     return innerPromise;
-  });
+  };
   const releaseLowered = () => {
     lowered.clear();
     sharedSteps.clear();
     analytic.releaseLoweredData();
   };
-  return { onRequestWalls, onRequestStep, loadInner, releaseLowered };
+  const getStepGeoKey = (copper, mask) => stepGeoKeyFor(geoKeys, copper.key, mask.key);
+  return { onRequestWalls, onRequestStep, loadInner, releaseLowered, stepGeoKeyFor: getStepGeoKey };
 }
 
 function cachedBinding(state, operationIndex) {

@@ -57,3 +57,36 @@ test("Renderer.dispose destroys per-board uniform/storage buffers, analytic and 
   assert.equal(renderer.placementBuffer, null);
   assert.equal(renderer.analyticGlobalBuffer, null);
 });
+
+test("SceneRenderer.gpuMemoryBytes counts host shared component allocations once across copies", async () => {
+  const { SceneRenderer } = await import("./scene-renderer.js");
+  const alloc = (size) => ({ size });
+  const host = Object.create(Renderer.prototype);
+  Object.assign(host, {
+    canvas: { width: 10, height: 10 },
+    stencil: false,
+    sampleCount: 1,
+    entries: [],
+    sharedAllocations: new Map([
+      ["comp:r1", { vertexAllocation: alloc(4000), indexAllocation: alloc(1000), refs: 2 }],
+    ]),
+    arenaSlackBytes: () => 0,
+  });
+  const makeChild = () => {
+    const child = Object.create(Renderer.prototype);
+    Object.assign(child, {
+      shareFrom: host,
+      canvas: host.canvas,
+      stencil: false,
+      sampleCount: 1,
+      entries: [
+        { kind: "component", sharedKey: "comp:r1", vertexAllocation: alloc(4000), indexAllocation: alloc(1000) },
+      ],
+    });
+    return child;
+  };
+  const scene = Object.create(SceneRenderer.prototype);
+  Object.assign(scene, { host, assets: new Map([["a", makeChild()], ["b", makeChild()]]), order: ["a", "b"], tubes: null });
+  const expected = host.targetMemoryBytes() + 5000;
+  assert.equal(scene.gpuMemoryBytes(), expected);
+});

@@ -301,6 +301,8 @@ export class SceneRenderer {
     let bytes = 0;
     for (const renderer of this.renderers) bytes += renderer.gpuMemoryBytes();
     bytes += this.tubes?.gpuMemoryBytes() || 0;
+    // Shared component geometry allocations live on the host renderer so copies don't double-count.
+    bytes += this.host.sharedAllocationBytes?.() || 0;
     // SB2-90: the shared geometry arena's unused space, held by the host.
     bytes += this.host.arenaSlackBytes();
     // Every renderer counts the shared depth, MSAA, and pick targets; count them once.

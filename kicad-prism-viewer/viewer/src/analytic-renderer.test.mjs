@@ -1160,3 +1160,64 @@ test("releaseLoweredData frees slice lowered arrays while preserving netIndex, n
   assert.ok(renderer.netIndex().slices.get(7)?.has(slice));
   assert.equal(renderer.stats().slices[0].fanVertices, 3);
 });
+
+test("copies sharing geoKeys share conformal mask step GPU buffers in SharedGeometry", async () => {
+  const { SharedGeometry } = await import("./shared-geometry.js");
+  const prevUsage = globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage = { STORAGE: 128, UNIFORM: 64, COPY_DST: 8, VERTEX: 32, INDEX: 16 };
+  try {
+    const geometry = new SharedGeometry();
+    let bufferCount = 0;
+    const makeRenderer = (geoKeys) => {
+      const r = Object.create(AnalyticRenderer.prototype);
+      Object.assign(r, {
+        geometry,
+        held: new Set(),
+        detailSteps: new Map(),
+        deferBindGroups: true,
+        renderer: { invalidate() {} },
+        device: {
+          createBuffer({ size }) {
+            bufferCount += 1;
+            return { size, destroy() {} };
+          },
+          queue: { writeBuffer() {} },
+        },
+        stepGeoKeyFor: (copper, mask) => {
+          const k = `step:${copper.key}:${mask.key}`;
+          let tok = geoKeys.get(k);
+          if (!tok) geoKeys.set(k, (tok = { kind: "step", key: `${copper.key}:${mask.key}` }));
+          return tok;
+        },
+      });
+      return r;
+    };
+    const sharedGeoKeys = new Map();
+    const a = makeRenderer(sharedGeoKeys);
+    const b = makeRenderer(sharedGeoKeys);
+    const step = {
+      shapes: new Uint32Array(20),
+      contourEdges: new Float32Array(8),
+      contourEdgeOperations: new Uint32Array(2),
+      outlineEdges: new Float32Array(0),
+      outlineShapes: new Uint32Array(0),
+    };
+    const mk = () => {
+      const copper = { key: "copper.front", shapes: {} };
+      const mask = { key: "mask.front" };
+      const entry = { copper, foot: {}, stepLoaded: false, stepPending: false };
+      return { mask, entry };
+    };
+    const first = mk();
+    const second = mk();
+    assert.equal(a.applyMaskStep(first.mask, first.entry, step), true);
+    const afterFirst = bufferCount;
+    assert.equal(b.applyMaskStep(second.mask, second.entry, step), true);
+    assert.equal(bufferCount, afterFirst, "second copy must reuse first copy's step buffers");
+    assert.equal(geometry.entries.size, 1, "SharedGeometry must hold one entry for both copies");
+    assert.equal([...geometry.entries.values()][0].users, 2, "both copies hold a reference");
+  } finally {
+    if (prevUsage === undefined) delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage = prevUsage;
+  }
+});

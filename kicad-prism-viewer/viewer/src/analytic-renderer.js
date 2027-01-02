@@ -1236,7 +1236,8 @@ export class AnalyticRenderer {
   applyMaskStep(mask, entry, step) {
     if (!entry?.foot || entry.stepLoaded || !step) return false;
     const copper = entry.copper;
-    const stepKeyObj = entry.stepGeoKey || (entry.stepGeoKey = { kind: "step", key: `${copper.key}:${mask.key}` });
+    const stepKeyObj = entry.stepGeoKey
+      || (entry.stepGeoKey = this.stepGeoKeyFor?.(copper, mask) || { kind: "step", key: `${copper.key}:${mask.key}` });
     const openings = this.uploadOpenings(copper, mask, step, stepKeyObj);
     Object.assign(entry.foot, openings);
     entry.foot.bindGroup = this.deferBindGroups ? null : this.bindGroup(entry.foot);

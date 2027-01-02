@@ -1453,6 +1453,20 @@ export class Renderer {
     return px * bpp;
   }
 
+  /** Byte size of deduplicated component geometry held on this renderer (the host in a system scene). */
+  sharedAllocationBytes() {
+    if (this._sharedGpuBytes == null) {
+      let bytes = 0;
+      if (this.sharedAllocations) {
+        for (const shared of this.sharedAllocations.values()) {
+          bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
+        }
+      }
+      this._sharedGpuBytes = bytes;
+    }
+    return this._sharedGpuBytes;
+  }
+
   gpuMemoryBytes() {
     if (this._ownGpuBytes == null) {
       let bytes = 0;
@@ -1461,9 +1475,7 @@ export class Renderer {
         bytes += (entry.vertexAllocation?.size || 0) + (entry.indexAllocation?.size || 0);
       }
       if (!this.shareFrom && this.sharedAllocations) {
-        for (const shared of this.sharedAllocations.values()) {
-          bytes += (shared.vertexAllocation?.size || 0) + (shared.indexAllocation?.size || 0);
-        }
+        bytes += this.sharedAllocationBytes();
       }
       for (const buffer of [this.barrels?.vertexBuffer, this.barrels?.indexBuffer, this.barrels?.instanceBuffer,
         this.barrelRecordBuffer, this.occurrenceBuffer, this.placementBuffer, this.drawSlotBuffer,
@@ -1765,6 +1777,7 @@ export class Renderer {
   /** Clear cached GPU byte count when buffers change without a full picture invalidation. */
   invalidateGpuBytes() {
     this._ownGpuBytes = null;
+    this._sharedGpuBytes = null;
     if (this.shareFrom) this.shareFrom._ownGpuBytes = null;
   }
 
@@ -1989,6 +2002,7 @@ export class Renderer {
           quantSize,
           refs: 1,
         });
+        owner.invalidateGpuBytes?.();
         attachedShareKey = shareKey;
       }
     }
@@ -2160,6 +2174,7 @@ export class Renderer {
         shared.refs -= 1;
         if (shared.refs <= 0) {
           owner.sharedAllocations.delete(entry.sharedKey);
+          owner.invalidateGpuBytes?.();
           if (shared.vertexAllocation) arenas.vertex.free(shared.vertexAllocation);
           if (shared.indexAllocation) arenas.index.free(shared.indexAllocation);
         }

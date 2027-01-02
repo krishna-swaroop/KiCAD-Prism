@@ -79,3 +79,61 @@ test("globalHostedPack forwards a lazy byte loader without pinning pack bytes", 
   assert.ok(calls.every((c) => c.isFn), "loader callback passed rather than retained bytes");
   GlobalLowerPool.retireShared();
 });
+
+test("GlobalLowerPool settles requests interrupted by retireShared and still retires idle workers later", async () => {
+  const prevWorker = globalThis.Worker;
+  let workerCountMade = 0;
+  let terminatedCount = 0;
+  class FakeWorker {
+    constructor() {
+      workerCountMade += 1;
+      this.terminated = false;
+      this.onmessage = null;
+      this.onerror = null;
+    }
+    postMessage(msg) {
+      if (this.terminated) return;
+      queueMicrotask(() => {
+        if (this.terminated) return;
+        if (msg.type === "open") this.onmessage?.({ data: { id: 0, header: { chunks: [] } } });
+        else if (msg.type === "barrels") this.onmessage?.({ data: { id: msg.id, barrels: { floats: new Float32Array(), words: new Uint32Array(), skipped: 0 } } });
+      });
+    }
+    terminate() {
+      if (!this.terminated) {
+        this.terminated = true;
+        terminatedCount += 1;
+      }
+    }
+  }
+  globalThis.Worker = FakeWorker;
+  GlobalLowerPool.retireShared();
+  try {
+    const pool1 = GlobalLowerPool.shared(1);
+    let releaseBytes;
+    const slowBytes = new Promise((resolve) => { releaseBytes = resolve; });
+    const interrupted = pool1.ask("pack-a", () => slowBytes, "x.wasm", "barrels");
+    // Wait a tick so ensureOpen is awaiting slowBytes.
+    await new Promise((r) => setTimeout(r, 10));
+    GlobalLowerPool.retireShared();
+    releaseBytes(new Uint8Array([1, 2, 3, 4]));
+    const outcome = await Promise.race([
+      interrupted.then(() => "resolved", (err) => `rejected:${err.message}`),
+      new Promise((resolve) => setTimeout(() => resolve("hung"), 150)),
+    ]);
+    assert.ok(outcome.startsWith("rejected:"), `expected interrupted request to reject, got ${outcome}`);
+    assert.equal(pool1.inFlight, 0, "inFlight must return to 0 after interrupted request settles");
+
+    // Next use must get a working pool that sets its idle-retire timer once done.
+    const pool2 = GlobalLowerPool.shared(1);
+    const res = await pool2.ask("pack-b", () => Promise.resolve(new Uint8Array([5, 6, 7, 8])), "x.wasm", "barrels");
+    assert.ok(res?.barrels);
+    assert.equal(pool2.inFlight, 0);
+    assert.ok(pool2.retireTimer !== null, "idle-retire timer must be scheduled after subsequent use");
+    assert.ok(workerCountMade >= 2 && terminatedCount >= 1);
+  } finally {
+    GlobalLowerPool.retireShared();
+    if (prevWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = prevWorker;
+  }
+});
