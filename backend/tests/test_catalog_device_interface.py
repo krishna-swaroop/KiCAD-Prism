@@ -346,6 +346,22 @@ class DeviceStoreTests(unittest.TestCase):
         fixed = self.service.part_relations.device_interface(cid)
         self.assertNotIn("device.model-missing", [f["code"] for f in fixed["findings"]])
 
+    def test_cached_device_parse_is_isolated_from_caller_mutations(self) -> None:
+        cid = self._part("ISOL", FIELDS)
+        rev = self._revision(cid)
+        device_store._parse_cached.cache_clear()
+        with self.service.connection() as conn:
+            # Drop any parent-reuse path by refreshing the same revision directly via _parse_cached.
+            first = device_store.refresh(conn, rev)
+            first["interface"]["connectors"].append({"name": "MUTATED"})
+            first["findings"].append({"code": "mutated", "severity": di.ERROR, "connector": None, "message": "x"})
+            with patch.object(di, "parse", wraps=di.parse) as parse_spy:
+                second = device_store.refresh(conn, rev)
+            conn.commit()
+        self.assertEqual(parse_spy.call_count, 0)
+        self.assertEqual([c["name"] for c in second["interface"]["connectors"]], ["P1"])
+        self.assertNotIn("mutated", [f["code"] for f in second["findings"]])
+
 
 if __name__ == "__main__":
     unittest.main()

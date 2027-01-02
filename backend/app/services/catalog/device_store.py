@@ -85,15 +85,16 @@ def _parse_cached(
     symbol_sha256: str, symbol_name: str, symbol_path: str, sym_mtime_ns: int, sym_size: int,
     footprint_sha256: str, footprint_path: str, fp_mtime_ns: int, fp_size: int,
     has_model: bool, parser_version: int,
-) -> di.Parsed:
-    """Cached ``device_interface.parse`` keyed by asset hashes, file stat, model flag and parser version."""
+) -> tuple[bool, str, str]:
+    """Cached ``device_interface.parse`` as immutable JSON text, keyed by asset hashes, file stat, model flag and parser version."""
     try:
-        return di.parse(
+        parsed = di.parse(
             symbol_path=Path(symbol_path), symbol_name=symbol_name,
             footprint_path=Path(footprint_path), has_model=has_model,
         )
     except Exception:  # noqa: BLE001 - an unreadable symbol is not a device; KLC reports the file itself
-        return di.Parsed(False, None, [])
+        parsed = di.Parsed(False, None, [])
+    return parsed.is_device, json.dumps(parsed.interface), json.dumps(parsed.findings)
 
 
 def refresh(conn: Any, revision_id: str) -> dict[str, Any]:
@@ -122,13 +123,14 @@ def refresh(conn: Any, revision_id: str) -> dict[str, Any]:
             except OSError:
                 sym_st = fp_st = None
             if sym_st is not None and fp_st is not None:
-                parsed = _parse_cached(
+                is_device, interface_json, findings_json = _parse_cached(
                     str(sources.get("symbol_sha256") or ""), str(sources.get("symbol_name") or ""), str(sym_path),
                     sym_st.st_mtime_ns, sym_st.st_size,
                     str(sources.get("footprint_sha256") or ""), str(fp_path),
                     fp_st.st_mtime_ns, fp_st.st_size,
                     bool(sources["has_model"]), di.PARSER_VERSION,
                 )
+                parsed = di.Parsed(is_device, json_loads(interface_json, None), json_loads(findings_json, []))
     row = {"revision_id": revision_id, "is_device": parsed.is_device, "interface": parsed.interface,
            "findings": parsed.findings, "parser_version": di.PARSER_VERSION, "parsed_at": utc_now_iso()}
     conn.execute(
@@ -333,87 +335,50 @@ def search(conn: Any, query: str, *, limit: int, waiting: bool = False) -> list[
     if limit <= 0:
         return []
     text_sql, text_params = _text_filter(query)
-    has_unparsed = bool(conn.execute(
-        """
-        SELECT 1 FROM components c
-        WHERE c.is_active = 1 AND c.released_revision_id <> ''
-          AND NOT EXISTS (
-              SELECT 1 FROM catalog_device_interfaces d
-              WHERE d.revision_id = c.released_revision_id AND d.parser_version = %s
-          )
-        LIMIT 1
-        """,
-        (di.PARSER_VERSION,),
-    ).fetchone())
     items: list[dict[str, Any]] = []
-    if not has_unparsed:
+    cursor: tuple[str, str] | None = None
+    batch_size = max(limit, 32)
+    while len(items) < limit:
+        cursor_sql = " AND (lower(r.name), c.id) > (%s, %s)" if cursor is not None else ""
+        cursor_params = cursor if cursor is not None else ()
         rows = conn.execute(
             f"""
-            SELECT sub.id, sub.released_revision_id, sub.name, sub.mpn, sub.manufacturer,
-                   ARRAY(SELECT elem->>'name' FROM jsonb_array_elements(COALESCE(sub.connectors, '[]'::jsonb)) elem) AS connectors
-            FROM (
-                SELECT c.id, c.released_revision_id, r.name, r.mpn, r.manufacturer,
-                       d.interface->'connectors' AS connectors
-                FROM catalog_device_interfaces d
-                JOIN component_revisions r ON r.id = d.revision_id
-                JOIN components c ON c.released_revision_id = r.id
-                WHERE d.parser_version = %s AND d.is_device AND d.interface IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(d.findings) f WHERE f->>'severity' = 'error')
-                  AND c.is_active = 1 AND c.released_revision_id <> '' AND r.release_status = 'released'
-                  {text_sql}
-                ORDER BY lower(r.name), c.id
-                LIMIT %s
-            ) sub
-            ORDER BY lower(sub.name), sub.id
+            SELECT c.id, c.released_revision_id, r.name, r.mpn, r.manufacturer,
+                   lower(r.name) AS sort_name,
+                   d.revision_id IS NOT NULL AS parsed,
+                   CASE WHEN d.revision_id IS NOT NULL
+                        THEN ARRAY(SELECT elem->>'name' FROM jsonb_array_elements(COALESCE(d.interface->'connectors', '[]'::jsonb)) elem)
+                   END AS connectors
+            FROM components c JOIN component_revisions r ON r.id = c.released_revision_id
+            LEFT JOIN catalog_device_interfaces d ON d.revision_id = r.id AND d.parser_version = %s
+            WHERE c.is_active = 1 AND c.released_revision_id <> '' AND r.release_status = 'released'
+              AND (d.revision_id IS NULL
+                   OR (d.is_device AND d.interface IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(d.findings) f WHERE f->>'severity' = 'error')))
+              {text_sql}
+              {cursor_sql}
+            ORDER BY lower(r.name), c.id
+            LIMIT %s
             """,
-            (di.PARSER_VERSION, *text_params, limit),
+            (di.PARSER_VERSION, *text_params, *cursor_params, batch_size),
         ).fetchall()
-        items = [{**mates.summary(dict(raw)), "revisionId": str(raw["released_revision_id"]),
-                  "connectors": list(raw["connectors"] or ())} for raw in rows]
-    else:
-        cursor: tuple[str, str] | None = None
-        batch_size = max(limit, 32)
-        while len(items) < limit:
-            cursor_sql = " AND (lower(r.name), c.id) > (%s, %s)" if cursor is not None else ""
-            cursor_params = cursor if cursor is not None else ()
-            rows = conn.execute(
-                f"""
-                SELECT c.id, c.released_revision_id, r.name, r.mpn, r.manufacturer,
-                       lower(r.name) AS sort_name,
-                       d.revision_id IS NOT NULL AS parsed,
-                       CASE WHEN d.revision_id IS NOT NULL
-                            THEN ARRAY(SELECT elem->>'name' FROM jsonb_array_elements(COALESCE(d.interface->'connectors', '[]'::jsonb)) elem)
-                       END AS connectors
-                FROM components c JOIN component_revisions r ON r.id = c.released_revision_id
-                LEFT JOIN catalog_device_interfaces d ON d.revision_id = r.id AND d.parser_version = %s
-                WHERE c.is_active = 1 AND c.released_revision_id <> '' AND r.release_status = 'released'
-                  AND (d.revision_id IS NULL
-                       OR (d.is_device AND d.interface IS NOT NULL
-                           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(d.findings) f WHERE f->>'severity' = 'error')))
-                  {text_sql}
-                  {cursor_sql}
-                ORDER BY lower(r.name), c.id
-                LIMIT %s
-                """,
-                (di.PARSER_VERSION, *text_params, *cursor_params, batch_size),
-            ).fetchall()
-            if not rows:
-                break
-            for raw in rows:
-                if raw["parsed"]:
-                    connectors = list(raw["connectors"] or ())
-                else:
-                    refreshed = refresh(conn, str(raw["released_revision_id"]))
-                    if not refreshed["is_device"] or not refreshed["interface"] or any(f["severity"] == di.ERROR for f in refreshed["findings"]):
-                        continue
-                    connectors = [c["name"] for c in refreshed["interface"]["connectors"]]
-                items.append({**mates.summary(dict(raw)), "revisionId": str(raw["released_revision_id"]),
-                              "connectors": connectors})
-                if len(items) >= limit:
-                    return items
-            if len(rows) < batch_size:
-                break
-            cursor = (str(rows[-1]["sort_name"]), str(rows[-1]["id"]))
+        if not rows:
+            break
+        for raw in rows:
+            if raw["parsed"]:
+                connectors = list(raw["connectors"] or ())
+            else:
+                refreshed = refresh(conn, str(raw["released_revision_id"]))
+                if not refreshed["is_device"] or not refreshed["interface"] or any(f["severity"] == di.ERROR for f in refreshed["findings"]):
+                    continue
+                connectors = [c["name"] for c in refreshed["interface"]["connectors"]]
+            items.append({**mates.summary(dict(raw)), "revisionId": str(raw["released_revision_id"]),
+                          "connectors": connectors})
+            if len(items) >= limit:
+                return items
+        if len(rows) < batch_size:
+            break
+        cursor = (str(rows[-1]["sort_name"]), str(rows[-1]["id"]))
     if not waiting or len(items) >= limit:
         return items
     others = conn.execute(

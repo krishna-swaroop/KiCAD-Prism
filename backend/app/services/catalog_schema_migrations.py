@@ -849,8 +849,8 @@ def _harness_and_device_search_indexes(conn: Any) -> None:
     * ``idx_revisions_harness_role`` / ``idx_revisions_harness_family`` keep harness-part listings,
       contact-family partner lookups (``harness_catalog.read``) and ``system_parts._contacts``
       independent of total catalog size.
-    * ``idx_device_interfaces_devices`` / ``idx_device_interfaces_rev_ver`` let ``device_store.search``
-      read only parsed devices and check for unparsed revisions via index-only scans.
+    * ``idx_device_interfaces_devices`` / ``idx_device_interfaces_rev_ver`` index device interface
+      lookups by ``(parser_version, revision_id)``.
     """
     from app.services.catalog import harness_catalog
 
