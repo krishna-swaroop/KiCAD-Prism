@@ -558,6 +558,7 @@ Add a patch connector.
 | `mounting` |  | `loose` (the default) or `panel`. |
 | `pinCount` | Yes | How many pins, numbered from 1. |
 | `part` |  | A feed-through's part number. |
+| `cut` |  | What it was put in, so that taking it out gives that back: `harness`, the `items` that went to the other harness, and the known `lengths` in mm of the bundle and wires it cuts, by id. |
 | `at` |  | A [`spot`](#spot): where half `a`'s harness plugs in, on its 3D shape. |
 
 ```json
@@ -571,7 +572,7 @@ Change a patch connector.
 | Field | Required | What it is |
 | --- | --- | --- |
 | `id` | Yes | The patch connector. |
-| `set` | Yes | Any of `name`, `kind`, `mounting`, `pinCount`, `part` and `at`; `null` clears one. See [`spot`](#spot). |
+| `set` | Yes | Any of `name`, `kind`, `mounting`, `pinCount`, `part`, `cut` and `at`; `null` clears one. See [`spot`](#spot). |
 
 ```json
 {"op": "set-patch", "id": "pc1", "set": {"pinCount": 15}}
