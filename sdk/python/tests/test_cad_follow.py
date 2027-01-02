@@ -47,7 +47,7 @@ class Drawing:
         self.cad.reads.append(self.harness)
         if self.harness in self.cad.unreadable:
             raise SolidCraftError("no length")
-        return {"routes": [], "sketch": self.cad.shapes.get(self.harness), "agreed": []}
+        return {"routes": [], "sketch": self.cad.shapes.get(self.harness), "agreed": {}}
 
     def adopt(self, _shape):
         pass

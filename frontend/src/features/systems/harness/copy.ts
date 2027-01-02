@@ -135,7 +135,7 @@ export function copyOps(document: SystemDocument, occurrences: readonly ViewOccu
       defaults: harness.defaults ?? {}, nodes: (harness.nodes ?? []).map(({ at: _, ...n }) => n), cables: harness.cables ?? [], wires,
       ends: (harness.ends ?? []).map((e) => (e.kind === "connector" ? { ...e, ...endFrom(to.get(e.id)!) } : e)),
       // Where it runs, and what was measured, is of the one that was there.
-      bundles: (harness.bundles ?? []).map(({ path: _, points: __, measured, ...b }) => (measured ? { ...b, estimated: true } : b)),
+      bundles: (harness.bundles ?? []).map(({ path: _, points: __, replaces: ___, measured, ...b }) => (measured ? { ...b, estimated: true } : b)),
     },
   });
   const inside = `${harness.id}/`;

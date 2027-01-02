@@ -12,7 +12,7 @@ import { faceOf, sectionOf } from "../rail-geometry";
 import { NetName } from "../net-name";
 import { AddMenu, Fact, Head, Issues, Item, Row, Section } from "../rail-parts";
 import { cadProblem, shapedIn, toolName } from "./cad";
-import { asShaped, beginDrag, branchPlaces, clashing, fitted, lengthOf, saveDraft, tightest } from "../scene/shaping";
+import { asShaped, beginDrag, branchPlaces, clashing, fitted, lengthOf, saveDraft, tightest, waitsOn } from "../scene/shaping";
 import { useShaping } from "../scene/shaping-store";
 import { EndParts } from "./end-parts";
 import { ChoiceField, ColourField, Coverings, NumberField, OtherParts, PartField, SizeField, TextField, useAdded } from "./fields";
@@ -460,8 +460,7 @@ function BundlePanel({ view, harness, bundle, cad, canEdit, onSelect, onApply, o
   const clash = clashing(cad, bundle.id);
   const waits = Boolean(cad?.keep?.includes(bundle.id));
   // A branch moves in the design once every bundle on it may.
-  const first = cad?.link && (waits || (bundle.points && routed?.state === "missing"))
-    ? harness.bundles.filter((b) => b.id !== bundle.id && [b.a, b.b].some((id) => (id === bundle.a || id === bundle.b) && !endOf(harness, id)) && clashing(cad, b.id)) : [];
+  const first = cad?.link && (waits || (bundle.points && routed?.state === "missing")) ? waitsOn(harness, bundle).filter((b) => clashing(cad, b.id)) : [];
   const waiting = first.length ? `Choose a path for ${first.map((b) => designator(b.id)).join(", ")} first`
     : waits ? (cad!.shape?.state === "proposed" ? "Accept the new branches in Layout first" : `Waiting for ${toolName(cad!.link!.tool)} to draw this path`) : null;
   const wires = harness.wires.filter((w) => bundle.wires.includes(w.id));

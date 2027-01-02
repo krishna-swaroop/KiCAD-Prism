@@ -4768,13 +4768,32 @@
       "CadLink": {
         "properties": {
           "agreed": {
-            "default": [],
-            "items": {
-              "type": "string"
+            "additionalProperties": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
             },
-            "maxItems": 1000,
+            "default": {},
+            "maxProperties": 1000,
             "title": "Agreed",
-            "type": "array"
+            "type": "object"
           },
           "design": {
             "$ref": "#/components/schemas/CadDesign"

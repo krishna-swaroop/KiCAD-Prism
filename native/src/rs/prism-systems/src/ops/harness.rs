@@ -51,7 +51,7 @@ fn sane(field: &str, value: &Value) -> Step {
                 "lengthMm" | "endAllowanceMm" | "stripMm" | "insertionMm" | "entryMm"
                 | "extraMm" => (0.0..=MAX_MM).contains(&n),
                 // Where it is, and not how much.
-                "path" | "points" | "at" => n.abs() <= MAX_MM,
+                "path" | "points" | "replaces" | "at" => n.abs() <= MAX_MM,
                 _ => n > 0.0 && n <= MAX_MM,
             };
             if !ok {
@@ -440,6 +440,7 @@ fn outdate(set: &mut Map<String, Value>, length: Option<f64>) {
     }
     if elsewhere || given(set, "path") {
         set.entry("points").or_insert(Value::Null);
+        set.entry("replaces").or_insert(Value::Null);
     }
     if longer || elsewhere || given(set, "points") {
         set.entry("path").or_insert(Value::Null);

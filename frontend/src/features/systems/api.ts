@@ -152,7 +152,7 @@ export interface HarnessEnd {
 export interface HarnessNode { id: string; kind: NodeKind; label?: string; part?: string; /** The fuse itself, where `part` is its holder. */ fuse?: string; value?: string; /** Where someone put it in 3D. */ at?: Point3; coverings?: Fitting[] }
 /** The CAD design a length came from. */
 export interface Measured { tool: string; design: string }
-export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; /** What someone had it run through in Prism's 3D view, without its ends. */ points?: Point3[]; coverings?: Fitting[]; parts?: OtherPart[] }
+export interface Bundle { id: string; a: string; b: string; label?: string; lengthMm?: number; measured?: Measured; /** The length is a share of another, not measured or typed. */ estimated?: boolean; /** Where it runs in 3D as it was shaped in CAD; a view has it in `run`. */ path?: Point3[]; /** What someone had it run through in Prism's 3D view, without its ends. */ points?: Point3[]; /** The middle point of the CAD path those were shaped on. */ replaces?: Point3; coverings?: Fitting[]; parts?: OtherPart[] }
 
 /** One end of a wire: a cavity, a side of a part, or for a shield the backshell. */
 /** Typed in place of the catalog's or the harness's, mm. */

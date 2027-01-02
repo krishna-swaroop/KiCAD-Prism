@@ -204,7 +204,7 @@ const outdated = (bundle: Fields, set: Fields) => {
   const elsewhere = "a" in set || "b" in set;
   return {
     ...(longer ? { measured: null, estimated: null } : {}), ...(set.points ? { measured: null } : {}),
-    ...(longer || elsewhere || set.points ? { path: null } : {}), ...(elsewhere || set.path ? { points: null } : {}),
+    ...(longer || elsewhere || set.points ? { path: null } : {}), ...(elsewhere || set.path ? { points: null, replaces: null } : {}),
   };
 };
 const sameEnd = (a: WireEnd, b: WireEnd) => a.at === b.at && a.cavity === b.cavity && a.land === b.land;

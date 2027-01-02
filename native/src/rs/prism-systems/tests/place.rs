@@ -738,6 +738,19 @@ fn a_bundle_goes_through_the_points_it_was_given_until_cad_has_it() {
     assert_eq!(bundle(&typed.expect("applied"))["points"], points);
     let taken = apply(&shaped, &json!([set("bundles", "b1", from_cad)])).expect("applied");
     assert_eq!(bundle(&taken).get("points"), None);
+    // Which path a shape was given on goes with the shape.
+    let replaces = json!({ "points": points, "replaces": [5.0, -5.0, 0.0] });
+    let on = apply(&taken, &json!([set("bundles", "b1", replaces)])).expect("applied");
+    assert_eq!(bundle(&on)["replaces"], json!([5.0, -5.0, 0.0]));
+    let back = apply(
+        &on,
+        &json!([set(
+            "bundles",
+            "b1",
+            json!({ "path": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] })
+        )]),
+    );
+    assert_eq!(bundle(&back.expect("applied")).get("replaces"), None);
     let both = set(
         "bundles",
         "b1",

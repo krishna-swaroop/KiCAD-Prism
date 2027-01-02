@@ -47,7 +47,7 @@ it("says what it waits for once a choice is made, which can be taken back", () =
 });
 
 it("says what has to be settled before a path can be drawn", () => {
-  const two = harness([bundle, { ...bundle, id: "b2", designator: "B2", a: "c2" }]);
+  const two = harness([bundle, { ...bundle, id: "b2", designator: "B2", a: "c2" }], [1, 2, 3]);
   const waiting = cad(["b1"]);
   show({ harness: two, cad: { ...waiting, clashes: ["b2"], bundles: [...waiting.bundles, { ...waiting.bundles[0], bundle: "b2" }] } });
   expect(screen.getByRole("status").textContent).toBe("Choose a path for B2 first");

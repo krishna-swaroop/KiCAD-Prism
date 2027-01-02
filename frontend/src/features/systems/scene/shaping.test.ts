@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { HarnessCad, Point3, ViewBundle, ViewHarness } from "../api";
-import { apart, asShaped, beginDrag, branchPlaces, clashing, fitted, handlesOf, lengthOf, nearest, runThrough, saveDraft, shapedRun, shapingOf, tightest, withoutPoint, withPoint, type Side } from "./shaping";
+import { apart, asShaped, beginDrag, branchPlaces, clashing, fitted, handlesOf, waitsOn, lengthOf, nearest, runThrough, saveDraft, shapedRun, shapingOf, tightest, withoutPoint, withPoint, type Side } from "./shaping";
 
 interface Case { a: Side; b: Side; straight: [number, number]; points: Point3[]; run: Point3[] }
 const FILE = resolve(process.cwd(), "../native/src/rs/prism-systems/tests/shaped-runs.json");
@@ -114,6 +114,8 @@ describe("shaping a harness", () => {
     const cad = harness([first, { ...second, run: { ...second.run!, source: "cad" } }]);
     const draft = beginDrag(cad, undefined, { kind: "branch-point", id: "bp1" }, [100, 0, 40])!.at([100, 50, 40]);
     const ops = saveDraft(cad, draft);
+    // It says which path from CAD it was shaped on, and a path that was shaped here before does not.
+    expect(ops[1]).toMatchObject({ ids: ["b2"], set: { replaces: [200, 0, 40] } });
     expect(ops[0]).toEqual(set("nodes", "bp1", { at: [100, 50, 40] }));
     expect(ops).toHaveLength(2);
     const [a, b] = asShaped(cad, draft).bundles.map((x) => x.run!);
@@ -132,4 +134,10 @@ it("asks which path to keep only where there is a clash and the design is open",
   const cad = (live: boolean, clashes: string[]) => ({ link: { live }, clashes, bundles: [{ bundle: "b1", state: "changed", path: [] }] }) as unknown as HarnessCad;
   expect(clashing(cad(true, ["b1"]), "b1")).toMatchObject({ bundle: "b1" });
   for (const c of [null, cad(false, ["b1"]), cad(true, []), cad(true, ["b2"])]) expect(clashing(c, "b1")).toBeNull();
+});
+
+it("holds a bundle back by whatever is on the branches that were put somewhere, and on from there", () => {
+  const legs = [["b1", "c1", "n1"], ["b2", "n1", "n2"], ["b3", "n2", "c2"], ["b4", "n1", "c3"], ["b5", "n2", "c4"]].map(([id, a, b]) => leg(id, a, b, [[0, 0, 0], [1, 0, 0]]));
+  const held = (...put: string[]) => waitsOn(harness(legs, ["n1", "n2"].map((id) => ({ id, kind: "branch", at: put.includes(id) ? [1, 2, 3] : undefined }))), legs[2]).map((b) => b.id);
+  expect([held("n1", "n2"), held("n2"), held("n1"), held()]).toEqual([["b2", "b5", "b1", "b4"], ["b2", "b5"], [], []]);
 });

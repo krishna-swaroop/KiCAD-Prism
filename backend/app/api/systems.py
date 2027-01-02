@@ -718,8 +718,8 @@ class CadLink(BaseModel):
     design: CadDesign
     routes: list[CadRoute] = Field(max_length=1000)
     sketch: CadSketch | None = None
-    #: Bundles whose path there is the one Prism last took from it: nobody has shaped them there since.
-    agreed: list[str] = Field(default=[], max_length=1000)
+    #: Bundles whose path there is the one Prism last took from it, which nobody has shaped there since, each with that path's middle point.
+    agreed: dict[str, tuple[Coordinate, Coordinate, Coordinate]] = Field(default={}, max_length=1000)
     #: What each bundle shaped in Prism was last drawn from there.
     shapes: dict[str, CadGiven] = Field(default={}, max_length=1000)
     #: The link may draw in the design.
@@ -867,11 +867,12 @@ def _harness_cad(document: dict[str, Any], system_id: str, harness_id: str) -> d
         return {"link": None, "bundles": [], "unmatched": [], "shape": None}
     link, keep = found.pop("link"), found.pop("keep")
     compared = _engine_service().cad(document, harness_id, {k: v for k, v in link.items() if k not in ("agreed", "shapes", "draws")})
-    shaped = cad_links.shaped_in_prism(_harness_of(document, harness_id))
+    harness = _harness_of(document, harness_id)
+    shaped, agreed = cad_links.shaped_in_prism(harness), link.get("agreed") or {}
     drawn = link.get("shapes") or {}
     changed = {b for b, shape in shaped.items() if not cad_links.same_shape(shape, drawn.get(b))}
-    # Shaped in Prism since that path was taken: the design only has still to be drawn anew.
-    behind = changed & set(link.get("agreed") or ())
+    # Shaped in Prism on the very path that is there: the design only has still to be drawn anew.
+    behind = {b["id"] for b in harness.get("bundles") or [] if b["id"] in changed and b.get("replaces") and cad_links.near(b["replaces"], agreed.get(b["id"]))}
     bundles = [{**b, "state": "missing", "lengthMm": None, "path": [], "reason": None} if b["bundle"] in behind else b for b in compared["bundles"]]
     kept = sorted(cad_links.standing(keep, shaped))
     return {"link": {**found, "tool": link["tool"], "design": link["design"]["name"], "draws": bool(link.get("draws"))}, **compared, "bundles": bundles,

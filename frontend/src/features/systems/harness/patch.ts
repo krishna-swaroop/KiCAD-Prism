@@ -162,7 +162,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ends: [...(own.ends ?? []).filter((e) => isFar(e.id)).map(bare), { id: ends.far, kind: "patch", patch, half: "b" }],
     nodes: (own.nodes ?? []).filter((n) => isFar(n.id)).map(bare),
     cables: (own.cables ?? []).filter((c) => uses(farWires).has(c.id)).map(bare),
-    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, points: undefined, parts: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
+    bundles: [...(own.bundles ?? []).filter((b) => b.id !== bundle?.id && isFar(b.a)).map(bare), ...(run ? [bare({ ...run, measured: undefined, path: undefined, points: undefined, replaces: undefined, parts: undefined, a: ends.far, b: run.b, ...second, ...guess })] : [])],
     wires: farWires.sort((p, q) => Number(p.id.slice(1)) - Number(q.id.slice(1))),
   };
   const moved = (["ends", "nodes", "bundles"] as const).flatMap((list) => (content[list] ?? []).map((x) => x.id));
@@ -203,7 +203,7 @@ export function patchOps(document: SystemDocument, h: ViewHarness, bundle: ViewB
     ...(["nodes", "ends"] as const).flatMap((list) => (gone(list).length ? [removeItems(h, list, gone(list).map((x) => x.id))] : [])),
     // What is said of the other half alone goes there.
     { op: "set-harness", id: h.id, links: nearLinks, ...(content.notes || content.pictures ? { notes: [], pictures: [], ...noted(own, (at) => !at.length || at.some((id) => !isFar(id) && (!farBundles.has(id) || id === bundle?.id))) } : {}) },
-    ...(run ? [{ ...items(h, "bundles", [bare({ ...run, measured: undefined, path: undefined, points: undefined, b: ends.near, ...first, ...guess })]), restore: true }] : []),
+    ...(run ? [{ ...items(h, "bundles", [bare({ ...run, measured: undefined, path: undefined, points: undefined, replaces: undefined, b: ends.near, ...first, ...guess })]), restore: true }] : []),
     { ...items(h, "wires", parted.map((p) => p.near)), restore: true },
     ...(left.length ? [removeItems(h, "cables", left.map((c) => c.id))] : []),
     { op: "add-harness", id: far, name: nextName(document, h.name), links: farLinks, content },
@@ -366,7 +366,7 @@ export function joinOps(document: SystemDocument, patch: string): { ops: Op[]; h
   const whole = sum(here[0]?.lengthMm, there[0]?.lengthMm);
   const known = untouched && whole !== undefined && whole === was?.lengths?.[here[0].id];
   const one = here.length === 1 && there.length === 1 ? bare({
-    ...here[0], measured: undefined, estimated: guessed(!known && (here[0].estimated || there[0].estimated)).estimated, path: undefined, points: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
+    ...here[0], measured: undefined, estimated: guessed(!known && (here[0].estimated || there[0].estimated)).estimated, path: undefined, points: undefined, replaces: undefined, a: outward(here[0], near.end.id), b: names.get(outward(there[0], far!.end.id))!,
     lengthMm: whole, coverings: together(here[0], there[0]), parts: allParts(here[0], there[0]),
   }) : null;
   // What was bought with a bundle that goes on nowhere stays with a connector.

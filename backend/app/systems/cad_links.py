@@ -37,11 +37,12 @@ def shaped_in_prism(harness: Mapping[str, Any]) -> dict[str, Shape]:
     return {b["id"]: {"points": b.get("points"), **{side: at.get(b[side]) for side in "ab" if b[side] not in on_cad}} for b in bundles if not b.get("path")}
 
 
+def near(p: Any, q: Any) -> bool:
+    return p is q or p is not None and q is not None and all(abs(u - v) <= _SAME_MM for u, v in zip(p, q))
+
+
 def same_shape(now: Shape, was: Shape | None) -> bool:
     """Whether a bundle is shaped ``now`` as it ``was``, in what is said of it."""
-    def near(p: Any, q: Any) -> bool:
-        return p is q or p is not None and q is not None and all(abs(u - v) <= _SAME_MM for u, v in zip(p, q))
-
     was = was or {}
     p, q = now.get("points"), was.get("points")
     return all(near(now[side], was.get(side)) for side in "ab" if side in now) and ((p is None) == (q is None)) and len(p or ()) == len(q or ()) and all(map(near, p or (), q or ()))

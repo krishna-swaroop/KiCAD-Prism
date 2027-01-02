@@ -176,6 +176,15 @@ export function asShaped(h: ViewHarness, draft?: Draft | null): ViewHarness {
 export const clashing = (cad: HarnessCad | null | undefined, id: string) =>
   (cad?.link?.live && cad.clashes?.includes(id) ? cad.bundles.find((c) => c.bundle === id) ?? null : null);
 
+/** The other bundles that have to go for this one to: those on a branch someone has put somewhere, and on from there. */
+export function waitsOn(h: ViewHarness, bundle: ViewBundle): ViewBundle[] {
+  const put = new Set((h.nodes as readonly HarnessNode[]).flatMap((n) => (n.at ? [n.id] : [])));
+  const found = new Set([bundle]);
+  for (const b of found) for (const other of h.bundles) if ([b.a, b.b].some((id) => put.has(id) && (other.a === id || other.b === id)) && other.id !== bundle.id) found.add(other);
+  found.delete(bundle);
+  return [...found];
+}
+
 /** What the handles are of: a bundle with its points, or a branch. */
 export type Shaping = { bundle: ViewBundle; node?: undefined } | { node: string; bundle?: undefined };
 
@@ -223,10 +232,15 @@ export function beginDrag(h: ViewHarness, bundle: ViewBundle | undefined, target
   return { chosen: `${bundle.id}:${index}`, at: (p) => ({ harness: h.id, points: new Map([[bundle.id, points.map((q, i) => (i === index ? tidy(p) : q))]]), nodes: new Map() }) };
 }
 
+/** What gives a bundle these points. The first time on a path from CAD they say which, so that the design draws over that one unasked:
+ *  a state that is undone to does not say so, and someone is asked. */
+const through = ({ run }: ViewBundle, points: readonly Point3[]) =>
+  ({ points, ...(run?.source === "cad" && run.points.length ? { replaces: run.points[Math.floor(run.points.length / 2)] } : {}) });
+
 /** The ops that save a draft. */
 export const saveDraft = (h: ViewHarness, { points, nodes }: Draft): Op[] => [
   ...[...nodes].map(([id, at]) => setItems(h, "nodes", [id], { at })),
-  ...[...points].map(([id, through]) => setItems(h, "bundles", [id], { points: through })),
+  ...[...points].map(([id, by]) => setItems(h, "bundles", [id], through(h.bundles.find((b) => b.id === id)!, by))),
 ];
 
 /** What takes the `chosen` point of a bundle away, and the one to have selected then. Null where that is no point of it. */
@@ -235,5 +249,5 @@ export function withoutPoint(h: ViewHarness, bundle: ViewBundle, chosen: string)
   const points = of === bundle.id ? fitted(h, bundle, branchPlaces(h)) : [];
   const index = Number(at);
   if (!points[index]) return null;
-  return { ops: [setItems(h, "bundles", [bundle.id], { points: points.filter((_, i) => i !== index) })], chosen: `${bundle.id}:${Math.min(index, points.length - 2)}` };
+  return { ops: [setItems(h, "bundles", [bundle.id], through(bundle, points.filter((_, i) => i !== index)))], chosen: `${bundle.id}:${Math.min(index, points.length - 2)}` };
 }
