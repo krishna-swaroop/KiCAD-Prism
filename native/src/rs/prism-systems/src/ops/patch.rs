@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 
 /// The most pins a patch connector may have.
 const MAX_PINS: u32 = 1000;
+/// The most items a patch connector may say it was put between.
+const MAX_CUT: usize = 20_000;
 
 fn read<T: DeserializeOwned>(value: Value, what: &str) -> Step<T> {
     serde_json::from_value(value).map_err(|e| reject("invalid", format!("{what}: {e}")))
@@ -24,6 +26,14 @@ fn sane(patch: &Patch) -> Step {
             "invalid",
             format!("pinCount must be 1 to {MAX_PINS}"),
         ));
+    }
+    if let Some(cut) = &patch.cut {
+        if cut.items.len() > MAX_CUT || cut.lengths.len() > MAX_CUT {
+            return Err(reject("invalid", "cut lists too many items"));
+        }
+        if cut.lengths.values().any(|mm| !mm.is_finite() || *mm < 0.0) {
+            return Err(reject("invalid", "a length in cut must be 0 or more"));
+        }
     }
     super::assembly::on_shape(&patch.name, patch.at.as_ref())
 }

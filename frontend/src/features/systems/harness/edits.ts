@@ -147,6 +147,18 @@ function followLinks(document: SystemDocument, links: Stretch[], ends: HarnessEn
   return kept;
 }
 
+/** `ends` with those that come back where they were, by their numbers: connectors are drawn in this order. */
+function withEnds(ends: HarnessEnd[], back: HarnessEnd[]): HarnessEnd[] {
+  const out = [...ends];
+  const split = (id: string) => /^([a-z]+)(\d+)$/.exec(id) ?? [];
+  for (const end of back) {
+    const [, letters, n] = split(end.id);
+    const at = out.findIndex((e) => { const [, mine, m] = split(e.id); return mine === letters && Number(m) > Number(n); });
+    out.splice(at < 0 ? out.length : at, 0, end);
+  }
+  return out;
+}
+
 const highest = (numbers: Record<string, number>, ids: string[]) => {
   const out = { ...numbers };
   for (const id of ids) {
@@ -210,7 +222,7 @@ export function applyHarnessOp(document: SystemDocument, op: string, given: Fiel
       if ("partNumber" in numbered && numbered.partNumber === undefined) numbered.partRevision = undefined;
       const links = rest.links?.map(asStretch);
       const next = numberer(document, harness.id);
-      const now = links ? followLinks(document, links, [...(harness.ends ?? []), ...(ends ?? [])], () => next("ends", "connector")) : harness.ends;
+      const now = links ? followLinks(document, links, withEnds(harness.ends ?? [], ends ?? []), () => next("ends", "connector")) : harness.ends;
       const left = new Set(harness.ends?.filter((e) => !now?.some((x) => x.id === e.id)).map((e) => `${harness.id}/${e.id}`));
       const layout = left.size ? { layout: Object.fromEntries(Object.entries(document.layout ?? {}).filter(([key]) => !left.has(key))) } : {};
       return stored({ ...document, ...layout }, {

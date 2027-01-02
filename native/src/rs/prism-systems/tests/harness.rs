@@ -754,6 +754,10 @@ fn moving_a_patch_pin_moves_the_wires_of_both_harnesses() {
     assert_eq!(found.patches[0].pins[4].b, ["h2/w2"]);
     let onto = json!([{ "op": "move-patch-pins", "id": "pc1", "moves": { "1": "2" } }]);
     assert_eq!(refused(&patched(), &onto).0, "cavity-taken");
+    let cut = |mm: f64| json!({ "harness": "h1", "other": "h2", "items": ["c2"], "lengths": { "b1": mm } });
+    let put = |mm: f64| json!([{ "op": "set-patch", "id": "pc1", "set": { "cut": cut(mm) } }]);
+    assert_eq!(done(&doc, &put(0.0))["patches"][0]["cut"], cut(0.0));
+    assert_eq!(refused(&doc, &put(-1.0)).0, "invalid");
     let small = json!([{ "op": "set-patch", "id": "pc1", "set": { "pinCount": 1 } }]);
     assert_eq!(refused(&patched(), &small).0, "in-use");
 }
@@ -1283,6 +1287,24 @@ fn two_units_signals_on_one_patch_pin_are_an_error_unless_they_are_one() {
     };
     assert!(conflicts("CANH"));
     assert!(!conflicts("TX"));
+}
+
+#[test]
+fn an_end_that_comes_back_takes_its_place_in_the_order() {
+    let ids = |doc: &Value| -> Vec<String> {
+        let ends = doc["harnesses"][0]["ends"].as_array().unwrap().clone();
+        ends.iter()
+            .map(|e| e["id"].as_str().unwrap().into())
+            .collect()
+    };
+    let links = |l: Value, ends: Value| json!([{ "op": "set-harness", "id": "h1", "links": l, "ends": ends }]);
+    let all = done(&base(), &links(json!(["l1", "l2"]), json!([])));
+    assert_eq!(ids(&all), ["c1", "c2", "c3"]);
+    let without = done(&all, &links(json!(["l2"]), json!([])));
+    assert_eq!(ids(&without), ["c1", "c3"]);
+    let end = all["harnesses"][0]["ends"][1].clone();
+    let back = done(&without, &links(json!(["l1", "l2"]), json!([end])));
+    assert_eq!(ids(&back), ["c1", "c2", "c3"]);
 }
 
 #[test]

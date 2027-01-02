@@ -84,6 +84,8 @@ export interface DocumentPatch {
   /** Where half `a`'s harness plugs in, on its shape. */
   at?: Spot;
   pinCount: number;
+  /** What it was put in: the items that went to the other harness, by the ids they had, and the lengths known of what it cut. */
+  cut?: { harness: string; other: string; items?: string[]; lengths?: Record<string, number> };
   /** A feed-through's; the halves of a plug and socket belong to the harnesses. */
   part?: string;
   pins?: Record<string, { link: string; pin: string }[]>;

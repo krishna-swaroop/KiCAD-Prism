@@ -52,6 +52,21 @@ impl Half {
     }
 }
 
+/// The harness a patch connector was put in, as it was before.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cut {
+    pub harness: String,
+    /// The harness made of what was beyond it.
+    pub other: String,
+    /// The items that went to the other harness, by the ids they had here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<String>,
+    /// The lengths known of the bundle and wires it cut, in mm. Their parts are only estimated.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lengths: BTreeMap<String, f64>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Patch {
@@ -66,6 +81,9 @@ pub struct Patch {
     /// The feed-through's own MPN; the halves' are on the harnesses' ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// What it was put in, so that taking it out gives that back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<Cut>,
     /// Where half `a`'s harness plugs in, on the patch connector's shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Spot>,
