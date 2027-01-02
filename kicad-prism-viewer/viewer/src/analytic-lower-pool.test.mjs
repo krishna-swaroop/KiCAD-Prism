@@ -137,3 +137,38 @@ test("GlobalLowerPool settles requests interrupted by retireShared and still ret
     else globalThis.Worker = prevWorker;
   }
 });
+
+test("closed GlobalLowerPool throws on lower, ask and header without starting workers", async () => {
+  const prevWorker = globalThis.Worker;
+  let started = 0;
+  class CountingWorker {
+    constructor() {
+      started += 1;
+      this.onmessage = null;
+      this.onerror = null;
+    }
+    postMessage(msg) {
+      queueMicrotask(() => {
+        if (msg.type === "open") this.onmessage?.({ data: { id: 0, header: { chunks: [] } } });
+        else this.onmessage?.({ data: { id: msg.id, lowered: {}, barrels: { floats: new Float32Array(), words: new Uint32Array(), skipped: 0 } } });
+      });
+    }
+    terminate() {}
+  }
+  globalThis.Worker = CountingWorker;
+  GlobalLowerPool.retireShared();
+  try {
+    const pool = GlobalLowerPool.shared(4);
+    GlobalLowerPool.retireShared();
+    started = 0;
+    await assert.rejects(() => pool.lower("pack-c", new Uint8Array([1, 2]), "x.wasm", ["copper.front"], 1000));
+    await assert.rejects(() => pool.ask("pack-c", new Uint8Array([1, 2]), "x.wasm", "barrels"));
+    await assert.rejects(() => pool.header("pack-c", new Uint8Array([1, 2]), "x.wasm"));
+    assert.equal(started, 0, "a closed pool must never start new workers");
+    assert.equal(pool.members.length, 0);
+  } finally {
+    GlobalLowerPool.retireShared();
+    if (prevWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = prevWorker;
+  }
+});

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { componentEntryBytes, stepSystemTiers } from "./system-tiers.js";
+import { boardScreenPx, componentEntryBytes, stepSystemTiers } from "./system-tiers.js";
+import { noteComponentFailure } from "./component-retry.js";
+import { assetOccurrenceMatrix, bundleToBoardFromBounds, standInMatrix } from "./system-placement.js";
+import { frustumPlanes, transformBounds } from "./occurrences.js";
+import { lookAt, mat4Multiply, perspective } from "./math.js";
 
 const MB = 1024 * 1024;
 const THRESHOLDS = { fullPx: 220, boardPx: 65 };
@@ -309,4 +313,293 @@ test("small system (<= 6 boards) within budget loads all components at once", ()
   scene.tick(1000);
   scene.tick(1300);
   assert.ok(scene.boards.every((b) => b.scene.componentTier === "loaded"));
+});
+
+test("Finding A: unloaded board uses real bounds kept from when it was loaded so edge-of-view boards cannot loop", () => {
+  // Real board is 10x10 mm centred at (0, 0) (in metres: [-0.005, -0.005, 0, 0.005, 0.005, 0.0016]).
+  // Stand-in fallback box is 50x50 mm ([-25, -25, -0.8]..[25, 25, 0.8] mm), placed at x = 20 mm.
+  // Frustum plane keeps only x <= 0.010 m (10 mm): real board spans [15, 25] mm (strictly outside),
+  // while stand-in spans [-5, 45] mm (reaches inside!).
+  const world = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 20, 0, 0, 1];
+  const runtimeBounds = [-0.005, -0.005, 0, 0.005, 0.005, 0.0016];
+  const bundleToBoard = bundleToBoardFromBounds(runtimeBounds);
+  const standInBoundsMm = { minMm: [-25, -25, -0.8], maxMm: [25, 25, 0.8] };
+  const standInWorldBounds = transformBounds(standInMatrix(world, standInBoundsMm), [0, 0, 0, 1, 1, 1]);
+  // One frustum plane: -x + 0.010 >= 0  <=>  x <= 0.010 m.
+  const planes = [[-1, 0, 0, 0.010]];
+  const lod = { orthographic: true, pixelScale: 1000, eye: [0, 0, 1] };
+
+  const b = {
+    key: "edge-board",
+    loadState: "loaded",
+    bundleToBoard,
+    scene: { runtimeBounds },
+    renderer: {
+      occurrenceCount: 1,
+      occurrenceMatrices: [assetOccurrenceMatrix(world, bundleToBoard)],
+    },
+  };
+  const placed = [{ occurrence: { assetId: "edge-board" }, world, worldBounds: standInWorldBounds }];
+
+  const pxLoaded = boardScreenPx(b, { placed, planes, lod });
+  assert.equal(pxLoaded, 0, "loaded board's real bounds are outside the frustum");
+
+  // Unload the board: its real runtimeBounds and bundleToBoard remain on b.
+  b.renderer = null;
+  b.loadState = "evicted";
+  const pxUnloaded = boardScreenPx(b, { placed, planes, lod });
+  assert.equal(pxUnloaded, 0, "unloaded board must measure the same real bounds as when loaded, not the stand-in box");
+});
+
+test("seeded simulation across random cameras, sizes, budgets, copies, late/failed/aborted loads settles without loops", () => {
+  let state = 0x51a7c0de >>> 0;
+  const rand = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const randInt = (lo, hi) => lo + Math.floor(rand() * (hi - lo + 1));
+
+  const SYSTEMS = 60;
+  const CAMERAS = 5;
+  const TICKS_PER_CAM = 160;
+  const SETTLE_WINDOW = 60;
+  const TICK_MS = 250;
+
+  for (let sys = 0; sys < SYSTEMS; sys += 1) {
+    const count = randInt(2, 39);
+    const budget = randInt(300, 2000) * MB;
+    const allowFailures = sys % 2 === 1;
+    const sharedRefs = new Map();
+    const pendingJobs = [];
+    const uniqueShareGroups = Math.max(1, Math.floor(count * (0.4 + rand() * 0.6)));
+    const groupCompBytes = Array.from({ length: uniqueShareGroups }, () => randInt(5, 350) * MB);
+
+    const boards = Array.from({ length: count }, (_, i) => {
+      const gx = (i % 7) * 140;
+      const gy = Math.floor(i / 7) * 140;
+      const wMm = randInt(12, 90);
+      const hMm = randInt(12, 90);
+      const runtimeBounds = [-wMm / 2000, -hMm / 2000, 0, wMm / 2000, hMm / 2000, 0.0016];
+      const bundleToBoard = bundleToBoardFromBounds(runtimeBounds);
+      const world = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, gx, gy, 0, 1];
+      // Intentionally give some boards a mismatched 50x50 mm fallback stand-in box (exercises Finding A).
+      const standInBoundsMm = rand() < 0.35
+        ? { minMm: [-25, -25, -0.8], maxMm: [25, 25, 0.8] }
+        : { minMm: [-wMm / 2, -hMm / 2, -0.8], maxMm: [wMm / 2, hMm / 2, 0.8] };
+      const groupIdx = i % uniqueShareGroups;
+      const shareKey = `g${groupIdx}`;
+      const analyticBytes = randInt(25, 220) * MB;
+      const compBytes = groupCompBytes[groupIdx];
+      return {
+        key: `s${sys}_b${i}`,
+        loadState: "loaded",
+        asset: { status: "ready", bundleUrl: `/b${i}`, bundleToBoard },
+        bundleToBoard,
+        world,
+        standInWorldBounds: transformBounds(standInMatrix(world, standInBoundsMm), [0, 0, 0, 1, 1, 1]),
+        occMatrix: assetOccurrenceMatrix(world, bundleToBoard),
+        analyticBytes,
+        compBytes,
+        shareKey,
+        placed: rand() > 0.1,
+        evictedGpuBytes: 0,
+        evictedAt: 0,
+        lastVisibleAt: 0,
+        lastProjectedPx: 0,
+        gen: 1,
+        renderer: {
+          occurrenceCount: 1,
+          occurrenceMatrices: [assetOccurrenceMatrix(world, bundleToBoard)],
+          cullCounts: { full: 0, board: 0, body: 0, box: 0, culled: 0 },
+          innerCopperMode: "none",
+        },
+        semanticGeometry: { assets: { components_glb: `/b${i}.glb` } },
+        analytic: { analytic: { lastWallUseAt: 0, lastInnerUseAt: 0, innerLoaded: false } },
+        scene: {
+          runtimeBounds,
+          componentTier: "idle",
+          componentEntries: [],
+          componentEvictedBytes: 0,
+          componentFailures: 0,
+          componentRetryAt: 0,
+        },
+      };
+    });
+
+    const getTotalGpu = () => {
+      let total = 0;
+      for (const b of boards) if (b.loadState === "loaded" && b.renderer) total += b.analyticBytes;
+      for (const { refs, bytes } of sharedRefs.values()) if (refs > 0) total += bytes;
+      return total;
+    };
+    const addComp = (b) => {
+      const entry = sharedRefs.get(b.shareKey) || { refs: 0, bytes: b.compBytes };
+      entry.refs += 1;
+      sharedRefs.set(b.shareKey, entry);
+      b.scene.componentTier = "loaded";
+      b.scene.componentEntries = [{ id: 1, sharedKey: b.shareKey, vertexAllocation: { size: b.compBytes }, indexAllocation: { size: 0 } }];
+    };
+    const removeComp = (b) => {
+      if (b.scene.componentTier !== "loaded") return false;
+      const entry = sharedRefs.get(b.shareKey);
+      if (entry) {
+        entry.refs = Math.max(0, entry.refs - 1);
+        if (entry.refs === 0) sharedRefs.delete(b.shareKey);
+      }
+      b.scene.componentTier = "idle";
+      b.scene.componentEntries = [];
+      return true;
+    };
+
+    let now = 1000;
+    for (let cam = 0; cam < CAMERAS; cam += 1) {
+      // Pick random camera pose (wide overview or close-up on a board) and toggle some hidden boards.
+      for (const b of boards) {
+        if (rand() < 0.08) b.placed = !b.placed;
+        if (b.renderer) b.renderer.occurrenceCount = b.placed ? 1 : 0;
+      }
+      const focus = boards[randInt(0, boards.length - 1)];
+      const closeUp = rand() < 0.65;
+      const tx = focus.world[12] / 1000 + (rand() - 0.5) * 0.1;
+      const ty = focus.world[13] / 1000 + (rand() - 0.5) * 0.1;
+      const dist = closeUp ? 0.08 + rand() * 0.35 : 0.6 + rand() * 2.0;
+      const eye = [tx + (rand() - 0.5) * dist * 0.4, ty - dist * 0.5, dist];
+      const view = lookAt(eye, [tx, ty, 0], [0, 0, 1]);
+      const proj = perspective(Math.PI / 4, 1280 / 800, 0.005, 50);
+      const vp = mat4Multiply(proj, view);
+      const planes = frustumPlanes(vp);
+      const lod = { orthographic: false, pixelScale: 800 / (2 * Math.tan(Math.PI / 8)), eye };
+      const placed = boards.filter((b) => b.placed).map((b) => ({
+        occurrence: { assetId: b.key },
+        world: b.world,
+        worldBounds: b.standInWorldBounds,
+      }));
+
+      let lateActivity = 0;
+      for (let tick = 0; tick < TICKS_PER_CAM; tick += 1) {
+        now += TICK_MS;
+        // Complete any async jobs that are due; drop aborted jobs (gen changed).
+        for (let j = pendingJobs.length - 1; j >= 0; j -= 1) {
+          const job = pendingJobs[j];
+          if (job.due > now) continue;
+          pendingJobs.splice(j, 1);
+          const b = job.b;
+          if (job.kind === "board") {
+            if (b.gen !== job.gen || b.loadState !== "loading") continue;
+            b.loadState = "loaded";
+            b.renderer = {
+              occurrenceCount: b.placed ? 1 : 0,
+              occurrenceMatrices: [b.occMatrix],
+              cullCounts: { full: 0, board: 0, body: 0, box: 0, culled: 0 },
+              innerCopperMode: "none",
+            };
+            b.scene.componentTier = "idle";
+            b.scene.componentEntries = [];
+          } else if (job.kind === "comp") {
+            if (b.gen !== job.gen || !b.renderer || b.loadState !== "loaded") continue;
+            if (job.fail) {
+              const retry = noteComponentFailure(b.scene.componentFailures, now);
+              b.scene.componentFailures = retry.failures;
+              b.scene.componentRetryAt = retry.retryAt;
+              b.scene.componentTier = "failed";
+            } else {
+              b.scene.componentFailures = 0;
+              b.scene.componentRetryAt = 0;
+              addComp(b);
+            }
+          }
+        }
+
+        // Update GPU cull counts from real projection.
+        for (const b of boards) {
+          const px = b.placed ? boardScreenPx(b, { placed, planes, lod }) : 0;
+          if (b.renderer) {
+            b.renderer.occurrenceCount = b.placed ? 1 : 0;
+            b.renderer.cullCounts = {
+              full: px >= THRESHOLDS.fullPx ? 1 : 0,
+              board: px >= THRESHOLDS.boardPx && px < THRESHOLDS.fullPx ? 1 : 0,
+              body: px > 0 && px < THRESHOLDS.boardPx ? 1 : 0,
+              box: 0,
+              culled: px === 0 ? 1 : 0,
+            };
+          }
+        }
+
+        const inSettleWindow = tick >= TICKS_PER_CAM - SETTLE_WINDOW;
+        stepSystemTiers({
+          now,
+          boards,
+          budget,
+          thresholds: THRESHOLDS,
+          smallSystem: boards.length <= 6,
+          hasLod: true,
+          maxConcurrentComponents: 3,
+          getTotalGpu,
+          getBoardPx: (b) => boardScreenPx(b, { placed, planes, lod }),
+          isBoardPlaced: (b) => b.placed,
+          canReload: () => true,
+          canEvictInner: () => true,
+          loadComponents: (b) => {
+            if (inSettleWindow) lateActivity += 1;
+            b.scene.componentTier = "loading";
+            pendingJobs.push({
+              kind: "comp",
+              b,
+              gen: b.gen,
+              due: now + randInt(100, 3000),
+              fail: allowFailures && rand() < 0.2,
+            });
+          },
+          evictDetail: () => false,
+          evictInner: () => false,
+          evictComponents: (b) => {
+            if (b.scene.componentTier !== "loaded") return false;
+            const px = b.placed ? boardScreenPx(b, { placed, planes, lod }) : 0;
+            assert.ok(px < THRESHOLDS.fullPx, `sys ${sys} cam ${cam}: evicted parts on full-detail board (${px} px)`);
+            if (inSettleWindow) lateActivity += 1;
+            return removeComp(b);
+          },
+          unloadBoard: (b) => {
+            const px = b.placed ? boardScreenPx(b, { placed, planes, lod }) : 0;
+            assert.equal(px, 0, `sys ${sys} cam ${cam}: unloaded an on-screen board (${px} px)`);
+            if (inSettleWindow) lateActivity += 1;
+            const compBytes = componentEntryBytes(b.scene.componentEntries);
+            if (b.scene.componentTier === "loaded" && compBytes > 0) {
+              b.scene.componentEvictedBytes = Math.max(b.scene.componentEvictedBytes, compBytes);
+            }
+            const before = getTotalGpu();
+            removeComp(b);
+            b.gen += 1;
+            b.renderer = null;
+            b.loadState = "evicted";
+            b.evictedAt = now;
+            b.evictedGpuBytes = Math.max(b.analyticBytes, Math.max(0, before - getTotalGpu()));
+            return true;
+          },
+          reloadBoard: (b) => {
+            if (inSettleWindow) lateActivity += 1;
+            b.gen += 1;
+            b.loadState = "loading";
+            pendingJobs.push({ kind: "board", b, gen: b.gen, due: now + randInt(100, 2500) });
+          },
+          onBoardsUnloaded: () => {},
+        });
+      }
+
+      // After settling: no board may still be loading/evicted while in view, and no churn in the settle window.
+      assert.equal(lateActivity, 0, `sys ${sys} cam ${cam}: expected zero load/evict churn in last ${SETTLE_WINDOW} ticks`);
+      for (const b of boards) {
+        if (!b.placed) continue;
+        const px = boardScreenPx(b, { placed, planes, lod });
+        if (px > 0) {
+          assert.equal(b.loadState, "loaded", `sys ${sys} cam ${cam}: in-view board stayed ${b.loadState} (${px} px)`);
+        }
+        if (px >= THRESHOLDS.fullPx && !allowFailures) {
+          assert.equal(b.scene.componentTier, "loaded", `sys ${sys} cam ${cam}: full-detail board missing parts`);
+        }
+      }
+    }
+  }
 });

@@ -9,6 +9,7 @@ import {
     componentRetryDelayMs,
     componentRetryDue,
     noteComponentFailure,
+    runComponentLoad,
 } from "./component-retry.js";
 
 describe("componentRetryDelayMs", () => {
@@ -91,5 +92,85 @@ describe("the GLTF decode pool", () => {
             mock.timers.reset();
             delete globalThis.Worker;
         }
+    });
+});
+
+describe("runComponentLoad cancellation across board unload/reload (Finding C)", () => {
+    const makeBoard = () => ({
+        abort: new AbortController(),
+        renderer: { id: 1, disposed: false, entries: [] },
+        scene: { componentTier: "idle", componentFailures: 0, componentRetryAt: 0, componentEntries: [] },
+    });
+
+    it("does not clobber a reloaded board's tier or draw parts twice when an older decode or upload finishes late", async () => {
+        // Order 1: old load aborted during decode, board reloads with a new renderer and starts a second load.
+        const b = makeBoard();
+        let resolveFirstDecode;
+        let resolveSecondDecode;
+        const firstLoad = runComponentLoad({
+            b,
+            path: "/parts.glb",
+            isSessionActive: () => true,
+            decode: () => new Promise((r) => { resolveFirstDecode = r; }),
+            awaitUploadBudget: async () => {},
+            applyDecoded: (d, r) => { r.entries.push(d); b.scene.componentEntries = [d]; },
+        });
+        // Unload board (abort old signal, drop renderer, reset tier) then reload with new renderer & signal.
+        b.abort.abort();
+        b.renderer.disposed = true;
+        b.renderer = null;
+        b.scene.componentTier = "idle";
+        b.abort = new AbortController();
+        const r2 = { id: 2, disposed: false, entries: [] };
+        b.renderer = r2;
+        const secondLoad = runComponentLoad({
+            b,
+            path: "/parts.glb",
+            isSessionActive: () => true,
+            decode: () => new Promise((r) => { resolveSecondDecode = r; }),
+            awaitUploadBudget: async () => {},
+            applyDecoded: (d, r) => { r.entries.push(d); b.scene.componentEntries = [d]; },
+        });
+        assert.equal(b.scene.componentTier, "loading");
+        // First (stale) decode finishes while second load is in flight: must NOT reset tier to "idle"!
+        resolveFirstDecode("stale-parts");
+        await firstLoad;
+        assert.equal(b.scene.componentTier, "loading", "stale aborted load must not clobber new load's tier");
+        assert.equal(r2.entries.length, 0, "stale load must not draw onto new renderer");
+        resolveSecondDecode("fresh-parts");
+        await secondLoad;
+        assert.equal(b.scene.componentTier, "loaded");
+        assert.deepEqual(r2.entries, ["fresh-parts"]);
+
+        // Order 2: old load already passed decode and is waiting in uploadBudget when board unloads & reloads.
+        const b2 = makeBoard();
+        let releaseFirstBudget;
+        const staleBudgetLoad = runComponentLoad({
+            b: b2,
+            path: "/parts.glb",
+            isSessionActive: () => true,
+            decode: async () => "stale-budget-parts",
+            awaitUploadBudget: () => new Promise((r) => { releaseFirstBudget = r; }),
+            applyDecoded: (d, r) => { r.entries.push(d); b2.scene.componentEntries = [d]; },
+        });
+        await new Promise((r) => setTimeout(r, 5));
+        b2.abort.abort();
+        b2.renderer.disposed = true;
+        b2.renderer = null;
+        b2.scene.componentTier = "idle";
+        b2.abort = new AbortController();
+        const r3 = { id: 3, disposed: false, entries: [] };
+        b2.renderer = r3;
+        await runComponentLoad({
+            b: b2,
+            path: "/parts.glb",
+            isSessionActive: () => true,
+            decode: async () => "fresh-parts-2",
+            awaitUploadBudget: async () => {},
+            applyDecoded: (d, r) => { r.entries.push(d); b2.scene.componentEntries = [d]; },
+        });
+        releaseFirstBudget();
+        await staleBudgetLoad;
+        assert.deepEqual(r3.entries, ["fresh-parts-2"], "stale uploadBudget load must not draw parts twice on new renderer");
     });
 });

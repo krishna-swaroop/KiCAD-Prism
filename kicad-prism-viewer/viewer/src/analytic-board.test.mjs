@@ -450,3 +450,79 @@ test("Finding 3: removing a board while attaching destroys AnalyticRenderer and 
     probe.destroy();
   });
 });
+
+test("disposed renderer skips main-thread lowering in attachAnalyticPack and fetchLoweredSlices", async () => {
+  await withWebGpuStubs(async () => {
+    const device = makeStubDevice();
+    const layers = [
+      { id: 1, name: "F.Cu", kind: "copper", z_mm: 1.5825, thickness_mm: 0.035 },
+      { id: 2, name: "In1.Cu", kind: "copper", z_mm: 0.7975, thickness_mm: 0.035 },
+      { id: 3, name: "B.Cu", kind: "copper", z_mm: 0.0175, thickness_mm: 0.035 },
+    ];
+    // Part 1: view left during cache read -> renderer disposed before lowering -> must not lower on main thread.
+    const r1 = makeStubRenderer(device);
+    let mainThreadLowers = 0;
+    const basePack = makeMinimalPack(new Map());
+    const pack1 = {
+      ...basePack,
+      lowerSlice(key) {
+        mainThreadLowers += 1;
+        return basePack.lowerSlice(key);
+      },
+    };
+    const fakeCache = {
+      cacheKey: "k-dispose",
+      store: {
+        async read() {
+          r1.dispose();
+          return null;
+        },
+        async write() {},
+      },
+    };
+    await assert.rejects(() => attachAnalyticPack({
+      renderer: r1,
+      layers,
+      colorFor: () => [0.8, 0.5, 0.2, 1],
+      pack: pack1,
+      cache: fakeCache,
+      globalPool: { async lower() { return null; } },
+      packKey: "k-dispose",
+      ensureBytes: async () => new Uint8Array([1, 2, 3]),
+    }));
+    assert.equal(mainThreadLowers, 0, "must not lower on the main thread after renderer is disposed");
+
+    // Part 2: already attached, then renderer disposed + pool closed -> onRequestWalls must not fetch/lower on main thread.
+    const r2 = makeStubRenderer(device);
+    const pack2 = makeMinimalPack(new Map());
+    let byteCalls = 0;
+    const attached = await attachAnalyticPack({
+      renderer: r2,
+      layers,
+      colorFor: () => [0.8, 0.5, 0.2, 1],
+      pack: pack2,
+      cache: null,
+      globalPool: {
+        async lower(_k, _b, _w, keys) {
+          const out = new Map();
+          for (const k of keys) out.set(k, encodeLowered(pack2.lowerSlice(k)));
+          return out;
+        },
+        async ask() { return { clip: null }; },
+      },
+      packKey: "k-dispose-2",
+      ensureBytes: async () => {
+        byteCalls += 1;
+        return new Uint8Array([4, 5, 6]);
+      },
+    });
+    attached.releaseLowered();
+    const callsBeforeDispose = byteCalls;
+    r2.dispose();
+    // Simulate a pool that throws because it was closed when leaving the view.
+    const res = await attached.analytic.onRequestWalls(attached.analytic.slices[0]);
+    assert.equal(res, null, "onRequestWalls must return null once renderer is disposed");
+    assert.equal(byteCalls, callsBeforeDispose, "must not fetch bytes or lower on main thread after renderer is disposed");
+    attached.analytic.destroy();
+  });
+});

@@ -25,7 +25,7 @@ import {
   planComponentVisibility,
   planXrayVisibility,
 } from "./component-visibility.js";
-import { componentRetryDue, noteComponentFailure } from "./component-retry.js";
+import { componentRetryDue, runComponentLoad } from "./component-retry.js";
 import {
   applyIsolationPrefs,
   applyNetProbePrefs,
@@ -82,7 +82,7 @@ import { sharedHold } from "./shared-geometry.js";
 import { STRAND_SAMPLE_BUDGET, drawnTubes } from "./harness-strands.js";
 import { advanceHarnessDrag, beginHarnessDrag, settleHarnessDrag } from "./harness-drag.js";
 import { pickTube } from "./tube-pick.js";
-import { componentEntryBytes, projectWorldBoxPx, stepSystemTiers } from "./system-tiers.js";
+import { boardScreenPx, componentEntryBytes, stepSystemTiers } from "./system-tiers.js";
 
 const COPPER_TILE_GPU_BUDGET_BYTES = 512 * 1024 * 1024;
 const COPPER_TILE_PREFETCH_MARGIN = 0.65;
@@ -3813,92 +3813,66 @@ function decodeForCopies(url, b, decode) {
 
 async function loadComponents(token = activeViewerToken, b = board, prefetchedBytes = null) {
   const path = b.semanticGeometry.assets?.components_glb;
-  if (!path || b.scene.componentTier !== "idle") return;
-  b.scene.componentTier = "loading";
-  let decoded;
-  try {
-    const url = new URL(path, location.href).toString();
-    const signal = b.abort?.signal;
-    const decode = async () => {
-      const fetchSignal = system ? system.abort?.signal : signal;
-      const bytes = (prefetchedBytes ? await prefetchedBytes : null)
-        || (await (assetFetcher(b, fetchSignal) ? assetFetcher(b, fetchSignal)(url) : fetch(url, { cache: "no-store", signal: fetchSignal }).then((res) => {
-          if (!res.ok) throw new Error(`Failed to load ${url}: ${res.status}`);
-          return res.arrayBuffer();
-        })));
-      if (!viewerSessionActive(token) || fetchSignal?.aborted) return null;
-      return decodeComponentGlbBytes(bytes, {
-        componentFeatures: b.scene.componentFeatures,
-        zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
-      });
-    };
-    decoded = await (system ? decodeForCopies(url, b, decode) : decode());
-    if (!decoded || signal?.aborted) {
-      b.scene.componentTier = "idle";
-      return;
-    }
-  } catch (error) {
-    if (b.abort?.signal?.aborted || system?.abort?.signal?.aborted) {
-      b.scene.componentTier = "idle";
-      return;
-    }
-    if (viewerSessionActive(token)) {
-      const retry = noteComponentFailure(b.scene.componentFailures, performance.now());
-      b.scene.componentFailures = retry.failures;
-      b.scene.componentRetryAt = retry.retryAt;
-      b.scene.componentTier = "failed";
-    }
-    throw error;
-  }
-  if (!viewerSessionActive(token) || b.abort?.signal?.aborted) return;
-  if (!b.renderer) {
-    b.scene.componentTier = "idle";
-    return;
-  }
-  const { draws, byteLength, featureBounds, componentNodeCounts } = decoded;
-  // SB2-87: wait for upload budget unless the host arena already holds these shared buffers.
-  const owner = b.renderer.shareFrom || b.renderer;
-  const shareBase = b.semanticGeometry.assets?.components_glb ? new URL(b.semanticGeometry.assets.components_glb, location.href).toString() : "";
-  const alreadyShared = Boolean(shareBase && owner.sharedAllocations?.has(`${shareBase}#inst:0`));
-  if (!alreadyShared) {
-    await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
-      .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
-  }
-  if (!viewerSessionActive(token)) return;
-  if (!b.renderer) {
-    b.scene.componentTier = "idle";
-    return;
-  }
-  b.scene.componentTier = "loaded";
-  // Only consecutive failures count toward the retry cap.
-  b.scene.componentFailures = 0;
-  b.scene.componentRetryAt = 0;
-  b.loadedBytes += byteLength;
-  for (const [designator, bounds] of featureBounds || []) {
-    const component = b.scene.componentFeatures.get(designator);
-    if (component) mergeFeatureBounds(component.featureId, bounds, b);
-  }
-  // A reference whose GLB has two top-level model nodes is an
-  // alternate-footprint pair; the group builder keeps it visible.
-  for (const [designator, count] of componentNodeCounts || []) {
-    b.scene.componentModelCounts.set(designator, count);
-  }
-  // A hidden set that arrived before the models were counted treated
-  // alternate-footprint pairs as ordinary references and hid them; redo it now
-  // that the pairs are known, so load order never changes what is hidden.
-  if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest, b);
-  // An X-ray planned before the models were known is planned again.
-  b.xrayKey = null;
-  // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
-  const metadataOf = (primitive, shareKey) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor, ...(shareKey ? { shareKey } : {}) });
-  b.scene.componentEntries = [
-    ...b.renderer.addInstancedPrimitives(draws.instanced.map((model, index) => ({
-      primitive: model.primitive,
-      placements: model.placements,
-      metadata: metadataOf(model.primitive, shareBase ? `${shareBase}#inst:${index}` : null),
-    }))),
-    ...draws.baked.map((primitive, index) => b.renderer.addPrimitive(primitive, metadataOf(primitive, shareBase ? `${shareBase}#baked:${index}` : null))),
-  ];
+  const shareBase = path ? new URL(path, location.href).toString() : "";
+  await runComponentLoad({
+    b,
+    path,
+    isSessionActive: () => viewerSessionActive(token),
+    isSystemAborted: () => Boolean(system?.abort?.signal?.aborted),
+    decode: (signal) => {
+      const run = async () => {
+        const fetchSignal = system ? system.abort?.signal : signal;
+        const bytes = (prefetchedBytes ? await prefetchedBytes : null)
+          || (await (assetFetcher(b, fetchSignal) ? assetFetcher(b, fetchSignal)(shareBase) : fetch(shareBase, { cache: "no-store", signal: fetchSignal }).then((res) => {
+            if (!res.ok) throw new Error(`Failed to load ${shareBase}: ${res.status}`);
+            return res.arrayBuffer();
+          })));
+        if (!viewerSessionActive(token) || fetchSignal?.aborted) return null;
+        return decodeComponentGlbBytes(bytes, {
+          componentFeatures: b.scene.componentFeatures,
+          zOffset: Number(b.scene.manifest?.componentsZOffsetMm || 0) / 1000,
+        });
+      };
+      return system ? decodeForCopies(shareBase, b, run) : run();
+    },
+    awaitUploadBudget: async ({ draws }, renderer) => {
+      // SB2-87: wait for upload budget unless the host arena already holds these shared buffers.
+      const owner = renderer.shareFrom || renderer;
+      const alreadyShared = Boolean(shareBase && owner.sharedAllocations?.has(`${shareBase}#inst:0`));
+      if (!alreadyShared) {
+        await uploadBudget([...draws.instanced.map((draw) => draw.primitive), ...draws.baked]
+          .reduce((sum, primitive) => sum + estimatePrimitiveGpuBytes(primitive), 0));
+      }
+    },
+    applyDecoded: ({ draws, byteLength, featureBounds, componentNodeCounts }, renderer) => {
+      b.loadedBytes += byteLength;
+      for (const [designator, bounds] of featureBounds || []) {
+        const component = b.scene.componentFeatures.get(designator);
+        if (component) mergeFeatureBounds(component.featureId, bounds, b);
+      }
+      // A reference whose GLB has two top-level model nodes is an
+      // alternate-footprint pair; the group builder keeps it visible.
+      for (const [designator, count] of componentNodeCounts || []) {
+        b.scene.componentModelCounts.set(designator, count);
+      }
+      // A hidden set that arrived before the models were counted treated
+      // alternate-footprint pairs as ordinary references and hid them; redo it now
+      // that the pairs are known, so load order never changes what is hidden.
+      if (b.hiddenComponentRequest) applyHiddenComponents(b.hiddenComponentRequest, b);
+      // An X-ray planned before the models were known is planned again.
+      b.xrayKey = null;
+      // SB2-86: models placed often draw once per placement from one copy; the rest bake in, merged by material.
+      const metadataOf = (primitive, shareKey) => ({ kind: "component", layerId: 0, material: primitive.material, color: primitive.material.baseColor, ...(shareKey ? { shareKey } : {}) });
+      b.scene.componentEntries = [
+        ...renderer.addInstancedPrimitives(draws.instanced.map((model, index) => ({
+          primitive: model.primitive,
+          placements: model.placements,
+          metadata: metadataOf(model.primitive, shareBase ? `${shareBase}#inst:${index}` : null),
+        }))),
+        ...draws.baked.map((primitive, index) => renderer.addPrimitive(primitive, metadataOf(primitive, shareBase ? `${shareBase}#baked:${index}` : null))),
+      ];
+    },
+  });
 }
 
 // Bundle assets through the browser cache when this bundle is final (SB2-26).
@@ -3946,40 +3920,6 @@ function unloadSystemBoard(b, now) {
   return true;
 }
 
-/** Projected radius in CSS pixels of `b`'s largest visible occurrence (loaded or evicted), or 0 when hidden/off-screen. */
-function boardScreenPx(b, planes, lod) {
-  if (!b || !lod) return 0;
-  let best = 0;
-  if (b.renderer?.occurrenceCount && b.scene.runtimeBounds) {
-    const localBounds = b.scene.runtimeBounds;
-    const matrices = b.renderer.occurrenceMatrices || [];
-    for (let i = 0; i < matrices.length; i += 1) {
-      const box = transformBounds(matrices[i], localBounds);
-      const px = projectWorldBoxPx(box, planes, lod);
-      if (px > best) best = px;
-    }
-    return best;
-  }
-  if (!system) return 0;
-  let sawPlaced = false;
-  for (const item of system.placed || []) {
-    if (item.occurrence?.assetId !== b.key || !item.worldBounds) continue;
-    sawPlaced = true;
-    const px = projectWorldBoxPx(item.worldBounds, planes, lod);
-    if (px > best) best = px;
-  }
-  if (!sawPlaced && b.bundleToBoard && b.scene.runtimeBounds && system.descriptor) {
-    for (const occ of drawnOccurrences(system.descriptor)) {
-      if (occ.assetId !== b.key) continue;
-      const world = explodedWorldMatrix(occ.worldMatrix, occ.explode, system.explode);
-      const box = transformBounds(assetOccurrenceMatrix(world, b.bundleToBoard), b.scene.runtimeBounds);
-      const px = projectWorldBoxPx(box, planes, lod);
-      if (px > best) best = px;
-    }
-  }
-  return best;
-}
-
 function manageSystemTiers(now) {
   if (!system) return;
   if (now - (system.tiersCheckedAt || 0) < 250) return;
@@ -3999,11 +3939,14 @@ function manageSystemTiers(now) {
     smallSystem: system.boards.size <= SMALL_SYSTEM_BOARDS,
     hasLod: Boolean(lod),
     maxConcurrentComponents: MAX_CONCURRENT_COMPONENT_LOADS,
-    wallIdleEvictMs: WALL_IDLE_EVICT_MS,
-    innerIdleEvictMs: INNER_IDLE_EVICT_MS,
-    componentIdleEvictMs: COMPONENT_IDLE_EVICT_MS,
     getTotalGpu: () => system.scene.gpuMemoryBytes(),
-    getBoardPx: (b) => boardScreenPx(b, planes, lod),
+    getBoardPx: (b) => boardScreenPx(b, {
+      placed: system.placed,
+      descriptor: system.descriptor,
+      explode: system.explode,
+      planes,
+      lod,
+    }),
     isBoardPlaced: (b) => (b.renderer ? b.renderer.occurrenceCount > 0 : placedAssetIds.has(b.key)),
     canReload: (b) => assetLoadable(b.asset),
     canEvictInner: (b) => !boardSeparated(b) && boardShown(b) && !systemXray() && b.renderer?.innerCopperMode === "none",

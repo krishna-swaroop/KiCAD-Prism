@@ -129,14 +129,26 @@ export async function attachAnalyticPack({
   const loaderStore = makeSliceStore(cache, cacheIdentity, null);
   const edgeKeys = new Set(tier0Planned.filter((slice) => slice.role === undefined || slice.role === "copper").map((slice) => slice.key));
   const wasmUrl = wasm ?? analyticWasmUrl();
+  if (renderer.disposed) {
+    if (local && local !== pack) local.free();
+    throw new Error("renderer disposed during analytic attach");
+  }
   const fromWorkers = !missing.length ? new Map()
     : globalPool ? await globalPool.lower(packKey || cacheIdentity?.cacheKey || "", loadPackBytes, wasmUrl, missing, tolerance, weights, store, edgeKeys)
     : pool ? await pool.lower(missing, tolerance, weights, store, edgeKeys)
     : await lowerSlicesInWorkers(await loadPackBytes(), missing, tolerance, wasmUrl, { weights, edgeKeys });
+  if (renderer.disposed) {
+    if (local && local !== pack) local.free();
+    throw new Error("renderer disposed during analytic attach");
+  }
   timings.lowerIn = !missing.length ? "none" : fromWorkers ? "workers" : "main";
   // Workers send each slice's cache bytes: views over them draw, and the same bytes are stored.
   const fresh = new Map();
   for (const key of missing) {
+    if (renderer.disposed) {
+      if (local && local !== pack) local.free();
+      throw new Error("renderer disposed during analytic attach");
+    }
     const sent = fromWorkers?.get(key);
     fresh.set(key, sent || (await localPack()).lowerSlice(key, toleranceNm));
     lowered.set(key, sent ? decodeLowered(sent) : fresh.get(key));
@@ -330,6 +342,7 @@ function createAnalyticLoaders({
 }) {
   const fetchLoweredSlices = async (sliceKeys, slicePlans) => {
     const out = new Map();
+    if (analytic.destroyed || analytic.renderer?.disposed) return out;
     const pending = [];
     for (const key of sliceKeys) {
       if (lowered.has(key)) out.set(key, lowered.get(key));
@@ -338,6 +351,7 @@ function createAnalyticLoaders({
     if (cacheIdentity && pending.length) {
       for (const [key, value] of await readLowered(cache.store, cacheIdentity, pending)) out.set(key, value);
     }
+    if (analytic.destroyed || analytic.renderer?.disposed) return out;
     const needLower = pending.filter((key) => !out.has(key));
     if (needLower.length) {
       const reqEdgeKeys = new Set(slicePlans.filter((s) => s.role === undefined || s.role === "copper").map((s) => s.key));
@@ -351,16 +365,20 @@ function createAnalyticLoaders({
       } else if (pool?.members?.length) {
         workerOut = await pool.lower(needLower, tolerance, weights, store, reqEdgeKeys);
       }
+      if (analytic.destroyed || analytic.renderer?.disposed) return out;
       let reqBytes = null;
       const missingAfterPool = needLower.some((key) => !workerOut?.get(key));
       if (missingAfterPool) {
         reqBytes = await getPackBytes();
+        if (analytic.destroyed || analytic.renderer?.disposed) return out;
         if (!workerOut && !globalPool && !pool?.members?.length && reqBytes) {
           workerOut = await lowerSlicesInWorkers(reqBytes, needLower, tolerance, wasmUrl, { weights, edgeKeys: reqEdgeKeys });
         }
       }
+      if (analytic.destroyed || analytic.renderer?.disposed) return out;
       const freshReq = new Map();
       for (const key of needLower) {
+        if (analytic.destroyed || analytic.renderer?.disposed) return out;
         const sent = workerOut?.get(key);
         if (sent) {
           freshReq.set(key, sent);

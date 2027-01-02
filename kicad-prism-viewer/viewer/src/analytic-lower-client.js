@@ -384,6 +384,7 @@ export class GlobalLowerPool {
   }
 
   ensureWorkers(needed, wasmUrl) {
+    if (this.closed) return [];
     const target = Math.min(this.maxWorkers, Math.max(1, needed));
     const module = compiledWasm(wasmUrl);
     while (this.members.length < target) {
@@ -496,6 +497,7 @@ export class GlobalLowerPool {
   }
 
   async header(packKey, bytes, wasmUrl) {
+    if (this.closed) throw new Error("worker pool closed");
     const live = this.ensureWorkers(this.maxWorkers, wasmUrl);
     if (!live.length) return null;
     const member = this.pickMember(live, packKey);
@@ -509,6 +511,7 @@ export class GlobalLowerPool {
   }
 
   async ask(packKey, bytes, wasmUrl, type, payload = {}, transfer = []) {
+    if (this.closed) throw new Error("worker pool closed");
     const needAll = type === "clip" || type === "step";
     const live = this.ensureWorkers(needAll ? this.maxWorkers : 1, wasmUrl);
     if (!live.length) throw new Error("no global lowering worker available");
@@ -549,6 +552,7 @@ export class GlobalLowerPool {
   }
 
   async lower(packKey, bytes, wasmUrl, keys, toleranceNm, weights = new Map(), store = null, edgeKeys = null) {
+    if (this.closed) throw new Error("worker pool closed");
     if (!keys.length) return new Map();
     const live = this.ensureWorkers(Math.min(this.maxWorkers, keys.length), wasmUrl);
     if (!live.length) return null;

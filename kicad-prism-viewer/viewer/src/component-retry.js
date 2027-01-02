@@ -34,3 +34,59 @@ export function componentRetryDue(now, failures, retryAt) {
   const count = Math.max(0, Math.floor(Number(failures) || 0));
   return count < COMPONENT_MAX_FAILURES && Number(now) >= Number(retryAt);
 }
+
+/**
+ * Run one component-GLB load lifecycle (decode -> uploadBudget -> apply).
+ * Captures `renderer` and `signal` at the start and stops without touching
+ * `b.scene.componentTier` whenever either has changed, so an unloaded and
+ * reloaded board never has its tier clobbered or parts drawn twice.
+ */
+export async function runComponentLoad({
+  b,
+  path,
+  isSessionActive,
+  isSystemAborted = () => false,
+  decode,
+  awaitUploadBudget,
+  applyDecoded,
+  now = () => performance.now(),
+}) {
+  const renderer = b.renderer;
+  const signal = b.abort?.signal ?? null;
+  if (!path || !renderer || b.scene.componentTier !== "idle") return false;
+  const stillCurrent = () => (
+    isSessionActive()
+    && b.renderer === renderer
+    && !renderer.disposed
+    && (b.abort?.signal ?? null) === signal
+    && !signal?.aborted
+  );
+  b.scene.componentTier = "loading";
+  let decoded;
+  try {
+    decoded = await decode(signal);
+    if (!stillCurrent()) return false;
+    if (!decoded) {
+      b.scene.componentTier = "idle";
+      return false;
+    }
+  } catch (error) {
+    if (!stillCurrent()) return false;
+    if (isSystemAborted()) {
+      b.scene.componentTier = "idle";
+      return false;
+    }
+    const retry = noteComponentFailure(b.scene.componentFailures, now());
+    b.scene.componentFailures = retry.failures;
+    b.scene.componentRetryAt = retry.retryAt;
+    b.scene.componentTier = "failed";
+    throw error;
+  }
+  await awaitUploadBudget(decoded, renderer);
+  if (!stillCurrent()) return false;
+  b.scene.componentTier = "loaded";
+  b.scene.componentFailures = 0;
+  b.scene.componentRetryAt = 0;
+  applyDecoded(decoded, renderer);
+  return true;
+}
