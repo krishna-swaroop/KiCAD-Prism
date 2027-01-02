@@ -304,6 +304,29 @@ class RedirectTests(unittest.TestCase):
         with self.assertRaises(AuthError):
             client.request("GET", "https://api.example.com/x")
 
+    def test_mousers_answer_past_the_days_calls_is_a_daily_quota(self) -> None:
+        said = {"Errors": [{"Id": 0, "Code": "TooManyRequests", "Message": "Maximum calls per day exceeded."}], "SearchResults": None}
+        client, _transport = _client(_response(403, said))
+        with self.assertRaises(RateLimited) as refused:
+            client.request("GET", "https://api.example.com/x")
+        self.assertTrue(refused.exception.daily)
+
+    def test_what_a_service_said_when_it_refused_the_credentials_is_logged_without_keys(self) -> None:
+        client, _transport = _client(_response(403, {"error": "Key " + "k" * 32 + " is not active"}))
+        with self.assertLogs("app.services.supply.http_client", "WARNING") as logged, self.assertRaises(AuthError):
+            client.request("GET", "https://api.example.com/x?apiKey=query-value")
+        self.assertIn("is not active", logged.output[0])
+        self.assertNotIn("k" * 32, logged.output[0])
+        self.assertNotIn("query-value", logged.output[0])
+
+    def test_a_name_that_does_not_resolve_is_unavailable_not_denied(self) -> None:
+        from app.services.supply.providers.base import Unavailable
+
+        client, _transport = _client(_response(200, {}))
+        client._resolve = lambda host: []
+        with self.assertRaises(Unavailable):
+            client.request("GET", "https://api.example.com/x")
+
     def test_a_redirect_to_an_unreadable_port_is_a_provider_error(self) -> None:
         client, transport = _client(_response(302, location="https://api.example.com:notaport/x"), _response(200, {}))
         with self.assertRaises(ProviderError):

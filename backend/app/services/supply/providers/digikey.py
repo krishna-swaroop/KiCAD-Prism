@@ -44,6 +44,7 @@ Limits. The description gives none. DigiKey's published defaults for this API (1
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 from urllib.parse import quote
@@ -136,14 +137,17 @@ class DigiKeyProvider(HttpProvider):
             return []
         exact: list[dict[str, Any]] = []
         listed: list[dict[str, Any]] = []
+        locale: Any = None
         for page in range(MAX_PAGES):
             answer = self._call("POST", "/search/keyword", json={"Keywords": mpn.strip()[:250], "Limit": MAX_MATCHES, "Offset": page * MAX_MATCHES})
             if page == 0:
+                locale = answer.get("SearchLocaleUsed")
                 exact = [p for p in answer.get("ExactMatches") or [] if isinstance(p, dict)]
             products = [p for p in answer.get("Products") or [] if isinstance(p, dict)]
             listed += products
             if len(products) < MAX_MATCHES or len(listed) >= (parse_count(answer.get("ProductsCount")) or 0):
                 break
+        now = self._clock()
         products = exact + [
             p for p in keep_family(listed, wanted, lambda p: str(p.get("ManufacturerProductNumber") or ""))
             if p not in exact
@@ -156,7 +160,8 @@ class DigiKeyProvider(HttpProvider):
                 if not sku or sku in seen:
                     continue
                 seen.add(sku)
-                matches.append(_match(product, sku))
+                # The product is the same record the details call gives, with every packaging's stock and prices.
+                matches.append(replace(_match(product, sku), offer=_offer(sku, {"Product": product, "SearchLocaleUsed": locale}, now)))
         return matches
 
     def get_offers(self, skus: Sequence[str]) -> list[Offer]:
@@ -283,7 +288,7 @@ def _reach(text: object) -> bool | None:
         return True
     if value == "reach unaffected":
         return False
-    if value and value not in ("vendor undefined", "not applicable"):
+    if value and value not in ("vendor undefined", "not applicable", "reach not applicable"):
         note(KEY, "REACH status", value)
     return None
 
@@ -423,6 +428,7 @@ SPEC = ProviderSpec(
     storefronts=STOREFRONTS,
     default_daily_budget=1000,
     groups_by_part=True,
+    search_reads_offers=True,
     # The Change Notifications API has its own daily quota (x-ratelimit-limit: 50), apart from the product API's 1000.
     notice_daily_limit=50,
 )

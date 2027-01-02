@@ -110,8 +110,9 @@ def sync(store, connector_id: str, provider_spent: int, now: datetime) -> None:
     ledger.raise_spent_to(store, connector_id, provider_spent, now=now, kind=KIND_SYNCED)
 
 
-def note_refused(store, connector_id: str, now: datetime) -> None:
-    """A rate-limit refusal, kept when most of the day's budget was already spent (a burst limit says nothing of the day)."""
+def note_refused(store, connector_id: str, now: datetime, *, daily: bool = False) -> None:
+    """A rate-limit refusal, kept when the provider says the day is used up (``daily``) or most of the day's budget was already spent (a
+    burst limit says nothing of the day)."""
 
     with store.connection() as conn:
         account = accounts.resolve(conn, connector_id)
@@ -119,7 +120,7 @@ def note_refused(store, connector_id: str, now: datetime) -> None:
             conn, account.ledger_id, daily_budget=account.daily_budget, reserve_pct=account.reserve_pct, now=now,
             reset_time=account.reset_time, reset_tz=account.reset_tz,
         )
-        if account.daily_budget > 0 and state.spent_today >= REFUSAL_SHARE * account.daily_budget:
+        if daily or account.daily_budget > 0 and state.spent_today >= REFUSAL_SHARE * account.daily_budget:
             conn.execute("INSERT INTO supply_limit_marks (connector_id, at, kind) VALUES (%s, %s, %s)", (connector_id, now, MARK_REFUSED))
 
 

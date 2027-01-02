@@ -19,6 +19,7 @@ so they never appear in messages or logs.
 from __future__ import annotations
 
 import json as jsonlib
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Mapping, Protocol, Sequence
@@ -27,7 +28,7 @@ from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 import requests
 from requests.adapters import HTTPAdapter
 
-from app.services.supply.egress import EgressDenied, Resolver, ValidatedTarget, system_resolver, validate_url
+from app.services.supply.egress import EgressDenied, Resolver, Unresolved, ValidatedTarget, system_resolver, validate_url
 from app.services.supply.providers.base import (
     AuthError,
     Blocked,
@@ -210,14 +211,35 @@ def _origin(url: str) -> tuple[str, str, int | None]:
     return parts.scheme.lower(), (parts.hostname or "").lower(), port or {"https": 443, "http": 80}.get(parts.scheme.lower())
 
 # A 403 that is a quota, not the credentials: API gateways such as Mashery (Farnell/element14) refuse calls over the rate or the
-# day's allowance this way. Read from the error-code header and the start of the body only.
+# day's allowance this way, and so does Mouser ("TooManyRequests", "Maximum calls per day exceeded."). Read from the error-code
+# header and the start of the body only.
 _QUOTA_CODES = ("over_qps", "over_rate", "over_queries", "over_quota")
-_QUOTA_WORDS = (b"over qps", b"over rate", b"over queries per", b"over quota")
+_QUOTA_WORDS = (b"over qps", b"over rate", b"over queries per", b"over quota", b"toomanyrequests", b"too many requests", b"maximum calls per")
+_DAILY_WORDS = (b"per day", b"daily")
+
+
+def quota_text(body: bytes) -> bool:
+    """Whether an answer's words say calls were refused over a quota or a rate."""
+
+    return any(word in body[:512].lower() for word in _QUOTA_WORDS)
+
+
+def daily_text(body: bytes) -> bool:
+    return any(word in body[:512].lower() for word in _DAILY_WORDS)
 
 
 def _over_quota(response: HttpResponse) -> bool:
     code = response.headers.get("x-mashery-error-code", "").lower()
-    return any(word in code for word in _QUOTA_CODES) or any(word in response.body[:512].lower() for word in _QUOTA_WORDS)
+    return any(word in code for word in _QUOTA_CODES) or quota_text(response.body)
+
+
+_LONG_TOKEN = re.compile(r"[\w+/=.-]{20,}")
+
+
+def _said(response: HttpResponse) -> str:
+    """The start of a refusal's body for the log, without anything long enough to be a key."""
+
+    return _LONG_TOKEN.sub("…", " ".join(response.body[:300].decode("utf-8", "replace").split()))
 
 
 def _label(url: str) -> str:
@@ -358,6 +380,8 @@ class SafeHttpClient:
                 check_addresses=not getattr(self._transport, "proxied", False),
                 private_hosts=self._private_hosts,
             )
+        except Unresolved as exc:
+            raise Unavailable(str(exc)) from None
         except EgressDenied as exc:
             raise EgressBlocked(str(exc)) from None
         try:
@@ -378,11 +402,13 @@ class SafeHttpClient:
         if status in (401, 403, 429) and response.is_page:
             raise Blocked(f"{_label(url)} answered a web page (HTTP {status})")
         if status == 403 and _over_quota(response):
-            raise RateLimited(f"{_label(url)} refused the call over its quota (HTTP 403)", retry_after_seconds=_retry_after(response.headers))
+            raise RateLimited(f"{_label(url)} refused the call over its quota (HTTP 403)", retry_after_seconds=_retry_after(response.headers), daily=daily_text(response.body))
         if status in (401, 403):
+            # A refusal pauses the connector, so what the service said is kept for whoever looks into it.
+            logging.getLogger(__name__).warning("%s refused the credentials (HTTP %s): %s", _label(url), status, _said(response))
             raise AuthError(f"{_label(url)} rejected the credentials (HTTP {status})")
         if status == 429:
-            raise RateLimited(f"{_label(url)} is rate limiting (HTTP 429)", retry_after_seconds=_retry_after(response.headers))
+            raise RateLimited(f"{_label(url)} is rate limiting (HTTP 429)", retry_after_seconds=_retry_after(response.headers), daily=daily_text(response.body))
         if status == 408 or status >= 500:
             raise Unavailable(f"{_label(url)} is unavailable (HTTP {status})")
         if status == 404:

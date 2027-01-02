@@ -3,7 +3,7 @@
 The same reactions apply to any call, so they live in one place. A hold applies to the whole account (every connector on
 the same credentials), since the provider sees one caller:
 
-* rate limited: hold off until the provider says (15 minutes when it does not), count the refusal, and slow the pacing
+* rate limited: hold off until the provider says (15 minutes when it does not, an hour when the day's calls are used up), count the refusal, and slow the pacing
   for a day
 * blocked (a web page or challenge where data was expected): hold off for hours, count it, slow the pacing, and leave the
   code on the connector for an administrator to see. A provider with no credentials blocks on a stray burst and
@@ -25,6 +25,7 @@ from app.services.supply.providers.base import AuthError, Blocked, ProviderError
 from app.services.supply.store import SupplyStore
 
 RATE_LIMIT_DEFAULT = timedelta(minutes=15)
+DAY_USED_UP = timedelta(hours=1)
 ERROR_COOLDOWN = timedelta(minutes=5)
 ERROR_COOLDOWN_CAP = timedelta(hours=6)
 BLOCK_COOLDOWN = timedelta(hours=12)
@@ -83,14 +84,14 @@ def react(
             with store.connection() as conn:
                 conn.execute("UPDATE supply_connectors SET block_streak = %s WHERE id = %s", (streak, connector_id))
     elif isinstance(error, RateLimited):
-        wait = min(timedelta(seconds=error.retry_after_seconds), MAX_COOLDOWN) if error.retry_after_seconds else RATE_LIMIT_DEFAULT
+        wait = min(timedelta(seconds=error.retry_after_seconds), MAX_COOLDOWN) if error.retry_after_seconds else DAY_USED_UP if error.daily else RATE_LIMIT_DEFAULT
         reason, slow = RATE_LIMITED, True
     else:
         wait, reason = error_cooldown(int(row["error_streak"]), rng()), ERROR
     if slow:
         ledger.note_refusal(store, connector_id, now=now)
         if isinstance(error, RateLimited):
-            limits.note_refused(store, connector_id, now)
+            limits.note_refused(store, connector_id, now, daily=error.daily)
         pacing.slow_down(accounts.pace_key(row["account_key"], row["provider"]))
     with store.connection() as conn:
         conn.execute("UPDATE supply_connectors SET cooldown_until = %s WHERE id = ANY(%s)", (now + wait, list(account.members)))

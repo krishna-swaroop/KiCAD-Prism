@@ -113,8 +113,8 @@ breaks under every part, without opening its sheet.
 
 ### How often a part is read
 
-Tier 1 parts are read daily, tier 2 weekly or monthly, and anything else only
-when someone opens it. A part takes the highest tier any reason gives it. The
+Tier 1 parts are read daily and tier 2 weekly or monthly. Any other library part
+is read about once a month when calls are left over, and when someone opens it. A part takes the highest tier any reason gives it. The
 <svg xmlns="http://www.w3.org/2000/svg" width="1.1em" height="1.1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="How often this part is read" style="display:inline;margin:0;vertical-align:-0.2em"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg> on its sheet shows why, and lets you change
 it (see [Read schedule](/KiCAD-Prism/use/supply-components/#read-schedule)).
 

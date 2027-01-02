@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from typing import Callable, Sequence
 
 from app.services.supply import clock as supply_clock
-from app.services.supply import accounts, alerts, budget, ledger, persist, tiers, trouble
+from app.services.supply import accounts, alerts, budget, component_parts, ledger, library_match, persist, tiers, trouble
 from app.services.supply.connectors import ConnectorService
 from app.services.supply.models import Offer
 from app.services.supply.providers import registry
@@ -161,8 +161,11 @@ def spare_listings(conn, connector_id: str, now: datetime, limit: int, kind: str
     ``waiting``: counted listings of parts that wait for room here, not read since their rate asks.
     ``tier2_early``: tier-2 listings admitted here that are not yet due, the soonest due first, and not read in the last
     ``EARLY_GAP``: early reads make a tier-2 part fresher, never read more often than a tier-1 one.
+    ``library``: listings of library parts nothing follows (``library_listings``).
     """
 
+    if kind == "library":
+        return library_listings(conn, connector_id, now, limit)
     if kind == "overdue":
         where = "a.state = 'admitted' AND ps.listing_id IS NOT NULL AND ps.next_poll_at <= %(now)s"
         order = "pt.tier, ps.next_poll_at, l.part_id, l.sku"
@@ -199,6 +202,35 @@ def spare_listings(conn, connector_id: str, now: datetime, limit: int, kind: str
         _due(r)
         for r in rows
     ]
+
+
+def library_listings(conn, connector_id: str, now: datetime, limit: int) -> list[DueListing]:
+    """Counted listings of approved library parts nothing follows, never read or last read a month ago (``tiers.DEFAULT_RATE``),
+    at a connector whose provider is worth asking (``library_match.price_providers``). Where the provider limits storage, only
+    with its leave to keep prices of parts not in use: without it the answer would be deleted a day later."""
+
+    if not component_parts.library_present(conn):
+        return []
+    providers, limited = library_match.price_providers()
+    rows = conn.execute(
+        """
+        SELECT l.id, l.sku, l.part_id, COALESCE(ps.error_streak, 0) AS error_streak,
+               COALESCE(ps.missing_streak, 0) AS missing_streak, ps.last_change_at, 2 AS tier,
+               COALESCE(ps.last_error_code, '') AS last_error_code, ps.next_poll_at AS due_at, COALESCE(ps.urgency, 2) AS urgency
+        FROM supply_listings l
+        JOIN supply_connectors c ON c.id = l.connector_id
+        LEFT JOIN supply_poll_state ps ON ps.listing_id = l.id
+        WHERE l.connector_id = %(connector)s AND supply_counted(l.match_state)
+          AND c.provider = ANY(%(providers)s) AND (c.keep_unused OR NOT c.provider = ANY(%(limited)s))
+          AND (ps.listing_id IS NULL OR ps.next_poll_at <= %(now)s)
+          AND NOT EXISTS (SELECT 1 FROM supply_part_tiers pt WHERE pt.part_id = l.part_id)
+          AND EXISTS (SELECT 1 FROM component_parts cp WHERE cp.part_id = l.part_id AND cp.approval = 'approved')
+        ORDER BY (ps.listing_id IS NOT NULL), ps.next_poll_at, l.part_id, l.sku
+        LIMIT %(limit)s
+        """,
+        {"connector": connector_id, "now": now, "limit": limit, "providers": providers, "limited": limited},
+    ).fetchall()
+    return [_due(r) for r in rows]
 
 
 def _chunks(items: Sequence[DueListing], size: int) -> list[Sequence[DueListing]]:

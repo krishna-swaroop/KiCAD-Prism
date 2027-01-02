@@ -40791,6 +40791,10 @@
             "title": "Library",
             "type": "boolean"
           },
+          "library_prices": {
+            "title": "Library Prices",
+            "type": "boolean"
+          },
           "notices": {
             "title": "Notices",
             "type": "boolean"
@@ -40808,7 +40812,8 @@
           "waiting",
           "tier2_early",
           "notices",
-          "library"
+          "library",
+          "library_prices"
         ],
         "title": "SpareWork",
         "type": "object"

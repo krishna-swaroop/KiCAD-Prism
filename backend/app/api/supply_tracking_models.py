@@ -402,6 +402,7 @@ class SpareWork(SupplyModel):
     tier2_early: bool
     notices: bool
     library: bool
+    library_prices: bool
 
 
 class ScheduleSettings(SupplyModel):

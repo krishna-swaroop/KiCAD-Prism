@@ -7219,6 +7219,7 @@ class Sourcing(TypedDict, total=True):
 
 class SpareWork(TypedDict, total=True):
     library: bool
+    library_prices: bool
     notices: bool
     tier2_early: bool
     waiting: bool

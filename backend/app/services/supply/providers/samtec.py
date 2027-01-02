@@ -36,6 +36,7 @@ How lookups work:
   via ``isoCurrencyCode`` and return HTTP 400 for other codes (e.g. ``INR``). When the
   connector names an unsupported currency, ``USD`` is requested so Prism's FX conversion
   can price BOMs in the workspace currency.
+* HTTP 5xx: Catalog fails on some part numbers every time while it answers for others; the search moves on (``discoverer``).
 * HTTP 400: how Catalog answers a part number that is not Samtec's, or not a valid one.
 * ``standardLeadDays`` of -1 means Samtec cannot calculate a lead time; the Lead Time API answers the same.
 * ``minimumOrderQuantity`` can be 1 for a full-reel part (``-FR``) whose first price tier is the reel; Samtec has no
@@ -670,7 +671,8 @@ SPEC = ProviderSpec(
         CredentialField("client_app_name", "Client app name", secret=False),
     ),
     factory=lambda config: SamtecProvider(config),
-    default_daily_budget=1000,
+    # No daily limit is published (1,000 calls a second); 1,676 in one day went through on 1 Jan 2027.
+    default_daily_budget=10_000,
     search_reads_offers=True,
     guesses_packaging=False,
 )

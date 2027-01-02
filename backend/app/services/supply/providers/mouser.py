@@ -11,6 +11,8 @@ api.mouser.com/api/docs/V1 (the page at /api/docs/ui/index renders it).
   One call serves both discovery and polling.
 * Errors come back as HTTP 200 with an ``Errors`` list. An error about the API key
   is treated as rejected credentials; any other is a provider error.
+* Past the day's calls the answer is HTTP 403 with ``TooManyRequests`` ("Maximum calls per day exceeded."): a quota,
+  not a rejected key (``http_client``).
 
 The answer is display text: stock as "1,234 In Stock", prices as currency
 strings, lead time as "84 Days". ``text_values`` reads them. Prices are in the
@@ -33,9 +35,11 @@ are spaced ``PACE_SECONDS`` apart so a run cannot burst past the minute.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime
 from typing import Any, Mapping, Sequence
 
+from app.services.supply.http_client import daily_text, quota_text
 from app.services.supply.identity import keep_family, match_key
 from app.services.supply.models import Alternate, Incoming, Offer, PartData, PartMatch, PriceBreak
 from app.services.supply.providers.base import (
@@ -49,6 +53,7 @@ from app.services.supply.providers.base import (
     ProviderConfig,
     ProviderError,
     ProviderSpec,
+    RateLimited,
 )
 from app.services.supply.providers import normalise
 from app.services.supply.providers.http import HttpProvider
@@ -100,7 +105,7 @@ class MouserProvider(HttpProvider):
     def lookup_mpn(self, mpn: str, manufacturer: str | None = None) -> list[PartMatch]:
         if not 3 <= len(mpn.strip()) <= 40:
             return []  # outside what the search accepts; nothing to ask
-        return [match for part in self._search([mpn.strip()]) if (match := _match(part)) is not None]
+        return [match for part in self._search([mpn.strip()]) if (match := self._match(part)) is not None]
 
     def lookup_family(self, mpn: str) -> list[PartMatch]:
         """The number and its longer forms (``74AHC1G09GV`` -> ``74AHC1G09GV,125``): the search without ``Exact``, kept to the
@@ -110,7 +115,7 @@ class MouserProvider(HttpProvider):
         if not wanted or not 3 <= len(mpn.strip()) <= 40:
             return []
         found = [part for part in self._search([mpn.strip()], exact=False) if part.get("ManufacturerPartNumber")]
-        return [match for part in keep_family(found, wanted, lambda part: str(part["ManufacturerPartNumber"])) if (match := _match(part)) is not None]
+        return [match for part in keep_family(found, wanted, lambda part: str(part["ManufacturerPartNumber"])) if (match := self._match(part)) is not None]
 
     def lookup_mpns(self, mpns: Sequence[str]) -> dict[str, list[PartMatch]]:
         """Several manufacturer numbers in as few calls as Mouser allows (``MAX_BATCH`` a call).
@@ -123,10 +128,16 @@ class MouserProvider(HttpProvider):
         askable = list(dict.fromkeys(number.strip() for number in mpns if 3 <= len(number.strip()) <= 40 and match_key(number)))
         for start in range(0, len(askable), MAX_BATCH):
             for part in self._search(askable[start:start + MAX_BATCH]):
-                match = _match(part)
+                match = self._match(part)
                 if match is not None and match_key(match.mpn) in found:
                     found[match_key(match.mpn)].append(match)
         return found
+
+    def _match(self, part: Mapping[str, Any]) -> PartMatch | None:
+        """The match with its whole offer: a search answers with the same record a read does."""
+
+        match = _match(part)
+        return None if match is None else replace(match, offer=_offer(match.sku, part, self._clock()))
 
     def get_offers(self, skus: Sequence[str]) -> list[Offer]:
         wanted = {sku.upper(): sku for sku in skus}
@@ -183,6 +194,8 @@ def _raise_for_errors(errors: Sequence[Any]) -> None:
         if not isinstance(error, dict):
             continue
         about = " ".join(str(error.get(field) or "") for field in ("PropertyName", "Code", "Message")).lower()
+        if quota_text(about.encode()):
+            raise RateLimited("Mouser refused the call over its quota", daily=daily_text(about.encode()))
         if "api key" in about or "apikey" in about or "unauthorized" in about:
             raise AuthError("Mouser rejected the API key")
         raise ProviderError(f"Mouser reported an error ({str(error.get('Code') or 'unknown')[:40]})")
@@ -372,4 +385,5 @@ SPEC = ProviderSpec(
     credential_fields=(CredentialField("api_key", "Search API key"),),
     factory=lambda config: MouserProvider(config),
     default_daily_budget=1000,
+    search_reads_offers=True,
 )
