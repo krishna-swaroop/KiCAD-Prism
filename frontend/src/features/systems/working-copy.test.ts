@@ -351,6 +351,37 @@ describe("WorkingCopy", () => {
   });
 });
 
+describe("stacking", () => {
+  const mate = { ...connect("m1"), kind: "mate" };
+
+  it("undoes a mark, the sides of a mate and its gap, each on its own", async () => {
+    const { copy } = server();
+    const now = () => copy.snapshot().record!.document;
+    copy.apply([mate]);
+    copy.apply([{ op: "set-stack-through", items: { "b/J1": true, "a/J1": true } }]);
+    copy.apply([{ op: "set-mate", id: "m1", faces: { a: "top", b: "bottom" } }]);
+    copy.apply([{ op: "set-mate", id: "m1", gapMm: 15.24 }]);
+    await settled(copy);
+    expect(now().stackThrough).toEqual(["a/J1", "b/J1"]);
+    expect(now().connections![0]).toMatchObject({ faces: { a: "top", b: "bottom" }, gapMm: 15.24 });
+    for (const left of [{ faces: { a: "top", b: "bottom" } }, {}]) {
+      copy.undo();
+      await settled(copy);
+      expect(now().connections![0]).toEqual({ ...link("m1"), kind: "mate", ...left });
+    }
+    copy.undo();
+    await settled(copy);
+    expect(now().stackThrough).toEqual([]);
+  });
+
+  it("does not add a mate twice when the engine has stored it with its sides", () => {
+    const stored = { ...START, connections: [{ ...link("m1"), kind: "mate", faces: { a: "top", b: "bottom" } }] } as unknown as SystemDocument;
+    expect(rebase([[mate]], stored)).toEqual([[]]);
+    expect(rebase([[{ ...mate, faces: { a: "top" } }]], stored)).toEqual([[]]);
+    expect(rebase([[{ ...mate, faces: { a: "bottom" } }]], stored)[0]).toMatchObject([{ id: "m2" }]);
+  });
+});
+
 describe("rebase", () => {
   it("does not add an item twice when the answer to its save was lost", () => {
     const stored = preview(START, [connect("l1")]);

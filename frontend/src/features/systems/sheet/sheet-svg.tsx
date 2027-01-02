@@ -188,7 +188,7 @@ function Item({ item, selected, hotPin, selectedPin, trace }: {
         {item.value}
       </Text>
       {item.pins.map((pin) => (
-        <g key={pin.conn} role="img" aria-label={`${item.name} ${pin.conn}`}>
+        <g key={pin.name} role="img" aria-label={`${item.name} ${pin.name}`}>
           {selectedPin === `${pin.occ}/${pin.conn}` ? <PinShadow pin={pin} /> : null}
           <Pin pin={pin} isSheet={isSheet} hot={hotPin === `${pin.occ}/${pin.conn}`} selected={selectedPin === `${pin.occ}/${pin.conn}`}
             lit={trace?.connectors.has(`${pin.occ}/${pin.conn}`) ?? false} />
@@ -274,12 +274,12 @@ function MissingEnd({ name, at }: { name: string; at: Point }) {
 /** What a press would take, under the pointer. */
 export function HoverMark({ geometry, id }: { geometry: SheetGeometry; id: string }) {
   const box = geometry.items.find((i) => i.id === id);
-  const pin = geometry.items.flatMap((i) => i.pins).find((p) => `${p.occ}/${p.conn}` === id);
+  const pins = geometry.items.flatMap((i) => i.pins).filter((p) => `${p.occ}/${p.conn}` === id);
   const line = geometry.wires.find((w) => w.id === id)?.points ?? geometry.ghosts.find((g) => g.key === id)?.points;
   return (
     <g pointerEvents="none" opacity={0.55}>
       {box ? <rect x={box.x - 0.5} y={box.y - 0.5} width={box.w + 1} height={box.h + 1} rx={0.4} fill="none" stroke={SELECT} strokeWidth={0.3} /> : null}
-      {pin ? <PinShadow pin={pin} /> : null}
+      {pins.map((pin) => <PinShadow key={pin.name} pin={pin} />)}
       {line ? <polyline points={line.map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={SCH.shadow} strokeWidth={1.6} strokeLinejoin="round" strokeLinecap="round" /> : null}
     </g>
   );

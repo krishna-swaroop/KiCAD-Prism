@@ -142,17 +142,21 @@ pub struct Symbol {
 /// `Prism.Connector` after folding: case and punctuation do not matter.
 const CONNECTOR_FIELD: &str = "prismconnector";
 const YES: [&str; 3] = ["yes", "true", "1"];
+/// A connector with a side above its board and one below; `yes` says nothing of that.
+const STACKS: [&str; 2] = ["stackthrough", "stack"];
 const NO: [&str; 3] = ["no", "false", "0"];
 
 /// Whether a component is a system connector, as far as its own board says.
 ///
-/// In order: `Prism.Connector` yes or no; a test point is never one; a lib id or
+/// In order: `Prism.Connector` yes, stack-through or no; a test point is never one; a lib id or
 /// footprint library with a `Connector…` token (e.g. `Connector_Generic`,
 /// `Acme_Connectors`), or either named as a connector itself (`acme:Conn_01x04`); an MPN the
 /// catalog files as a connector. The reference designator plays no part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Detected {
     Yes,
+    /// One that says it is stack-through.
+    Stacks,
     No,
     /// When the catalog files this MPN, casefolded, as a connector.
     IfCataloged(String),
@@ -161,7 +165,7 @@ pub enum Detected {
 impl Detected {
     fn holds(&self, connector_mpns: &[String]) -> bool {
         match self {
-            Self::Yes => true,
+            Self::Yes | Self::Stacks => true,
             Self::No => false,
             Self::IfCataloged(mpn) => connector_mpns.contains(mpn),
         }
@@ -234,6 +238,9 @@ fn detect(
     let explicit = casefold(fields.and_then(connector_field).unwrap_or_default().trim());
     if YES.contains(&explicit.as_str()) {
         return Detected::Yes;
+    }
+    if STACKS.contains(&fold(&explicit).as_str()) {
+        return Detected::Stacks;
     }
     if NO.contains(&explicit.as_str())
         || casefold(lib_id.rsplit(':').next().unwrap_or(lib_id)).starts_with("testpoint")
@@ -391,7 +398,8 @@ pub fn connectors(
             owner: Owner::Board,
             mpn: component.mpn.clone(),
             footprint: Some(footprint.to_owned()).filter(|f| !f.trim().is_empty()),
-            mount: None,
+            mount: (*detected == Detected::Stacks)
+                .then(|| crate::derive::stack::STACK_THROUGH.to_owned()),
             datum: None,
             detected: is_connector,
             dnp: component.dnp,

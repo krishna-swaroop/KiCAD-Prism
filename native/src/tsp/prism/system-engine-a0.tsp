@@ -92,6 +92,9 @@ enum SystemMappingBasis {
   /** The catalog pair's pin map. */
   pinMap: "pin-map",
 
+  /** Two stack-through connectors: each pin goes straight through to the one with its number. */
+  byNumber: "by-number",
+
   /** The mapping the system's author set (`set-mapping`). */
   system,
 
@@ -956,8 +959,33 @@ model SystemViewConnection {
   @minValue(0)
   wired: int32;
 
+  /** The sides a mate takes of its stack-through connectors; absent when it has none. */
+  faces?: SystemMateFaces;
+
+  /** The space between a mate's two boards, mm; absent when nobody set it. */
+  @minValue(0)
+  gapMm?: float64;
+
   /** Whether a link is for testing only. */
   testOnly: boolean;
+}
+
+/** A side of a stack-through connector. */
+enum SystemConnectorFace {
+  /** The side with the sockets. */
+  top,
+
+  /** The side its pins come out of. */
+  bottom,
+}
+
+/** The side each end of a mate takes; absent for an ordinary connector, and when no side is free. */
+model SystemMateFaces {
+  /** At the A end. */
+  a?: SystemConnectorFace;
+
+  /** At the B end. */
+  b?: SystemConnectorFace;
 }
 
 /** A half of a patch connector. */

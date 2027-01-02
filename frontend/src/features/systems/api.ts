@@ -44,6 +44,13 @@ interface DocumentOccurrence { id: string; name: string; kind: OccurrenceKind; s
 /** One end of a connection: a connector, or a named group of its pins. */
 export interface ConnectionEnd { occ: string; conn: string; subport?: string | null }
 
+/** A side of a stack-through connector. */
+export type Face = "top" | "bottom";
+/** The sides a mate takes, where its connectors are stack-through. */
+export interface Faces { a?: Face; b?: Face }
+/** How a connector mounts when a board plugs into each side of it. */
+export const STACK_THROUGH = "stack-through";
+
 export type Mapping = { kind: "by-number" } | { kind: "pin-map"; pinMap: Record<string, string> };
 
 export interface DocumentConnection {
@@ -56,6 +63,9 @@ export interface DocumentConnection {
   through?: Through[];
   /** A link used only on the test bench. */
   testOnly?: boolean;
+  faces?: Faces;
+  /** The space between a mate's boards, where someone set it. */
+  gapMm?: number;
 }
 
 export type Half = "a" | "b";
@@ -216,6 +226,8 @@ export interface SystemDocument {
   patches?: DocumentPatch[];
   /** `occurrence/connector`, or a patch connector's id → its saver. */
   savers?: Record<string, Saver>;
+  /** Connectors the system itself says are stack-through, as `occ/conn`. */
+  stackThrough?: string[];
   /** Harness → letters → the last number given out; numbers are never used again. */
   harnessNumbers?: Record<string, Record<string, number>>;
   layout?: Record<string, ItemLayout>;

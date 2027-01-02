@@ -3,8 +3,10 @@
 use super::findings::Findings;
 use super::nets::{Union, join_inside};
 use super::seat::Seats;
+use super::stack::STACK_THROUGH;
 use super::{Context, datum, node};
 use crate::connector::Connector;
+use crate::document::{Connection, End};
 use crate::out::{ExportOut, Exported, PinOut, Seat, Severity};
 use crate::sources::Part;
 use crate::text::{casefold, token};
@@ -119,7 +121,14 @@ fn one(
         id: export.id.clone(),
         name: export.name.clone(),
         end: end.clone(),
-        connector: conn.map(|c| frozen(c, cx.part(c), &pins, seats.connector(&end.occ, &end.conn))),
+        connector: conn.map(|c| {
+            frozen(
+                (c, cx.part(c)),
+                port_mount(cx, end, c),
+                &pins,
+                seats.connector(&end.occ, &end.conn),
+            )
+        }),
         path: std::iter::once(cx.name(&end.occ))
             .chain(conn.map(|c| c.path.clone()).unwrap_or_default())
             .collect(),
@@ -157,16 +166,35 @@ fn exposed(
         .collect()
 }
 
+/// How a package port mounts. A stack-through connector with a board on one side in here has only
+/// its other side left to offer.
+fn port_mount(cx: &Context<'_>, end: &End, conn: &Connector) -> Option<String> {
+    let mated = |c: &Connection| {
+        c.kind == "mate"
+            && [&c.a, &c.b]
+                .iter()
+                .any(|e| (&e.occ, &e.conn) == (&end.occ, &end.conn))
+    };
+    cx.mount(&end.occ, conn).map(|mount| {
+        if mount == STACK_THROUGH && cx.document.connections.iter().any(mated) {
+            "board".to_owned()
+        } else {
+            mount
+        }
+    })
+}
+
 /// What a revision freezes for a package port: the connector's part, mount, datum and pads.
-fn frozen(conn: &Connector, part: Option<&Part>, pins: &[PinOut], seat: Option<Seat>) -> Exported {
+fn frozen(
+    (conn, part): (&Connector, Option<&Part>),
+    mount: Option<String>,
+    pins: &[PinOut],
+    seat: Option<Seat>,
+) -> Exported {
     let numbers: HashSet<&str> = pins.iter().map(|p| p.number.as_str()).collect();
     Exported {
         mpn: conn.mpn.clone().filter(|m| !m.is_empty()),
-        mount: conn
-            .mount
-            .clone()
-            .filter(|m| !m.is_empty())
-            .or_else(|| part.and_then(|p| p.mount.clone())),
+        mount,
         datum: datum(conn, part).cloned(),
         pads: conn
             .pads

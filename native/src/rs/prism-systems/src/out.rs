@@ -4,7 +4,7 @@
 use crate::connector::{Datum, Pad, Pin};
 use crate::derive::HarnessOut;
 use crate::derive::SystemBomLine;
-use crate::document::{AuthoredMapping, End, Source};
+use crate::document::{AuthoredMapping, End, Faces, Source};
 use crate::harness::Measured;
 use crate::patch::{Mounting, PatchKind, PatchPin, Through};
 use crate::pose::{Pose, Vec3};
@@ -127,6 +127,12 @@ pub struct ConnectionOut {
     pub stretches: Vec<StretchOut>,
     /// How many of a link's mapped pins are wired from end to end.
     pub wired: usize,
+    /// The side each end of a mate takes, where its connector is stack-through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub faces: Option<Faces>,
+    /// The space between a mate's boards, where someone set it, mm.
+    #[serde(rename = "gapMm", skip_serializing_if = "Option::is_none")]
+    pub gap_mm: Option<f64>,
     /// The link is for testing only.
     #[serde(rename = "testOnly")]
     pub test_only: bool,

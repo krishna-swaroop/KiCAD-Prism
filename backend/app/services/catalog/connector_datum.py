@@ -15,7 +15,8 @@ On a catalog connector part the three are metadata fields in the
 ``connector-datum`` group, stored in the revision's ``extra_fields`` and seeded
 by catalog migration 26, so they are versioned and reviewed with the revision.
 The group also holds the connector's **mount**: ``board`` or
-``panel`` (rigid, placed with a body) or ``cable`` (it ends a cable).
+``panel`` (rigid, placed with a body), ``cable`` (it ends a cable) or
+``stack-through`` (on a board, and it takes another board on each side).
 A device writes the same grammar in its own symbol fields
 (``Prism.<conn>.Origin`` …), which is why the parsers here are public.
 """
@@ -32,7 +33,11 @@ ORIGIN = "connector_datum_origin"
 NORMAL = "connector_datum_normal"
 KEY = "connector_datum_key"
 MOUNT = "connector_mount"
-MOUNTS = ("board", "panel", "cable")
+#: A board connector with its socket above the board and the same pins below it, as PC/104 has: a board goes on each side.
+STACK_THROUGH = "stack-through"
+#: The mounts migration 26 seeded before stack-through, for migration 34 to know an unchanged list.
+FIRST_MOUNTS = ("board", "panel", "cable")
+MOUNTS = (*FIRST_MOUNTS, STACK_THROUGH)
 
 #: (field key, label, unit) seeded by catalog migration 26.
 DATUM_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -136,7 +141,7 @@ def part_datum(extra_fields: Mapping[str, Any]) -> Datum | None:
 
 
 def part_mount(extra_fields: Mapping[str, Any]) -> str | None:
-    """A catalog part's mount (``board``, ``panel`` or ``cable``), or None when unset or unknown."""
+    """A catalog part's mount (one of :data:`MOUNTS`), or None when unset or unknown."""
 
     value = str(extra_fields.get(MOUNT) or "").strip().lower()
     return value if value in MOUNTS else None

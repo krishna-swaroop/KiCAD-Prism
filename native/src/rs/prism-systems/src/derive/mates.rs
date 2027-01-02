@@ -4,9 +4,9 @@ use super::findings::Findings;
 use super::geometry::geometry_map;
 use super::harness::point_at;
 use super::nets::Union;
-use super::{Context, datum, is_reserved, listed, node};
+use super::{Context, datum, is_reserved, listed, node, stack};
 use crate::connector::{Connector, Pin, takes_cavity};
-use crate::document::{AuthoredMapping, Connection, End};
+use crate::document::{AuthoredMapping, Connection, End, Face, Faces};
 use crate::harness::{HarnessEnd, designator};
 use crate::names::{Called, negative, same_name};
 use crate::out::{ConnectionOut, PairOut, PinRow, ProposedPair, Severity, Unpaired};
@@ -27,28 +27,40 @@ pub(crate) fn connections(
     cx: &Context<'_>,
     findings: &mut Findings<'_>,
 ) -> (Vec<ConnectionOut>, Union) {
-    reused(cx, findings);
     let mut union = Union::default();
-    let entries = cx
+    let mut entries: Vec<ConnectionOut> = cx
         .document
         .connections
         .iter()
         .map(|c| connection(cx, c, findings, &mut union))
         .collect();
+    let faces = stack::faces(cx, &entries);
+    reused(cx, &faces, findings);
+    for entry in &mut entries {
+        entry.faces = faces.get(&entry.id).copied();
+    }
     (entries, union)
 }
 
-fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
+/// A connector more mates take than it has room for: one, or one on each side when it is
+/// stack-through. A link needs a side too.
+fn reused(cx: &Context<'_>, faces: &HashMap<String, Faces>, findings: &mut Findings<'_>) {
     let mut usage: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    let mut sides: HashMap<(&str, &str), Vec<Option<Face>>> = HashMap::new();
     let mut order: Vec<(&str, &str)> = Vec::new();
     for connection in cx.document.connections.iter().filter(|c| c.kind == "mate") {
-        for end in [&connection.a, &connection.b] {
+        let own = faces.get(&connection.id);
+        for (end, face) in [
+            (&connection.a, own.and_then(|f| f.a)),
+            (&connection.b, own.and_then(|f| f.b)),
+        ] {
             let key = (end.occ.as_str(), end.conn.as_str());
             let entry = usage.entry(key).or_insert_with(|| {
                 order.push(key);
                 Vec::new()
             });
             entry.push(&connection.id);
+            sides.entry(key).or_default().push(face);
         }
     }
     for link in &cx.document.connections {
@@ -60,6 +72,10 @@ fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
             let Some(mates) = usage.get(&at) else {
                 continue;
             };
+            // Of a board that cannot be read, nobody knows here how many it takes.
+            if mates.len() == 1 && (cx.stacks(end) || !cx.ready(at.0)) {
+                continue;
+            }
             let name = format!("{} {}", cx.name(at.0), at.1);
             findings.add(
                 "link.conn-mated",
@@ -76,9 +92,22 @@ fn reused(cx: &Context<'_>, findings: &mut Findings<'_>) {
     }
     for (occ, conn) in order {
         let ids = &usage[&(occ, conn)];
-        if ids.len() > 1 {
+        let sides = &sides[&(occ, conn)];
+        let stacked = matches!(sides[..], [Some(x), Some(y)] if x != y);
+        let same = matches!(sides[..], [Some(x), Some(y)] if x == y);
+        let unread = !cx.ready(occ) && ids.len() == 2 && !same;
+        if ids.len() > 1 && !stacked && !unread {
             let used: Vec<String> = ids.iter().map(|id| designator(id)).collect();
-            let message = format!("{} {conn} is used by {}", cx.name(occ), used.join(", "));
+            // Two boards on one side of it; the other side is free.
+            let side = match sides[..] {
+                [Some(x), Some(y)] if x == y => format!(" {}", x.as_str()),
+                _ => String::new(),
+            };
+            let message = format!(
+                "{} {conn}{side} is used by {}",
+                cx.name(occ),
+                used.join(", ")
+            );
             findings.add(
                 "mate.conn-reused",
                 Severity::Error,
@@ -117,6 +146,8 @@ fn connection(
         through: connection.through.clone(),
         stretches: Vec::new(),
         wired: 0,
+        faces: None,
+        gap_mm: connection.gap_mm,
         test_only: connection.test_only,
     };
     if !(cx.ready(&a.occ) && cx.ready(&b.occ)) {
@@ -165,9 +196,21 @@ fn connection(
         findings.add("mate.pin-count", Severity::Error, cid, message, [cid]);
     }
     let authored = connection.mapping.as_ref();
-    let part_a = datum_findings(cx, &a.occ, ca, cid, authored.is_none(), findings);
-    let part_b = datum_findings(cx, &b.occ, cb, cid, authored.is_none(), findings);
-    let catalog = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry);
+    // Their pins go straight through, so nobody has to say how two of them meet.
+    let through = cx.stacks(a) && cx.stacks(b);
+    let check = authored.is_none() && !through;
+    let part_a = datum_findings(cx, &a.occ, ca, cid, check, findings);
+    let part_b = datum_findings(cx, &b.occ, cb, cid, check, findings);
+    let mut catalog = catalog_mapping(cx, (ca, part_a), (cb, part_b), &mut entry);
+    // Where the contacts are would say they meet face to face, mirrored; only a pin map knows better.
+    if through && !matches!(catalog, Ok((_, "pin-map"))) {
+        catalog = if authored.is_some() {
+            Err(None)
+        } else {
+            let rows = authored_rows(&AuthoredMapping::ByNumber, ca, cb, &connection.kind);
+            Ok((rows, "by-number"))
+        };
+    }
     let Some(mapping) = decide(authored, catalog, (ca, cb), &mut entry, findings) else {
         offer(ca, cb, (&HashSet::new(), &HashSet::new()), &mut entry);
         return entry;

@@ -3,7 +3,7 @@
 //! A pose someone set, by hand or from CAD, always wins, and moves only what hangs from it. Otherwise a mate lines its two
 //! boards up: the pads of its joined pins, fitted in the plane, give the offset, the turn
 //! and whether one board is turned over. Pads say nothing about height, so the boards are
-//! [`GAP_MM`] apart. Two boards the same way up are joined through one of them, and pads do not
+//! [`GAP_MM`] apart unless the mate says how far. Two boards the same way up are joined through one of them, and pads do not
 //! say which is on top, so the free side is taken. Nor do they show a card that stands on a
 //! backplane: a board that would run into another is left beside the rest, as is one no mate
 //! reaches.
@@ -218,8 +218,13 @@ fn aside<'a>(cx: &Context<'_>, ids: &[&'a str], found: &mut Found<'a>) {
     }
 }
 
-/// Where `b`'s board may sit in `a`'s, from the pads of the pins the mate joins.
-fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
+/// Whether the pads a mate joins fit only with `b` turned over; None when they do not say.
+pub(super) fn turned_over(cx: &Context<'_>, c: &ConnectionOut) -> Option<bool> {
+    fitted(cx, c).map(|(_, _, flipped)| flipped)
+}
+
+/// How the pads of the pins a mate joins fit.
+fn fitted(cx: &Context<'_>, c: &ConnectionOut) -> Option<([f64; 2], f64, bool)> {
     let conn_a = cx.connector(&c.a.occ, &c.a.conn)?;
     let conn_b = cx.connector(&c.b.occ, &c.b.conn)?;
     let rows = |only: bool| -> Vec<Pair> {
@@ -237,17 +242,20 @@ fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
     if pads.len() < 3 {
         pads = rows(false);
     }
-    let (offset, turn, flipped) = fit(&pads)?;
+    fit(&pads)
+}
+
+/// Where `b`'s board may sit in `a`'s, from the pads of the pins the mate joins.
+fn step(cx: &Context<'_>, c: &ConnectionOut) -> Option<Vec<Pose>> {
+    let (offset, turn, flipped) = fitted(cx, c)?;
     let thick = |occ: &str| cx.interface(occ)?.bounds.map(|b| b.max_mm[2] - b.min_mm[2]);
     let (ta, tb) = (thick(&c.a.occ)?, thick(&c.b.occ)?);
-    let apart = GAP_MM + (ta + tb) / 2.0;
-    let z = if conn_a.board.as_ref()?.bottom {
-        -apart
-    } else {
-        apart
-    };
+    let apart = c.gap_mm.unwrap_or(GAP_MM) + (ta + tb) / 2.0;
+    let above = cx.above(c, flipped);
+    let up = above.unwrap_or(!cx.connector(&c.a.occ, &c.a.conn)?.board.as_ref()?.bottom);
+    let z = if up { apart } else { -apart };
     let at = |z: f64| Pose::planar([offset[0], offset[1], z], turn, flipped);
-    Some(if flipped {
+    Some(if flipped || above.is_some() {
         vec![at(z)]
     } else {
         vec![at(z), at(-z)]

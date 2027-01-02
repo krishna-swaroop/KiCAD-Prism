@@ -37,7 +37,7 @@ class OpsReferenceTests(unittest.TestCase):
         self.assertIn("  from*: A `wireEnd`.", text)
         self.assertIn("shape wireEnd:", text)
         listed = tools_systems_files._ops({}, ops_reference.read()).render()
-        self.assertIn("ops 49\n", listed)
+        self.assertIn("ops 51\n", listed)
 
     def test_the_docs_page_is_current(self) -> None:
         spec = importlib.util.spec_from_file_location("export_system_ops_page", ROOT / "backend/scripts/export_system_ops_page.py")

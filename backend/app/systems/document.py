@@ -1,7 +1,7 @@
 """The ``prism.system.v5`` document: a system's authored decisions.
 
 It holds occurrences and their pinned sources, mates and links, sub-ports,
-exports, harnesses, patch connectors, connector savers, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
+exports, harnesses, patch connectors, connector savers, connectors marked stack-through, where things sit in 3D, dismissed suggestions, accepted findings and the sheet layout.
 Everything else is derived on read. The ops that edit it are applied by the
 engine (``native/src/rs/prism-systems/src/ops.rs``), all or nothing.
 """
@@ -18,7 +18,7 @@ VERSION = 1
 PRESENTATION = ("layout", "retiredIds", "harnessNumbers", "dismissedSuggestions", "dismissedSubportSuggestions")
 
 #: Ops the engine checks against the boards: they read connectors, their mounts and their reserved pins.
-_READING = ("connect", "accept-suggestions", "add-harness", "move-wires")
+_READING = ("connect", "set-stack-through", "accept-suggestions", "add-harness", "move-wires")
 #: What an op may set on wires that puts one on a pin, or says why it is there.
 _WIRED = ("a", "b", "note")
 #: Where a harness names a catalog part.

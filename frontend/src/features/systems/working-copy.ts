@@ -19,7 +19,7 @@ type Item = { id: string } & Record<string, unknown>;
 
 /** One thing an edit changed: an item, its layout, or a remembered key. */
 interface Change {
-  list: ListName | HarnessChange["list"] | PlacingList | "layout" | "savers" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
+  list: ListName | HarnessChange["list"] | PlacingList | "layout" | "savers" | "stackThrough" | "acceptedFindings" | "dismissedSuggestions" | "dismissedSubportSuggestions";
   id: string;
   before: unknown;
   after: unknown;
@@ -65,6 +65,7 @@ function parts(document: SystemDocument): Map<string, { list: Change["list"]; id
   for (const part of placingParts(document)) add(part.list, part.id, part.value);
   for (const [id, value] of Object.entries(document.layout ?? {})) add("layout", id, value);
   for (const [key, saver] of Object.entries(document.savers ?? {})) add("savers", key, saver);
+  for (const key of document.stackThrough ?? []) add("stackThrough", key, true);
   for (const f of document.acceptedFindings ?? []) add("acceptedFindings", f.key, { note: f.note, fingerprint: f.fingerprint });
   for (const key of document.dismissedSuggestions ?? []) add("dismissedSuggestions", key, true);
   for (const key of document.dismissedSubportSuggestions ?? []) add("dismissedSubportSuggestions", key, true);
@@ -109,6 +110,9 @@ function editOps(list: ListName, id: string, from: Item, to: Item): Op[] | null 
   }
   if (list === "connections") {
     take("mapping", { op: "set-mapping", id, mapping: to.mapping ?? null });
+    const mate = Object.fromEntries(left.filter((k) => k === "faces" || k === "gapMm").map((k) => [k, to[k] ?? null]));
+    if (Object.keys(mate).length) ops.push({ op: "set-mate", id, ...mate });
+    left = left.filter((k) => !(k in mate));
     take("testOnly", { op: "set-link", id, testOnly: to.testOnly ?? false });
     // Its way changes in two steps, around the harnesses that go it.
     left = left.filter((k) => k !== "through");
@@ -192,6 +196,8 @@ export function undoOps(document: SystemDocument, changes: Change[]): Op[] | nul
   }
   const savers = changes.filter((c) => c.list === "savers" && !(c.after !== undefined && gone.has(c.id.split("/")[0])));
   if (savers.length) ops.push({ op: "set-savers", items: Object.fromEntries(savers.map((c) => [c.id, c.before ?? null])) });
+  const stacks = changes.filter((c) => c.list === "stackThrough" && !gone.has(c.id.split("/")[0]));
+  if (stacks.length) ops.push({ op: "set-stack-through", items: Object.fromEntries(stacks.map((c) => [c.id, c.before === true])) });
   ops.push(...undoPlacingOps(changes, gone));
   for (const c of changes) if ((c.list === "sections" || c.list === "bodies") && c.before === undefined) gone.add(c.id);
   for (const id of harness.gone) gone.add(id);
@@ -237,6 +243,7 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
         for (const s of doc.subports ?? []) if (s.occ === id) drop(s.id);
         doc.subports = (doc.subports ?? []).filter((s) => s.occ !== id);
         if (doc.savers) doc.savers = Object.fromEntries(Object.entries(doc.savers).filter(([at]) => !at.startsWith(`${id}/`)));
+        if (doc.stackThrough) doc.stackThrough = doc.stackThrough.filter((at) => !at.startsWith(`${id}/`));
         edit("occurrences", id, () => null); drop(id); break;
       }
       case "disconnect": edit("connections", id, () => null); drop(id); break;
@@ -247,6 +254,12 @@ export function preview(document: SystemDocument, ops: Op[]): SystemDocument {
       case "rename-export": edit("exports", id, (x) => ({ ...x, name: given.name })); break;
       case "set-subport-pins": edit("subports", id, (x) => ({ ...x, pins: given.pins })); break;
       case "set-mapping": edit("connections", id, (x) => ({ ...x, mapping: given.mapping ?? undefined })); break;
+      case "set-mate": edit("connections", id, (x) => Object.fromEntries(Object.entries({ ...x, ...args }).filter(([, v]) => v !== null)) as Item); break;
+      case "set-stack-through": {
+        const marks = new Set(doc.stackThrough);
+        for (const [key, stacks] of Object.entries(given.items as Record<string, boolean>)) if (stacks) marks.add(key); else marks.delete(key);
+        doc.stackThrough = [...marks].sort(); break;
+      }
       case "set-follow": edit("occurrences", id, (x) => ({ ...x, source: { ...(x.source as object), follow: given.follow } })); break;
       case "set-layout": {
         const layout = { ...doc.layout };
@@ -295,7 +308,9 @@ export function rebase(edits: Op[][], document: SystemDocument, /** Filled with 
     const id = String(op.id);
     if (list && taken.has(id)) {
       const stored = document[list]?.find((x) => x.id === id);
-      if (stored && same(stored, without(op as unknown as Item, "op"))) return [];
+      // The engine adds the sides a new mate takes to those it was sent with.
+      const faces = { ...(stored as { faces?: object } | undefined)?.faces, ...(op.faces as object | undefined) };
+      if (stored && same({ ...stored, faces }, { ...without(op as unknown as Item, "op"), faces }) && same(faces, (stored as { faces?: object }).faces ?? {})) return [];
       const free = nextId(id.replace(/\d+$/, ""), used);
       used.add(free);
       names.set(id, free);

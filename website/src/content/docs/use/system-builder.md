@@ -63,6 +63,29 @@ To draw one:
 Prism suggests a mate when the catalog says two connectors go together. Right-click a
 suggestion on the sheet and choose **Accept** or **Dismiss**.
 
+### Stack boards through one connector
+
+Some connectors, such as PC/104's, have a socket above the board and the same pins below it. A
+board plugs into each side, and every pin goes straight through the stack.
+
+Prism can't tell one from an ordinary header by its footprint, so it has to be told once. Use the
+first of these that you can:
+
+- **In the catalog:** set the part's **Connector mount** to `stack-through`. Every board that uses
+  the part then has it.
+- **In KiCad:** give the symbol the field `Prism.Connector` with the value `stack-through`.
+- **In this system only:** select the connector and turn on **Stack-through**.
+
+Then draw a mate from each board to the next. Prism takes the free side of the connector and joins
+the pins by number. The sheet shows each side on its own row, as **J1 top** (the sockets) and
+**J1 bottom** (the pins).
+
+Select a mate to change which side it takes, or to set the **Board gap**. The 3D tab stacks the
+boards in that order.
+
+If a board has separate connectors on its top and bottom, they are two ordinary connectors. Mate
+each one, and mark neither.
+
 ### Split one connector between several links
 
 When a connector's pins go to different places, group them first:

@@ -2467,6 +2467,79 @@ pub struct SystemConnectorChange {
     #[serde(rename = "datumMoved")]
     pub datum_moved: bool,
 }
+///A side of a stack-through connector.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "A side of a stack-through connector.",
+///  "type": "string",
+///  "enum": [
+///    "top",
+///    "bottom"
+///  ]
+///}
+/// ```
+/// </details>
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd,
+)]
+pub enum SystemConnectorFace {
+    #[serde(rename = "top")]
+    Top,
+    #[serde(rename = "bottom")]
+    Bottom,
+}
+impl ::std::fmt::Display for SystemConnectorFace {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Top => f.write_str("top"),
+            Self::Bottom => f.write_str("bottom"),
+        }
+    }
+}
+impl ::std::str::FromStr for SystemConnectorFace {
+    type Err = self::error::ConversionError;
+    fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "top" => Ok(Self::Top),
+            "bottom" => Ok(Self::Bottom),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+impl ::std::convert::TryFrom<&str> for SystemConnectorFace {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<&::std::string::String> for SystemConnectorFace {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SystemConnectorFace {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
 ///The op that gives harness ends a contact that fits.
 ///
 /// <details><summary>JSON schema</summary>
@@ -5380,6 +5453,7 @@ pub struct SystemLocalNet {
 ///  "enum": [
 ///    "geometry",
 ///    "pin-map",
+///    "by-number",
 ///    "system",
 ///    "wires"
 ///  ]
@@ -5403,6 +5477,8 @@ pub enum SystemMappingBasis {
     Geometry,
     #[serde(rename = "pin-map")]
     PinMap,
+    #[serde(rename = "by-number")]
+    ByNumber,
     #[serde(rename = "system")]
     System,
     #[serde(rename = "wires")]
@@ -5413,6 +5489,7 @@ impl ::std::fmt::Display for SystemMappingBasis {
         match *self {
             Self::Geometry => f.write_str("geometry"),
             Self::PinMap => f.write_str("pin-map"),
+            Self::ByNumber => f.write_str("by-number"),
             Self::System => f.write_str("system"),
             Self::Wires => f.write_str("wires"),
         }
@@ -5424,6 +5501,7 @@ impl ::std::str::FromStr for SystemMappingBasis {
         match value {
             "geometry" => Ok(Self::Geometry),
             "pin-map" => Ok(Self::PinMap),
+            "by-number" => Ok(Self::ByNumber),
             "system" => Ok(Self::System),
             "wires" => Ok(Self::Wires),
             _ => Err("invalid value".into()),
@@ -5523,6 +5601,46 @@ impl ::std::convert::TryFrom<::std::string::String> for SystemMateBasis {
         value: ::std::string::String,
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         value.parse()
+    }
+}
+///The side each end of a mate takes; absent for an ordinary connector, and when no side is free.
+///
+/// <details><summary>JSON schema</summary>
+///
+/// ```json
+///{
+///  "description": "The side each end of a mate takes; absent for an ordinary connector, and when no side is free.",
+///  "type": "object",
+///  "properties": {
+///    "a": {
+///      "description": "At the A end.",
+///      "$ref": "#/$defs/SystemConnectorFace"
+///    },
+///    "b": {
+///      "description": "At the B end.",
+///      "$ref": "#/$defs/SystemConnectorFace"
+///    }
+///  },
+///  "additionalProperties": false
+///}
+/// ```
+/// </details>
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SystemMateFaces {
+    ///At the A end.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub a: ::std::option::Option<SystemConnectorFace>,
+    ///At the B end.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub b: ::std::option::Option<SystemConnectorFace>,
+}
+impl ::std::default::Default for SystemMateFaces {
+    fn default() -> Self {
+        Self {
+            a: Default::default(),
+            b: Default::default(),
+        }
     }
 }
 ///A suggested mate between two free rigid connectors.
@@ -10135,6 +10253,15 @@ pub struct SystemView {
 ///        }
 ///      ]
 ///    },
+///    "faces": {
+///      "description": "The sides a mate takes of its stack-through connectors; absent when it has none.",
+///      "$ref": "#/$defs/SystemMateFaces"
+///    },
+///    "gapMm": {
+///      "description": "The space between a mate's two boards, mm; absent when nobody set it.",
+///      "type": "number",
+///      "minimum": 0.0
+///    },
 ///    "harnesses": {
 ///      "description": "The ids of the harnesses that carry a link, in document order; their wires then join the nets, not the mapping, which says what they should join.",
 ///      "type": "array",
@@ -10260,6 +10387,16 @@ pub struct SystemViewConnection {
     pub stretches: ::std::vec::Vec<SystemStretch>,
     ///How many of a link's mapped pins are wired from end to end.
     pub wired: i64,
+    ///The sides a mate takes of its stack-through connectors; absent when it has none.
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub faces: ::std::option::Option<SystemMateFaces>,
+    ///The space between a mate's two boards, mm; absent when nobody set it.
+    #[serde(
+        rename = "gapMm",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub gap_mm: ::std::option::Option<f64>,
     ///Whether a link is for testing only.
     #[serde(rename = "testOnly")]
     pub test_only: bool,

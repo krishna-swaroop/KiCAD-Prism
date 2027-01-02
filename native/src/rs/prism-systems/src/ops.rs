@@ -142,7 +142,7 @@ pub fn apply_checked(
 type Handler = fn(&mut Batch<'_>, &Op) -> Step;
 
 /// Every op this engine applies, by name.
-const HANDLERS: [(&str, Handler); 49] = [
+const HANDLERS: [(&str, Handler); 51] = [
     ("add-occurrence", add_occurrence),
     ("remove-occurrence", remove_occurrence),
     ("rename-occurrence", rename_occurrence),
@@ -151,6 +151,8 @@ const HANDLERS: [(&str, Handler); 49] = [
     ("connect", connect),
     ("disconnect", disconnect),
     ("set-mapping", mapping::set_mapping),
+    ("set-mate", stack::set_mate),
+    ("set-stack-through", stack::set_stack_through),
     ("add-subport", add_subport),
     ("rename-subport", rename_subport),
     ("set-subport-pins", set_subport_pins),
@@ -199,6 +201,7 @@ mod harness;
 mod mapping;
 mod patch;
 mod place;
+mod stack;
 
 /// The name of every op this engine applies.
 pub fn names() -> impl Iterator<Item = &'static str> {
@@ -670,6 +673,7 @@ fn remove_occurrence(b: &mut Batch<'_>, op: &Op) -> Step {
     b.doc.occurrences.retain(|o| o.id != id);
     let own = format!("{id}/");
     b.doc.savers.retain(|key, _| !key.starts_with(&own));
+    b.doc.stack_through.retain(|key| !key.starts_with(&own));
     b.retire(id);
     Ok(())
 }
@@ -742,6 +746,11 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
     if is_mate {
         b.rigid([&a, &z])?;
     }
+    let faces = stack::faces(op.get("faces"))?;
+    let gap_mm = stack::gap(op.get("gapMm"))?;
+    if !is_mate && (faces.is_some() || gap_mm.is_some()) {
+        return Err(reject("not-a-mate", "only a mate has sides and a gap"));
+    }
     let wanted = pair(&a, &z);
     if let Some(existing) = b
         .doc
@@ -772,8 +781,13 @@ fn connect(b: &mut Batch<'_>, op: &Op) -> Step {
         b: z,
         mapping,
         through,
+        faces,
+        gap_mm,
         test_only: test_only && !is_mate,
     });
+    if is_mate {
+        stack::settle(b);
+    }
     Ok(())
 }
 

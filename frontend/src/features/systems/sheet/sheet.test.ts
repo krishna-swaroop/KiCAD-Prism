@@ -27,6 +27,7 @@ const rules = { document: doc([mate, link]), occurrences };
 describe("refusal", () => {
   it.each([
     ["link", { occ: "a", conn: "J1" }, null, "J1 is mated to B J1"],
+    ["mate", { occ: "a", conn: "J1" }, null, "J1 is mated to B J1 and is not stack-through"],
     ["mate", { occ: "a", conn: "J2" }, null, "J2 is used by L1"],
     ["mate", { occ: "a", conn: "J4" }, null, "J4 takes a cable"],
     ["mate", { occ: "b", conn: "J3", subport: "sp1" }, null, "Mate whole connectors"],
@@ -38,6 +39,57 @@ describe("refusal", () => {
   ] as const)("%s to %o from %o: %s", (kind, end, from, why) => {
     expect(refusal(kind, end, from, rules)).toBe(why);
   });
+});
+
+describe("a stack-through connector", () => {
+  const bus = connector("J1", "stack-through");
+  const cards = [board("a", bus), board("b", bus), board("c", bus)];
+  const m1 = { id: "m1", kind: "mate", a: { occ: "a", conn: "J1" }, b: { occ: "b", conn: "J1" }, faces: { a: "top", b: "bottom" } };
+  const m2 = { id: "m2", kind: "mate", a: { occ: "b", conn: "J1" }, b: { occ: "c", conn: "J1" }, faces: { a: "top", b: "bottom" } };
+  const stack = (connections: object[], at = 203.2) => ({ occurrences: cards, connections, layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 }, c: { x: at, y: 0 } } }) as unknown as SystemDocument;
+
+  it("takes a mate on each side, and no more", () => {
+    const end = { occ: "b", conn: "J1" };
+    expect(refusal("mate", end, null, { document: stack([m1]), occurrences: cards })).toBeNull();
+    expect(refusal("link", end, null, { document: stack([m1]), occurrences: cards })).toBeNull();
+    expect(refusal("mate", end, null, { document: stack([m1, m2]), occurrences: cards })).toBe("Both sides of J1 are mated");
+    const wired = { id: "l1", kind: "link", a: end, b: { occ: "c", conn: "J1" } };
+    expect(refusal("mate", end, null, { document: stack([wired]), occurrences: cards })).toBeNull();
+    expect(refusal("mate", end, null, { document: stack([m1, wired]), occurrences: cards })).toBe("J1 is used by L1");
+  });
+
+  it.each([["either side of", 203.2, ["left", "right"]], ["the same side of", 20.32, ["left", "left"]]] as const)("is drawn once for each side, with partners on %s it", (_, at, sides) => {
+    const document = stack([m1, m2], at);
+    const geometry = sheetGeometry(document, { occurrences: cards, connections: [m1, m2].map((m) => ({ ...m, pins: [], status: "mapped" })), suggestions: [], findings: [] } as unknown as SystemView);
+    const pins = geometry.items[1].pins;
+    expect(pins.map((p) => [p.name, p.side]).sort()).toEqual([["J1 bottom", sides[0]], ["J1 top", sides[1]]]);
+    expect(new Set(pins.map((p) => `${p.end.x},${p.end.y}`)).size).toBe(2);
+    // Each mate ends on its own side.
+    const on = (name: string) => pins.find((p) => p.name === name)!.end;
+    expect(geometry.wires[0].points.at(-1)).toEqual(on("J1 bottom"));
+    expect(geometry.wires[1].points[0]).toEqual(on("J1 top"));
+  });
+});
+
+it("draws a link on the side of a stack-through connector no mate takes", () => {
+  const bus = connector("J1", "stack-through");
+  const cards = [board("a", bus), board("b", bus), board("c", connector("J1"))];
+  const mated = { ...mate, b: { occ: "b", conn: "J1" }, faces: { a: "top", b: "bottom" } };
+  const wired = { id: "l1", kind: "link", a: { occ: "b", conn: "J1" }, b: { occ: "c", conn: "J1" } };
+  const document = { occurrences: cards, connections: [mated, wired], layout: { a: { x: 0, y: 0 }, b: { x: 101.6, y: 0 }, c: { x: 203.2, y: 0 } } } as unknown as SystemDocument;
+  const geometry = sheetGeometry(document, { occurrences: cards, connections: [mated, wired].map((m) => ({ ...m, pins: [], status: "mapped" })), suggestions: [], findings: [] } as unknown as SystemView);
+  const on = (name: string) => geometry.items[1].pins.find((p) => p.name === name)!.end;
+  expect(geometry.wires[0].points.at(-1)).toEqual(on("J1 bottom"));
+  expect(geometry.wires[1].points[0]).toEqual(on("J1 top"));
+  // Each row faces its own partner, whichever was there first.
+  const turned = sheetGeometry(document, { occurrences: cards, connections: [wired, mated].map((m) => ({ ...m, pins: [], status: "mapped" })), suggestions: [], findings: [] } as unknown as SystemView);
+  expect(Object.fromEntries(turned.items[1].pins.map((p) => [p.name, p.side]))).toEqual({ "J1 bottom": "left", "J1 top": "right" });
+  // An export offers the free side too, and the mate keeps off its label.
+  const out = { ...document, connections: [mated], exports: [{ id: "x1", name: "Bus", end: { occ: "b", conn: "J1" } }] } as unknown as SystemDocument;
+  const offered = sheetGeometry(out, { occurrences: cards, connections: [{ ...mated, pins: [], status: "mapped" }], suggestions: [], findings: [] } as unknown as SystemView);
+  const row = (name: string) => offered.items[1].pins.find((p) => p.name === name)!.end;
+  expect(offered.labels[0].at).toEqual(row("J1 top"));
+  expect(offered.wires[0].points.at(-1)).toEqual(row("J1 bottom"));
 });
 
 describe("sheetGeometry", () => {

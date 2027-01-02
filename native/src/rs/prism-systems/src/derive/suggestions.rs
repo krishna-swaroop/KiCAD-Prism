@@ -106,7 +106,10 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                 .iter()
                 .map(move |conn| Free { occ, conn })
         })
-        .filter(|f| !used.contains(&(f.occ, f.conn.name.as_str())) && !cable(cx, f.conn))
+        .filter(|f| {
+            !used.contains(&(f.occ, f.conn.name.as_str()))
+                && cx.mount(f.occ, f.conn).as_deref() != Some("cable")
+        })
         .collect();
     let dismissed: HashSet<&str> = cx
         .document
@@ -139,7 +142,7 @@ pub(crate) fn suggestions(cx: &Context<'_>) -> Vec<MateSuggestion> {
                 group: 0,
                 ambiguous: false,
                 complete,
-                nets: agreement(cx, x.conn, y.conn),
+                nets: agreement(cx, x, y),
             },
         );
     }
@@ -154,16 +157,6 @@ fn end(f: &Free<'_>) -> End {
         conn: f.conn.name.clone(),
         subport: None,
     }
-}
-
-/// The connector's mount, its own else its part's, is `cable`.
-fn cable(cx: &Context<'_>, conn: &Connector) -> bool {
-    let mount = conn
-        .mount
-        .clone()
-        .filter(|m| !m.is_empty())
-        .or_else(|| cx.part(conn).and_then(|p| p.mount.clone()));
-    mount.as_deref() == Some("cable")
 }
 
 /// Why the two connectors mate, and whether the pair data is complete; None when they do not.
@@ -196,7 +189,10 @@ fn mates(cx: &Context<'_>, x: &Connector, y: &Connector) -> Option<(&'static str
 /// use (the pair's pin map, else geometry), else pin n to pin n. KiCad's
 /// auto-named nets (`Net-(J1-Pad1)`) carry a reference, not a design name, so
 /// they are not compared.
-fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
+fn agreement(cx: &Context<'_>, a: &Free<'_>, b: &Free<'_>) -> NetAgreement {
+    let (x, y) = (a.conn, b.conn);
+    let stacks = |f: &Free<'_>| cx.stacks(&end(f));
+    let through = stacks(a) && stacks(b);
     let net = |c: &Connector, number: &str| {
         c.pins
             .iter()
@@ -209,6 +205,7 @@ fn agreement(cx: &Context<'_>, x: &Connector, y: &Connector) -> NetAgreement {
         .part(x)
         .zip(cx.part(y))
         .and_then(|(px, py)| pair_mapping(cx, (x, px), (y, py), "").ok())
+        .filter(|(_, basis)| *basis == "pin-map" || !through)
         .map(|(m, _)| m);
     let pairs = mapped.unwrap_or_else(|| {
         x.pins
