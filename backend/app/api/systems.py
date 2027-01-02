@@ -9,6 +9,7 @@ a revision.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Annotated, Any, Literal
 
@@ -348,12 +349,19 @@ def get_system_view(
     engine = _engine_service()
     reader = engine.reader(user.role)
     system = _with_etag(_store.read_document(user.role, system_id, engine=engine, reader=reader), response)
-    view = engine.view(system["document"], role=user.role, system_id=system_id, etag=system["etag"], reader=reader, filter={
-        "occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity})
-    _retry(response, view)
-    # Sent as it is: a stack's view is a megabyte, and copying it through the model takes longer than deriving it.
-    return JSONResponse({"systemId": system_id, "etag": system["etag"], **view}, status_code=response.status_code or 200,
-                        headers=dict(response.headers))
+    status, retry_after, raw = engine.view_raw(
+        system["document"], role=user.role, system_id=system_id, etag=system["etag"], reader=reader,
+        filter={"occurrence": occurrence, "connection": connection, "harness": harness, "net": net, "severity": severity},
+    )
+    _retry(response, {"status": status, "retryAfterSeconds": retry_after})
+    # Pass the engine's JSON bytes straight through without parsing or re-dumping multi-megabyte views.
+    prefix = json.dumps(
+        {"systemId": system_id, "etag": system["etag"], "retryAfterSeconds": retry_after},
+        ensure_ascii=False, separators=(",", ":"),
+    )[:-1].encode("utf-8")
+    body = prefix + (b"," if len(raw) > 2 else b"") + raw[1:]
+    return Response(content=body, media_type="application/json", status_code=response.status_code or 200,
+                    headers=dict(response.headers))
 
 
 @router.get("/{system_id}/nets", response_model=SystemNets, summary="Search a system's nets", responses=_PENDING)

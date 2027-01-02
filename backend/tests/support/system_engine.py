@@ -60,6 +60,13 @@ class FakeWorker:
         operation = request["operation"]
         return getattr(self, f"_{operation['kind']}")(operation)
 
+    def run_raw_view(self, request: dict[str, Any], *, reload_missing: Callable[[list[str]], None] | None = None) -> Any:
+        self.requests.append(request)
+        if self._real is not None:
+            return self._real.run_raw_view(request, reload_missing=reload_missing)
+        operation = request["operation"]
+        return getattr(self, f"_{operation['kind']}")(operation)
+
     @staticmethod
     def _refused(index: int, op: dict[str, Any], reason: str) -> dict[str, Any]:
         return {"kind": "refused", "refusal": {"index": index, "op": op.get("op"), "reason": reason, "detail": "refused"}}

@@ -21,7 +21,7 @@ from app.systems import scene as system_scene
 from app.systems.engine import Engine
 from app.systems.models import SystemModels
 from app.systems.store import SystemStore
-from app.systems.worker import SystemWorker
+from app.systems.worker import RawView, SystemWorker
 from support.postgres import requires_scratch_postgres
 from test_systems_scene import make_glb
 from test_systems_store import COMMIT_A, StoreCase, board, package
@@ -329,6 +329,133 @@ class SystemWorkerUnitTests(unittest.TestCase):
         with patch.object(worker, "_ensure_started", lambda: fake_proc), self.assertRaises(bundle_cli.CliFailure) as raised:
             worker._send({"kind": "run", "request": {}})
         self.assertTrue(raised.exception.retryable)
+
+    def test_ensure_boards_and_tall_parts_many_isolate_per_item_failures(self) -> None:
+        worker = SystemWorker(locate=lambda: "/usr/bin/true")
+        worker._proc = SimpleNamespace(poll=lambda: None)  # type: ignore[assignment]
+        sent_batches: list[list[dict]] = []
+
+        def fake_send_many(payloads: list[dict]) -> list[dict]:
+            sent_batches.append(payloads)
+            out = []
+            for p in payloads:
+                if p["kind"] == "put-board":
+                    if p["key"].startswith("bad"):
+                        out.append({"ok": False, "code": "board-load-failed", "message": "bad json"})
+                    else:
+                        out.append({"ok": True, "key": p["key"], "mpns": [f"MPN-{p['key']}"]})
+                elif p["kind"] == "tall-parts":
+                    if "bad" in p["path"]:
+                        out.append({"ok": False, "code": "board-load-failed", "message": "bad glb"})
+                    else:
+                        out.append({"ok": True, "parts": [{"name": "U1"}]})
+            return out
+
+        with patch.object(worker, "_ensure_started", lambda: worker._proc), \
+                patch.object(worker, "_send_many", fake_send_many):
+            boards = {
+                "ok1": (Path("/ok1/si.json"), Path("/ok1/occ.json")),
+                "bad": (Path("/bad/si.json"), Path("/bad/occ.json")),
+                "ok2": (Path("/ok2/si.json"), Path("/ok2/occ.json")),
+            }
+            loaded = worker.ensure_boards(boards)
+            self.assertEqual(len(sent_batches), 1)
+            self.assertEqual(len(sent_batches[0]), 3)
+            self.assertEqual(loaded["ok1"], ["MPN-ok1"])
+            self.assertEqual(loaded["ok2"], ["MPN-ok2"])
+            self.assertIsInstance(loaded["bad"], bundle_cli.CliFailure)
+            self.assertFalse(loaded["bad"].retryable)  # type: ignore[union-attr]
+
+            tall = worker.tall_parts_many({"a": Path("/a.glb"), "b": Path("/bad.glb"), "c": Path("/a.glb")})
+            self.assertEqual(len(sent_batches), 2)
+            # Duplicate path /a.glb was deduplicated in the worker call.
+            self.assertEqual(len(sent_batches[1]), 2)
+            self.assertEqual(tall["a"], [{"name": "U1"}])
+            self.assertEqual(tall["c"], [{"name": "U1"}])
+            self.assertIsInstance(tall["b"], bundle_cli.CliFailure)
+
+    def test_read_loop_reads_raw_view_by_length_and_fails_on_truncation(self) -> None:
+        from app.systems.worker import _Pending
+
+        view_bytes = json.dumps({"status": "ready", "occurrences": [], "counts": {"error": 0}}, separators=(",", ":")).encode()
+        header = json.dumps({"ok": True, "reqId": 7, "status": "ready", "bytes": len(view_bytes)}, separators=(",", ":")).encode()
+        stream = io.BytesIO(header + b"\n" + view_bytes + b"\n")
+        fake_proc = SimpleNamespace(stdout=stream, stdin=None, poll=lambda: 0, wait=lambda timeout=None: 0, kill=lambda: None)
+        worker = SystemWorker(locate=lambda: "/usr/bin/true")
+        waiter = _Pending()
+        worker._proc = fake_proc  # type: ignore[assignment]
+        worker._pending[7] = waiter
+        worker._read_loop(fake_proc)  # type: ignore[arg-type]
+        self.assertTrue(waiter.event.is_set())
+        self.assertIsNone(waiter.error)
+        self.assertEqual(waiter.reply["rawView"], view_bytes)  # type: ignore[index]
+        self.assertEqual(waiter.reply["status"], "ready")  # type: ignore[index]
+
+        # Truncated second line fails the waiter with a retryable CliFailure.
+        trunc_stream = io.BytesIO(header + b"\n" + view_bytes[:10])
+        trunc_proc = SimpleNamespace(stdout=trunc_stream, stdin=None, poll=lambda: 1, wait=lambda timeout=None: 1, kill=lambda: None)
+        waiter2 = _Pending()
+        worker._proc = trunc_proc  # type: ignore[assignment]
+        worker._pending[7] = waiter2
+        worker._read_loop(trunc_proc)  # type: ignore[arg-type]
+        self.assertTrue(waiter2.event.is_set())
+        self.assertIsInstance(waiter2.error, bundle_cli.CliFailure)
+        self.assertTrue(waiter2.error.retryable)  # type: ignore[union-attr]
+
+    def test_run_raw_view_supports_new_and_older_engines(self) -> None:
+        worker = SystemWorker(locate=lambda: "/usr/bin/true")
+        raw_body = b'{"status":"ready","occurrences":[]}'
+        with patch.object(worker, "_send", lambda payload: {"ok": True, "status": "ready", "rawView": raw_body}):
+            res = worker.run_raw_view({"schema": "s", "operation": {"kind": "view"}})
+            self.assertEqual(res, RawView(status="ready", body=raw_body))
+
+        legacy_result = {"kind": "view", "view": {"status": "ready", "occurrences": []}}
+        with patch.object(worker, "_send", lambda payload: {"ok": True, "document": {"result": legacy_result}}):
+            res = worker.run_raw_view({"schema": "s", "operation": {"kind": "view"}})
+            self.assertEqual(res, legacy_result)
+
+    def test_raw_view_cache_keeps_bytes_and_lazily_parses_dict(self) -> None:
+        raw_view_obj = {
+            "status": "ready", "occurrences": [], "connections": [], "nets": [], "exports": [],
+            "harnesses": [], "places": [], "subportSuggestions": [], "suggestions": [], "findings": [],
+            "counts": {"error": 0, "warning": 0, "info": 0, "accepted": 0},
+        }
+        raw_bytes = json.dumps(raw_view_obj, separators=(",", ":")).encode("utf-8")
+        calls = 0
+
+        class RawStubWorker:
+            def run_raw_view(self, request, *, reload_missing=None):
+                nonlocal calls
+                calls += 1
+                return RawView(status="ready", body=raw_bytes)
+
+            def run(self, request, *, reload_missing=None):
+                raise AssertionError("should use run_raw_view")
+
+        engine = Engine(
+            read_board_paths=lambda p, c: (Path("/a"), Path("/b")),
+            read_catalog=lambda m, d, h: {"parts": {}, "devices": {}, "pairs": {}},
+            worker=RawStubWorker(),  # type: ignore[arg-type]
+            view_cache_ttl=60.0,
+        )
+        doc = {"occurrences": []}
+        status, retry_after, body = engine.view_raw(doc, role="admin", system_id="sys_1", etag='W/"system:sys_1:1"')
+        self.assertEqual((status, retry_after, body), ("ready", None, raw_bytes))
+        self.assertEqual(calls, 1)
+        # Cached entry holds raw bytes without parsing yet.
+        entry = next(iter(engine._view_cache.values()))
+        self.assertEqual(entry.raw, raw_bytes)
+        self.assertIsNone(entry.parsed)
+        # Calling engine.view() parses once from cached bytes and keeps parsed beside raw.
+        parsed = engine.view(doc, role="admin", system_id="sys_1", etag='W/"system:sys_1:1"')
+        self.assertEqual(calls, 1)
+        self.assertEqual(parsed, {**raw_view_obj, "retryAfterSeconds": None})
+        self.assertIs(entry.parsed, parsed)
+        # Spliced HTTP payload matches parsed dict identically.
+        prefix = json.dumps({"systemId": "sys_1", "etag": 'W/"system:sys_1:1"', "retryAfterSeconds": retry_after},
+                            ensure_ascii=False, separators=(",", ":"))[:-1].encode("utf-8")
+        spliced = json.loads((prefix + b"," + body[1:]).decode("utf-8"))
+        self.assertEqual(spliced, {"systemId": "sys_1", "etag": 'W/"system:sys_1:1"', **parsed})
 
 
 class BatchedCatalogModelsUnitTests(unittest.TestCase):

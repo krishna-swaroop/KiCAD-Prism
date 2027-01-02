@@ -14,6 +14,7 @@ import logging
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, ContextManager, Iterable, Mapping
 
@@ -24,7 +25,7 @@ from app.services.design_bundle.errors import RETRY_AFTER_SECONDS, DesignDataFai
 from app.services.workspace_connection import connect as workspace_connection
 from app.systems.access import Reader
 from app.systems.document import harness_parts
-from app.systems.worker import SystemWorker, default_worker
+from app.systems.worker import RawView, SystemWorker, default_worker
 
 log = logging.getLogger(__name__)
 
@@ -417,6 +418,31 @@ class _Gathering:
         return self._sees_all_loaded(items)
 
 
+@dataclass
+class _CachedView:
+    """A cached derived view: raw JSON bytes from the engine, parsed into a dict only when a caller needs one."""
+
+    expires_at: float
+    status: str
+    raw: bytes | None = None
+    parsed: dict[str, Any] | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        if self.parsed is None:
+            assert self.raw is not None
+            data = json.loads(self.raw.decode("utf-8"))
+            data["retryAfterSeconds"] = _retry_after(self.status)
+            self.parsed = data
+        return self.parsed
+
+    def as_raw(self) -> bytes:
+        if self.raw is None:
+            assert self.parsed is not None
+            body = {k: v for k, v in self.parsed.items() if k != "retryAfterSeconds"}
+            self.raw = _text(body).encode("utf-8")
+        return self.raw
+
+
 class Engine:
     """Gathers a system's sources and asks the engine. The readers are injected so tests can feed them."""
 
@@ -440,7 +466,7 @@ class Engine:
         self._revisions_lock = threading.Lock()
         self._view_cache_ttl = float(view_cache_ttl)
         self._view_cache_max = max(1, int(view_cache_max))
-        self._view_cache: OrderedDict[tuple[Any, ...], tuple[float, dict[str, Any]]] = OrderedDict()
+        self._view_cache: OrderedDict[tuple[Any, ...], _CachedView] = OrderedDict()
         self._view_cache_lock = threading.Lock()
 
     def _keep_tall(self, key: tuple[str, str], found: list[dict[str, Any]], ttl: float) -> None:
@@ -726,7 +752,7 @@ class Engine:
 
     # -- operations
 
-    def _ask(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> dict[str, Any]:
+    def _reload_fn(self, paths: Mapping[str, BoardPaths] | None) -> Callable[[list[str]], None]:
         def reload(missing: list[str]) -> None:
             if not paths:
                 return
@@ -740,8 +766,24 @@ class Engine:
                 for key, pair in wanted.items():
                     self.worker.ensure_board_paths(key, *pair)
 
+        return reload
+
+    def _ask(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> dict[str, Any]:
         try:
-            return self.worker.run({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=reload)
+            return self.worker.run({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
+        except bundle_cli.CliUnavailable as failure:
+            raise EngineUnavailable() from failure
+        except bundle_cli.CliFailure as failure:
+            if not failure.retryable:
+                raise
+            raise EngineUnavailable("The system engine stopped; try again") from failure
+
+    def _ask_raw_view(self, operation: dict[str, Any], paths: Mapping[str, BoardPaths] | None = None) -> RawView | dict[str, Any]:
+        run_raw = getattr(self.worker, "run_raw_view", None)
+        try:
+            if run_raw is not None:
+                return run_raw({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
+            return self.worker.run({"schema": REQUEST_SCHEMA, "operation": operation}, reload_missing=self._reload_fn(paths))
         except bundle_cli.CliUnavailable as failure:
             raise EngineUnavailable() from failure
         except bundle_cli.CliFailure as failure:
@@ -769,30 +811,76 @@ class Engine:
             raise OpRefused(result["refusal"])
         return json.loads(result["document"])
 
-    def view(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
-             baseline: Mapping[str, Any] | None = None, system_id: str | None = None,
-             etag: str | None = None, reader: Reader | None = None) -> dict[str, Any]:
-        """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
+    def _derive_view(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
+                     system_id: str | None = None, etag: str | None = None,
+                     reader: Reader | None = None) -> tuple[str, int | None, _CachedView]:
         wanted = {k: v for k, v in (filter or {}).items() if v}
-        occurrences = [*(document.get("occurrences") or []), *((baseline or {}).get("occurrences") or [])]
+        occurrences = list(document.get("occurrences") or [])
         shared = reader if reader is not None else self.reader(role)
         cache_key: tuple[Any, ...] | None = None
-        if self._view_cache_ttl > 0 and baseline is None and system_id and etag:
+        if self._view_cache_ttl > 0 and system_id and etag:
             vis_key = self._visibility_key(occurrences, role, reader=shared)
             filter_key = tuple(sorted(wanted.items()))
             cache_key = (system_id, etag, vis_key, filter_key)
             now = time.monotonic()
             with self._view_cache_lock:
                 cached = self._view_cache.get(cache_key)
-                if cached is not None and cached[0] > now:
+                if cached is not None and cached.expires_at > now:
                     self._view_cache.move_to_end(cache_key)
-                    return cached[1]
-        named = [parts for parts in (harness_parts(document), harness_parts(baseline or {})) if parts is not None]
-        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True,
+                    return cached.status, _retry_after(cached.status), cached
+        sources, gathering = self._gather(occurrences, role, harness=harness_parts(document), newer=True,
                                           tall=bool(document.get("harnesses")), latest_revisions=True, reader=shared)
         operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources}
-        if baseline is not None:
-            operation["baseline"] = _text(baseline)
+        if wanted:
+            operation["filter"] = wanted
+        result = self._ask_raw_view(operation, gathering.paths)
+        if isinstance(result, RawView):
+            status = result.status
+            retry_after = RETRY_AFTER_SECONDS if (status == "pending" or not gathering.settled) else None
+            entry = _CachedView(expires_at=0.0, status=status, raw=result.body, parsed=None)
+        else:
+            view = dict(result["view"])
+            status = str(view["status"])
+            retry_after = RETRY_AFTER_SECONDS if (status == "pending" or not gathering.settled) else None
+            view["retryAfterSeconds"] = retry_after
+            entry = _CachedView(expires_at=0.0, status=status, raw=None, parsed=view)
+        if cache_key is not None and status == "ready" and gathering.settled:
+            entry.expires_at = time.monotonic() + self._view_cache_ttl
+            with self._view_cache_lock:
+                self._view_cache[cache_key] = entry
+                while len(self._view_cache) > self._view_cache_max:
+                    self._view_cache.popitem(last=False)
+        return status, retry_after, entry
+
+    def view_raw(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
+                 system_id: str | None = None, etag: str | None = None,
+                 reader: Reader | None = None) -> tuple[str, int | None, bytes]:
+        """The derived view as raw JSON bytes from the engine, without parsing or re-serializing it."""
+        status, retry_after, entry = self._derive_view(
+            document, role=role, filter=filter, system_id=system_id, etag=etag, reader=reader
+        )
+        return status, retry_after, entry.as_raw()
+
+    def view(self, document: Mapping[str, Any], *, role: Role, filter: Mapping[str, Any] | None = None,
+             baseline: Mapping[str, Any] | None = None, system_id: str | None = None,
+             etag: str | None = None, reader: Reader | None = None) -> dict[str, Any]:
+        """The derived view. With ``baseline``, its ``delta`` says what changed from that document."""
+        if baseline is None:
+            _status, retry_after, entry = self._derive_view(
+                document, role=role, filter=filter, system_id=system_id, etag=etag, reader=reader
+            )
+            parsed = entry.as_dict()
+            if parsed.get("retryAfterSeconds") != retry_after:
+                return {**parsed, "retryAfterSeconds": retry_after}
+            return parsed
+        wanted = {k: v for k, v in (filter or {}).items() if v}
+        occurrences = [*(document.get("occurrences") or []), *(baseline.get("occurrences") or [])]
+        shared = reader if reader is not None else self.reader(role)
+        named = [parts for parts in (harness_parts(document), harness_parts(baseline)) if parts is not None]
+        sources, gathering = self._gather(occurrences, role, harness=set().union(*named) if named else None, newer=True,
+                                          tall=bool(document.get("harnesses")), latest_revisions=True, reader=shared)
+        operation: dict[str, Any] = {"kind": "view", "document": _text(document), "sources": sources,
+                                     "baseline": _text(baseline)}
         if wanted:
             operation["filter"] = wanted
         result = self._ask(operation, gathering.paths)
@@ -800,11 +888,6 @@ class Engine:
         view["retryAfterSeconds"] = RETRY_AFTER_SECONDS if (view["status"] == "pending" or not gathering.settled) else None
         if "delta" in result:
             view["delta"] = result["delta"]
-        if cache_key is not None and view["status"] == "ready" and gathering.settled:
-            with self._view_cache_lock:
-                self._view_cache[cache_key] = (time.monotonic() + self._view_cache_ttl, view)
-                while len(self._view_cache) > self._view_cache_max:
-                    self._view_cache.popitem(last=False)
         return view
 
     def changes(self, document: Mapping[str, Any], *, role: Role, occurrence: str | None = None,

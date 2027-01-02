@@ -39,6 +39,24 @@ class _Pending:
     error: BaseException | None = None
 
 
+@dataclass(frozen=True)
+class RawView:
+    """A view serialized by the engine, kept as raw UTF-8 JSON bytes."""
+
+    status: str
+    body: bytes
+
+
+def _read_exact(stream: Any, size: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            break
+        buf += chunk
+    return bytes(buf)
+
+
 class SystemWorker:
     """Thread-safe multiplexed JSON-lines client for ``prism-kicad system --serve``."""
 
@@ -194,6 +212,41 @@ class SystemWorker:
                         ),
                     )
                     return
+                if reply.get("ok") is True and isinstance(reply.get("bytes"), int) and "document" not in reply:
+                    size = reply["bytes"]
+                    if size < 2:
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve returned invalid raw view length",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    payload = _read_exact(proc.stdout, size + 1)
+                    if len(payload) != size + 1 or payload[-1:] != b"\n":
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve truncated raw view reply",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    view_bytes = payload[:-1]
+                    if not (view_bytes.startswith(b"{") and view_bytes.endswith(b"}")):
+                        self._fail_proc(
+                            proc,
+                            bundle_cli.CliFailure(
+                                "prism-kicad system --serve returned invalid raw view JSON",
+                                exit_code=6,
+                                retryable=True,
+                            ),
+                        )
+                        return
+                    reply["rawView"] = view_bytes
                 req_id = reply.get("reqId")
                 waiter: _Pending | None = None
                 with self._state_lock:
@@ -424,20 +477,20 @@ class SystemWorker:
             raise loaded
         return loaded
 
-    def run(
+    def _run_frame(
         self,
         request: dict[str, Any],
         *,
+        raw_view: bool = False,
         reload_missing: Callable[[list[str]], None] | None = None,
     ) -> dict[str, Any]:
-        """Execute one ``prism.system_engine.request.a0`` on the persistent worker."""
+        payload: dict[str, Any] = {"kind": "run", "request": request}
+        if raw_view:
+            payload["rawView"] = True
         for attempt in range(2):
-            reply = self._send({"kind": "run", "request": request})
+            reply = self._send(payload)
             if reply.get("ok"):
-                document = reply.get("document")
-                if not isinstance(document, dict) or "result" not in document:
-                    raise RuntimeError("prism-kicad system --serve returned no result document")
-                return document["result"]
+                return reply
             if reply.get("code") == "cache-miss" and reload_missing is not None and attempt == 0:
                 missing = [str(k) for k in reply.get("missing") or []]
                 with self._state_lock:
@@ -451,7 +504,36 @@ class SystemWorker:
                 retryable=reply.get("code") != "input-invalid",
                 error=reply,
             )
-        raise RuntimeError("unreachable")
+        raise bundle_cli.CliFailure("prism-kicad system --serve failed", exit_code=1, retryable=True)
+
+    def run(
+        self,
+        request: dict[str, Any],
+        *,
+        reload_missing: Callable[[list[str]], None] | None = None,
+    ) -> dict[str, Any]:
+        """Execute one ``prism.system_engine.request.a0`` on the persistent worker."""
+        reply = self._run_frame(request, reload_missing=reload_missing)
+        document = reply.get("document")
+        if not isinstance(document, dict) or "result" not in document:
+            raise RuntimeError("prism-kicad system --serve returned no result document")
+        return document["result"]
+
+    def run_raw_view(
+        self,
+        request: dict[str, Any],
+        *,
+        reload_missing: Callable[[list[str]], None] | None = None,
+    ) -> RawView | dict[str, Any]:
+        """Execute a view request asking for raw JSON bytes; falls back to a parsed result dict on older engines."""
+        reply = self._run_frame(request, raw_view=True, reload_missing=reload_missing)
+        raw_view = reply.get("rawView")
+        if isinstance(raw_view, bytes) and isinstance(reply.get("status"), str):
+            return RawView(status=reply["status"], body=raw_view)
+        document = reply.get("document")
+        if not isinstance(document, dict) or "result" not in document:
+            raise RuntimeError("prism-kicad system --serve returned no result document")
+        return document["result"]
 
 
 _default_worker: SystemWorker | None = None
