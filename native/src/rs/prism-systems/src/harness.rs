@@ -676,7 +676,12 @@ impl Harness {
     }
 
     fn check_ends(&self, patches: &[Patch]) -> Result<(), Problem> {
+        let mut stops: HashSet<Stop> = HashSet::new();
         for end in &self.ends {
+            if end.stop().is_some_and(|stop| !stops.insert(stop)) {
+                let detail = "another end is on the same connector or patch half";
+                return Err(("id-taken", format!("{}: {detail}", end.id)));
+            }
             let bound = [end.occ.is_some(), end.conn.is_some()];
             let halved = [end.patch.is_some(), end.half.is_some()];
             let shaped = match end.kind {

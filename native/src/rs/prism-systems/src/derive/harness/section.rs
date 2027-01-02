@@ -38,7 +38,7 @@ fn twist_mm(n: usize, d: f64) -> f64 {
 }
 
 /// The bundle's members and the diameter round them.
-pub(super) fn section(h: &HarnessOut, bundle: &str) -> (Vec<Member>, f64) {
+pub(super) fn section(h: &HarnessOut, bundle: &str, packings: &mut Packings) -> (Vec<Member>, f64) {
     let inside = |w: &&WireOut| !w.item.is_shield() && w.route.iter().any(|b| b == bundle);
     let mut groups: BTreeMap<&str, Vec<&WireOut>> = BTreeMap::new();
     let mut found: Vec<(&str, f64)> = Vec::new();
@@ -49,7 +49,7 @@ pub(super) fn section(h: &HarnessOut, bundle: &str) -> (Vec<Member>, f64) {
         }
     }
     for (id, wires) in groups {
-        let cable = h.cables.iter().find(|c| c.item.id == id).map(|c| &c.item);
+        let cable = h.cables.iter().find(|c| c.item.id == id);
         let mine = |w: &&WireOut| {
             !w.item.is_shield() && w.item.cable.as_deref().or(w.item.twist.as_deref()) == Some(id)
         };
@@ -58,44 +58,70 @@ pub(super) fn section(h: &HarnessOut, bundle: &str) -> (Vec<Member>, f64) {
         let round = twist_mm(wires.len(), widest);
         match cable {
             // Where some of its wires have left, the rest are on their own.
-            Some(c) if all == wires.len() && (c.kind == CableKind::Cable || all > 1) => {
-                let jacket = if c.kind == CableKind::Cable || c.shielded {
+            Some(c) if all == wires.len() && (c.item.kind == CableKind::Cable || all > 1) => {
+                let jacket = if c.item.kind == CableKind::Cable || c.item.shielded {
                     JACKET_MM
                 } else {
                     0.0
                 };
-                found.push((id, c.od_mm.unwrap_or(round + jacket).max(round)));
+                found.push((id, c.jacket_mm.unwrap_or(round + jacket).max(round)));
             }
             _ => found.extend(wires.iter().map(|w| (w.item.id.as_str(), wire_mm(w)))),
         }
     }
-    pack(found)
+    packings.pack(found)
 }
 
-fn pack(mut members: Vec<(&str, f64)>) -> (Vec<Member>, f64) {
-    if members.is_empty() {
-        return (Vec::new(), 0.0);
+/// The cross sections worked out so far: how circles pack goes by their sizes alone, and many
+/// bundles have the same.
+#[derive(Default)]
+pub(in crate::derive) struct Packings(HashMap<Vec<u64>, Packing>);
+
+/// Where circles go from their outline's middle, in the order given, and the outline's diameter.
+struct Packing {
+    at: Vec<(f64, f64)>,
+    round: f64,
+}
+
+impl Packing {
+    /// Of circles with these diameters, largest first.
+    fn of(sizes: &[f64]) -> Self {
+        let mut grid = SpatialGrid::new(sizes[0] / 2.0);
+        let mut placed: Vec<(f64, f64, f64)> = Vec::with_capacity(sizes.len());
+        for (i, d) in sizes.iter().enumerate() {
+            let (x, y) = place(&placed, &grid, d / 2.0);
+            placed.push((x, y, d / 2.0));
+            grid.insert(i, x, y);
+        }
+        let (cx, cy, r) = outline(&placed);
+        Self {
+            at: placed.iter().map(|(x, y, _)| (x - cx, y - cy)).collect(),
+            round: 2.0 * r,
+        }
     }
-    members.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    let mut grid = SpatialGrid::new(members[0].1 / 2.0);
-    let mut placed: Vec<(f64, f64, f64)> = Vec::with_capacity(members.len());
-    for (i, (_, d)) in members.iter().enumerate() {
-        let (x, y) = place(&placed, &grid, d / 2.0);
-        placed.push((x, y, d / 2.0));
-        grid.insert(i, x, y);
+}
+
+impl Packings {
+    fn pack(&mut self, mut members: Vec<(&str, f64)>) -> (Vec<Member>, f64) {
+        if members.is_empty() {
+            return (Vec::new(), 0.0);
+        }
+        members.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+        let sizes: Vec<f64> = members.iter().map(|m| m.1).collect();
+        let key = sizes.iter().map(|d| d.to_bits()).collect();
+        let packing = self.0.entry(key).or_insert_with(|| Packing::of(&sizes));
+        let round = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
+        let drawn = members
+            .into_iter()
+            .zip(&packing.at)
+            .map(|((id, d), (x, y))| Member {
+                id: id.to_owned(),
+                x: round(*x),
+                y: round(*y),
+                d: round(d),
+            });
+        (drawn.collect(), round(packing.round))
     }
-    let (cx, cy, r) = outline(&placed);
-    let round = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
-    let drawn = members
-        .into_iter()
-        .zip(placed)
-        .map(|((id, d), (x, y, _))| Member {
-            id: id.to_owned(),
-            x: round(x - cx),
-            y: round(y - cy),
-            d: round(d),
-        });
-    (drawn.collect(), round(2.0 * r))
 }
 
 /// The two places a circle of radius `r` touches both `a` and `b` from outside.
@@ -170,24 +196,6 @@ impl SpatialGrid {
     }
 }
 
-fn best_tangent(
-    placed: &[(f64, f64, f64)],
-    grid: &SpatialGrid,
-    a: (f64, f64, f64),
-    b: (f64, f64, f64),
-    r: f64,
-) -> Option<((f64, f64), f64)> {
-    let mut best: Option<((f64, f64), f64)> = None;
-    for p in tangents(a, b, r).into_iter().flatten() {
-        let at_sq = p.0 * p.0 + p.1 * p.1;
-        let closer = best.is_none_or(|(_, d)| at_sq < d);
-        if closer && grid.free(placed, p, r) {
-            best = Some((p, at_sq));
-        }
-    }
-    best
-}
-
 /// Where the next circle of radius `r` goes.
 /// Any pair `(a, b)` that can both touch a circle of radius `r` has center distance
 /// `<= a.2 + b.2 + 2*r <= 4 * max_r = 2 * cell`, so `b` lies within ±2 cells of `a`.
@@ -202,11 +210,17 @@ fn place(placed: &[(f64, f64, f64)], grid: &SpatialGrid, r: f64) -> (f64, f64) {
         f64::INFINITY
     };
     for (i, a) in placed.iter().enumerate() {
+        // Touching this one, it is at least this far out.
+        let least = a.0.hypot(a.1) - a.2 - r - EPS;
+        if least > 0.0 && least * least > far_sq {
+            continue;
+        }
         for j in grid.near(a.0, a.1, 2).filter(|&j| j > i) {
-            if let Some((p, at_sq)) = best_tangent(placed, grid, *a, placed[j], r)
-                && at_sq < far_sq
-            {
-                (best, far_sq) = (p, at_sq);
+            for p in tangents(*a, placed[j], r).into_iter().flatten() {
+                let at_sq = p.0 * p.0 + p.1 * p.1;
+                if at_sq < far_sq && grid.free(placed, p, r) {
+                    (best, far_sq) = (p, at_sq);
+                }
             }
         }
     }
@@ -277,7 +291,7 @@ mod tests {
     fn members_touch_without_overlapping_inside_the_outline() {
         let ids: Vec<String> = (0..60).map(|i| format!("w{i}")).collect();
         let sized = |i: usize| if i.is_multiple_of(7) { 2.4 } else { 1.1 };
-        let (found, d) = pack(
+        let (found, d) = Packings::default().pack(
             ids.iter()
                 .enumerate()
                 .map(|(i, w)| (w.as_str(), sized(i)))
@@ -295,9 +309,10 @@ mod tests {
 
     #[test]
     fn one_wire_is_its_own_section_and_none_is_empty() {
-        let (found, d) = pack(vec![("w1", 1.5)]);
+        let mut packings = Packings::default();
+        let (found, d) = packings.pack(vec![("w1", 1.5)]);
         assert_eq!((found[0].x, found[0].y, d), (0.0, 0.0, 1.5));
-        assert_eq!(pack(Vec::new()), (Vec::new(), 0.0));
+        assert_eq!(packings.pack(Vec::new()), (Vec::new(), 0.0));
     }
 
     #[test]

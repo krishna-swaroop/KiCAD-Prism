@@ -285,6 +285,9 @@ pub struct CableOut {
     pub pinout: Option<Pinout>,
     /// Its longest wire; null while any is unknown.
     pub cut_mm: Option<f64>,
+    /// Over its jacket: its own, or its part's.
+    #[serde(skip)]
+    pub(super) jacket_mm: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]

@@ -48,6 +48,7 @@ struct Parts<'a> {
 pub(super) struct Named<'a> {
     occ: &'a str,
     pub(super) name: &'a str,
+    pub(super) rail: Option<Rail>,
 }
 
 fn net_of(pin: &ComponentPin) -> Option<&str> {
@@ -168,7 +169,11 @@ pub(super) fn names<'a>(cx: &Context<'a>, net: &'a Net) -> Vec<Named<'a>> {
     nets.chain(pins)
         .filter(|(_, name)| !name.starts_with("Net-("))
         .filter(|at| seen.insert(*at))
-        .map(|(occ, name)| Named { occ, name })
+        .map(|(occ, name)| Named {
+            occ,
+            name,
+            rail: rail(name),
+        })
         .collect()
 }
 
@@ -313,9 +318,8 @@ impl Check<'_, '_> {
 
     /// A ground joined to something that is not one, or supplies of two voltages.
     fn levels(&self, names: &[Named<'_>], findings: &mut Findings<'_>) {
-        let (ground, live): (Vec<&Named<'_>>, Vec<&Named<'_>>) = names
-            .iter()
-            .partition(|n| rail(n.name) == Some(Rail::Ground));
+        let (ground, live): (Vec<&Named<'_>>, Vec<&Named<'_>>) =
+            names.iter().partition(|n| n.rail == Some(Rail::Ground));
         let payload: Vec<String> = names
             .iter()
             .map(|n| format!("{}#{}", n.occ, n.name))
@@ -332,7 +336,7 @@ impl Check<'_, '_> {
         let mut volts: Vec<f64> = Vec::new();
         let supplies: Vec<&Named<'_>> = live
             .into_iter()
-            .filter(|n| match rail(n.name) {
+            .filter(|n| match n.rail {
                 Some(Rail::Volts(v)) => {
                     volts.push(v);
                     true
@@ -355,7 +359,7 @@ impl Check<'_, '_> {
         let mut supply: Vec<&Named<'_>> = Vec::new();
         let mut volts = 0.0_f64;
         for named in names {
-            match rail(named.name) {
+            match named.rail {
                 Some(Rail::Ground) => return,
                 Some(Rail::Volts(v)) => {
                     volts = volts.max(v.abs());
@@ -415,7 +419,7 @@ impl Check<'_, '_> {
             .iter()
             .filter(|n| supply.iter().any(|s| s.occ == n.occ))
             // A sense line goes to the supply it is about.
-            .filter(|n| rail(n.name).is_none() && !about(n.name) && !powered(n.occ, n.name))
+            .filter(|n| n.rail.is_none() && !about(n.name) && !powered(n.occ, n.name))
             .collect();
         if !other.is_empty() {
             let (supply, other) = (spoken(self.cx, supply), spoken(self.cx, &other));
@@ -483,7 +487,7 @@ impl Check<'_, '_> {
 
     /// Outputs that fight, an open drain nothing pulls up, and inputs nothing drives.
     fn drivers(&self, names: &[Named<'_>], findings: &mut Findings<'_>) {
-        if names.iter().any(|n| rail(n.name) == Some(Rail::Ground)) {
+        if names.iter().any(|n| n.rail == Some(Rail::Ground)) {
             return;
         }
         let on: Vec<&On<'_>> = self
@@ -499,7 +503,8 @@ impl Check<'_, '_> {
             some.copied().collect()
         };
         let drives = of(&["output", "power_out"]);
-        let from: BTreeSet<&str> = drives.iter().map(|p| p.occ).collect();
+        // On one net of one board they are together because its schematic says so.
+        let from: BTreeSet<_> = drives.iter().map(|p| (p.occ, net_of(p.pin))).collect();
         if from.len() > 1 {
             let (labels, text) = self.listing(&drives);
             let text = format!("{}: outputs joined: {text}", self.net.label);
@@ -522,9 +527,7 @@ impl Check<'_, '_> {
             self.raise("electrical.no-pull-up", text, &labels, findings);
         }
         let inputs = of(&["input"]);
-        let supplied = names
-            .iter()
-            .any(|n| matches!(rail(n.name), Some(Rail::Volts(_))));
+        let supplied = names.iter().any(|n| matches!(n.rail, Some(Rail::Volts(_))));
         let held = supplied || on.iter().any(|p| resistor(p) && shunt(p));
         if of(&["open_collector", "open_emitter"]).is_empty() && !inputs.is_empty() && !held {
             let (labels, text) = self.listing(&inputs);

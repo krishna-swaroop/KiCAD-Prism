@@ -647,20 +647,26 @@ impl<'a> Step<'a> {
             return Err(Unreadable("too-deep"));
         }
         let mut shape = self.drawn.contains(&product);
-        let mut same: HashMap<&str, usize> = HashMap::new();
+        let mut same: HashMap<String, usize> = HashMap::new();
+        let mut used: HashSet<String> = HashSet::new();
         for child in self.children.get(&product).into_iter().flatten() {
             if list.len() >= MAX_PLACEMENTS {
                 return Err(Unreadable("too-many-parts"));
             }
             let name = self.names[&child.product].as_str();
-            let nth = same.entry(name).or_default();
-            *nth += 1;
-            let own = name.replace('/', "_")
-                + &if *nth > 1 {
-                    format!("[{nth}]")
-                } else {
-                    String::new()
+            let stem = name.replace('/', "_");
+            let nth = same.entry(stem.clone()).or_default();
+            // A name may itself end as a number of ours does.
+            let own = loop {
+                *nth += 1;
+                let own = match *nth {
+                    1 => stem.clone(),
+                    n => format!("{stem}[{n}]"),
                 };
+                if used.insert(own.clone()) {
+                    break own;
+                }
+            };
             let pose = at.then(&child.pose);
             let index = list.len();
             list.push(Placement {
@@ -970,6 +976,21 @@ mod tests {
             let found: Vec<_> = found.iter().map(|(p, t, s)| (p.as_str(), *t, *s)).collect();
             assert_eq!(found, expected);
         }
+    }
+
+    #[test]
+    fn every_part_has_a_path_of_its_own() {
+        let names = |first: &str, second: &str| {
+            let called = |n: u32, name: &str| format!("#{n}=PRODUCT('{name}','{name}'");
+            let was = "BRACKET 15/50";
+            let text = file(false)
+                .replace(&called(140, was), &called(140, first))
+                .replace(&called(150, was), &called(150, second));
+            let found = listed(&text).into_iter().map(|(path, ..)| path);
+            found.skip(3).collect::<Vec<_>>()
+        };
+        assert_eq!(names("A/B", "A_B"), ["TOP DECK/A_B", "TOP DECK/A_B[2]"]);
+        assert_eq!(names("A[2]", "A"), ["TOP DECK/A[2]", "TOP DECK/A"]);
     }
 
     #[test]

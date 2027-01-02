@@ -3,8 +3,10 @@
 //! two halves.
 
 use super::graph::{ConnectionRef, LevelConnection, LevelEnd};
-use crate::derive::point;
+use crate::derive::{EndOut, HarnessOut, NodeOut, WireOut, point};
 use crate::harness::{EndKind, Land, NodeKind, WireEnd, designator};
+use crate::out::PatchOut;
+use crate::patch::Stretch;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -66,6 +68,49 @@ struct HarnessWire {
     markers: Vec<String>,
     a: WireEnd,
     b: WireEnd,
+}
+
+impl From<HarnessOut> for LevelHarness {
+    fn from(harness: HarnessOut) -> Self {
+        let stretch = |stretch: Stretch| LevelStretch { link: stretch.link };
+        let end = |EndOut { item, .. }: EndOut| HarnessEnd {
+            id: item.id,
+            kind: item.kind,
+            label: item.label,
+            occ: item.occ,
+            conn: item.conn,
+            patch: item.patch,
+        };
+        let node = |NodeOut { item, .. }: NodeOut| HarnessNode {
+            id: item.id,
+            kind: item.kind,
+            value: item.value,
+        };
+        let wire = |WireOut { item, .. }: WireOut| HarnessWire {
+            id: item.id,
+            label: item.label,
+            markers: item.markers,
+            a: item.a,
+            b: item.b,
+        };
+        Self {
+            id: harness.id,
+            name: harness.name,
+            links: harness.links.into_iter().map(stretch).collect(),
+            ends: harness.ends.into_iter().map(end).collect(),
+            nodes: harness.nodes.into_iter().map(node).collect(),
+            wires: harness.wires.into_iter().map(wire).collect(),
+        }
+    }
+}
+
+impl From<PatchOut> for LevelPatch {
+    fn from(patch: PatchOut) -> Self {
+        Self {
+            id: patch.id,
+            name: patch.name,
+        }
+    }
 }
 
 /// The harness a net crosses, and what it crosses there.
@@ -345,7 +390,7 @@ impl<'a> Wiring<'a> {
             harnesses.any(|h| h.links.iter().any(|s| s.link == id))
         };
         let link = links.iter().find(|l| {
-            carried(&l.id) && ((on(&l.a, a) && on(&l.b, b)) || (on(&l.a, b) && on(&l.b, a)))
+            ((on(&l.a, a) && on(&l.b, b)) || (on(&l.a, b) && on(&l.b, a))) && carried(&l.id)
         });
         let first = met.harnesses.first().map(|h| h.id.clone());
         ConnectionRef {

@@ -167,15 +167,20 @@ pub(super) fn add_harness(b: &mut Batch<'_>, op: &Op) -> Step {
     let id = b.new_id(op)?;
     let name = name(op, "name")?;
     let links = links(b, op.get("links"), &id)?;
+    // One taken out and put back goes on counting where it was.
+    let given_out = b.doc.harness_numbers.get(&id).cloned().unwrap_or_default();
     let mut harness = match op.get("content") {
-        None => Harness::default(),
+        None => Harness {
+            last_numbers: given_out,
+            ..Harness::default()
+        },
         Some(_) => {
             let mut fields = object(op, "content")?.clone();
             fields.insert("id".into(), json!(id));
             fields.insert("name".into(), json!(name));
             fields.insert("links".into(), json!(links));
             let mut harness: Harness = read(fields, "content")?;
-            harness.last_numbers = b.doc.harness_numbers.get(&id).cloned().unwrap_or_default();
+            harness.last_numbers = given_out;
             let given: Vec<(String, u32)> = harness
                 .ids()
                 .filter_map(|(id, _)| numbered(id).map(|(l, n)| (l.to_owned(), n)))
@@ -527,19 +532,14 @@ impl Batch<'_> {
     }
 
     /// Refuse a wire onto a pin its board keeps unconnected, unless the wire says why.
-    fn reserved(&self, harness: &Harness, touched: impl Fn(&Wire) -> bool) -> Step {
-        let Some(sources) = self.sources else {
-            return Ok(());
-        };
-        let mut wires = harness
-            .wires
-            .iter()
-            .filter(|w| w.note.is_none() && touched(w))
-            .peekable();
-        if wires.peek().is_none() {
+    fn reserved(&mut self, harness: &Harness, touched: impl Fn(&Wire) -> bool) -> Step {
+        if self.sources.is_none() {
             return Ok(());
         }
-        let interfaces = crate::sources::interfaces(&self.doc, sources);
+        let wires = harness
+            .wires
+            .iter()
+            .filter(|w| w.note.is_none() && touched(w));
         for wire in wires {
             for end in wire.ends() {
                 let Some((occ, conn)) = harness
@@ -548,9 +548,8 @@ impl Batch<'_> {
                 else {
                     continue;
                 };
-                let pin = interfaces
-                    .get(occ)
-                    .and_then(|i| i.connector(conn))
+                let pin = self
+                    .connector(occ, conn)
                     .zip(end.cavity.as_deref())
                     .and_then(|(c, cavity)| c.pin(cavity));
                 if pin.is_some_and(is_reserved) {

@@ -94,8 +94,12 @@ impl Pose {
         } else {
             1.0
         };
+        let translation_mm = self.translation_mm.map(|v| round(v, 1e6));
+        if !translation_mm.iter().all(|v| v.is_finite()) {
+            return None;
+        }
         Some(Pose {
-            translation_mm: self.translation_mm.map(|v| round(v, 1e6)),
+            translation_mm,
             rotation: q.map(|c| if c == 0.0 { 0.0 } else { c * sign }),
         })
     }
@@ -146,5 +150,11 @@ mod tests {
         assert!(q.rotation[3] > 0.0);
         assert_eq!(q.canonical(1e5), Some(q));
         assert!(p.canonical(0.1).is_none());
+        // Too far to round.
+        let far = Pose {
+            translation_mm: [1e308, 0.0, 0.0],
+            ..p
+        };
+        assert!(far.canonical(f64::MAX).is_none());
     }
 }

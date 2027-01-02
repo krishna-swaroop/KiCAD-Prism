@@ -49,10 +49,13 @@ impl<'a> Seats<'a> {
         let (occ, name) = (end.occ.as_deref()?, end.conn.as_deref()?);
         let conn = self.cx.connector(occ, name)?;
         let mut seat = self.connector(occ, name)?;
-        let own = datum(conn, self.cx.part(conn)).map(|d| match &conn.board {
-            Some(board) => board.vector(d.key),
-            None => [d.key[0], -d.key[1], d.key[2]],
-        });
+        let key = datum(conn, self.cx.part(conn)).map(|d| d.key);
+        let own = match (&conn.owner, &conn.board) {
+            (_, Some(board)) => key.map(|k| board.vector(k)),
+            // How it is turned inside its package its contacts say, where they are known.
+            (Owner::Package, _) if !seat.pins.is_empty() => None,
+            _ => key.map(|[x, y, z]| [x, -y, z]),
+        };
         let key = own.and_then(|k| Some(self.poses.get(occ)?.vector(k)));
         seat.housing = Some(housing(&seat, conn.pins.len(), key));
         Some(seat)

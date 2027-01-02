@@ -592,8 +592,8 @@ impl Interface {
     }
 }
 
-/// `occurrence id` → its interface.
-pub type Interfaces = BTreeMap<String, Interface>;
+/// `occurrence id` → its interface, shared with the systems that differ in another one.
+pub type Interfaces = BTreeMap<String, Arc<Interface>>;
 
 /// The pool key of a board source.
 pub fn board_key(source: &Source) -> String {
@@ -653,7 +653,10 @@ pub fn interfaces(document: &Document, sources: &Sources) -> Interfaces {
     document
         .occurrences
         .iter()
-        .map(|occ| (occ.id.clone(), interface_for(document, occ, sources, &mpns)))
+        .map(|occ| {
+            let found = interface_for(document, occ, sources, &mpns);
+            (occ.id.clone(), Arc::new(found))
+        })
         .collect()
 }
 
@@ -780,11 +783,11 @@ fn device_connectors(connectors: &[DeviceConnector]) -> Vec<Connector> {
         .iter()
         .map(|c| {
             let mut own = device_connector(c);
-            for (pin, said) in own.pins.iter_mut().zip(&c.pins) {
+            own.pins.group(c.pins.iter().map(|said| {
                 let next = u32::try_from(groups.len()).unwrap_or(u32::MAX);
                 let label = said.joined.as_deref().filter(|l| !l.is_empty());
-                pin.group = label.map(|l| *groups.entry(l).or_insert(next));
-            }
+                label.map(|l| *groups.entry(l).or_insert(next))
+            }));
             own
         })
         .collect()

@@ -3,7 +3,6 @@
 
 use super::findings::Findings;
 use super::harness::{BomItem, BomUse, SystemBomLine, point_at};
-use super::mates::intent;
 use super::nets::Union;
 use super::{Context, listed};
 use crate::connector::Pin;
@@ -18,25 +17,19 @@ use std::collections::{BTreeSet, HashMap};
 /// What a link pin joins, by what `of` says of a pin: its `a` side's, then its `b` side's.
 fn sides(
     cx: &Context<'_>,
-    links: &HashMap<&str, &Connection>,
     on: &PatchPin,
     of: impl Fn(&Pin) -> Option<String>,
 ) -> [Option<String>; 2] {
-    let link = links.get(on.link.as_str()).copied();
-    let Some((a, b, mapping)) = link.and_then(|l| intent(cx, l)) else {
+    let Some(link) = cx.intent(&on.link) else {
         return [None, None];
     };
-    let far = mapping.iter().find(|(x, _)| *x == on.pin);
-    [a.pin(&on.pin), far.and_then(|(_, y)| b.pin(y))].map(|pin| of(pin?))
+    let far = link.far(&on.pin).and_then(|far| link.b.pin(far));
+    [link.a.pin(&on.pin), far].map(|pin| of(pin?))
 }
 
 /// The names of the nets a link pin joins.
-fn nets(
-    cx: &Context<'_>,
-    links: &HashMap<&str, &Connection>,
-    on: &PatchPin,
-) -> [Option<String>; 2] {
-    sides(cx, links, on, |pin| {
+fn nets(cx: &Context<'_>, on: &PatchPin) -> [Option<String>; 2] {
+    sides(cx, on, |pin| {
         let net = pin.net.as_deref().filter(|n| connected(Some(n)))?;
         Some(spelt(short(net)).into_owned())
     })
@@ -44,27 +37,12 @@ fn nets(
 
 /// What a patch pin carries: a net, or else what a unit calls its own pin.
 pub(super) fn signal(cx: &Context<'_>, patch: &Patch, pin: &str) -> Option<String> {
-    let links: HashMap<&str, &Connection> = cx
-        .document
-        .connections
-        .iter()
-        .map(|c| (c.id.as_str(), c))
-        .collect();
-    signal_indexed(cx, &links, patch, pin)
-}
-
-fn signal_indexed(
-    cx: &Context<'_>,
-    links: &HashMap<&str, &Connection>,
-    patch: &Patch,
-    pin: &str,
-) -> Option<String> {
     let on = patch.pins.get(pin)?;
-    let own = |p: &PatchPin| sides(cx, links, p, |pin| pin.own_name().map(str::to_owned));
+    let own = |p: &PatchPin| sides(cx, p, |pin| pin.own_name().map(str::to_owned));
     let first = |of: &dyn Fn(&PatchPin) -> [Option<String>; 2]| {
         on.iter().find_map(|p| of(p).into_iter().flatten().next())
     };
-    first(&|p| nets(cx, links, p)).or_else(|| first(&own))
+    first(&|p| nets(cx, p)).or_else(|| first(&own))
 }
 
 /// Where `pin` of `link` is at one end of a stretch, in the harness that carries it.
@@ -82,7 +60,7 @@ fn at(
             .iter()
             .find(|e| e.stop().as_ref() == Some(&stop))?;
         let cavity = match patch {
-            Some(id) => cx.document.patch(id)?.pin_of(&link.id, a)?,
+            Some(id) => cx.pin_of(id, &link.id, a)?,
             None => own,
         };
         Some(point_at(harness, &end.id, cavity))
@@ -120,20 +98,20 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
         };
         if entry.basis == Some("wires") {
             entry.wired = entry.pins.len();
-            entry.stretches = link.way(cx.document, None).into_iter().map(blank).collect();
+            entry.stretches = link.way(|_| true).into_iter().map(blank).collect();
             for stretch in &mut entry.stretches {
                 (stretch.pins, stretch.wired) = (entry.wired, entry.wired);
             }
             continue;
         }
-        let pairs = intent(cx, link).map(|(_, _, m)| m).unwrap_or_default();
+        let pairs = cx.intent(&link.id).map_or(&[][..], |i| &i.mapping);
         if pairs.is_empty() {
-            found.extend(link.way(cx.document, None).into_iter().map(blank));
+            found.extend(link.way(|_| true).into_iter().map(blank));
         }
-        for (a, b) in &pairs {
+        for (a, b) in pairs {
             let mut ends: Option<[String; 2]> = None;
             let mut whole = true;
-            for stretch in link.way(cx.document, Some(a)) {
+            for stretch in cx.way(link, a) {
                 let same = |s: &StretchOut| s.from == stretch.from && s.to == stretch.to;
                 let row = found.iter().position(same).unwrap_or_else(|| {
                     found.push(blank(stretch.clone()));
@@ -168,12 +146,10 @@ pub(super) fn progress(cx: &Context<'_>, wiring: &mut Union, connections: &mut [
 /// Every patch connector, and what is wrong with it.
 pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<PatchOut> {
     let doc = cx.document;
-    let links: HashMap<&str, &Connection> =
-        doc.connections.iter().map(|c| (c.id.as_str(), c)).collect();
     doc.patches
         .iter()
         .map(|patch| {
-            conflicts(cx, &links, patch, findings);
+            conflicts(cx, patch, findings);
             unassigned(cx, patch, findings);
             if patch.kind == PatchKind::FeedThrough && patch.part.is_none() {
                 findings.add(
@@ -236,7 +212,7 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
                         let number = n.to_string();
                         PatchPinOut {
                             on: patch.pins.get(&number).cloned().unwrap_or_default(),
-                            net: signal_indexed(cx, &links, patch, &number),
+                            net: signal(cx, patch, &number),
                             a: wires_a.remove(number.as_str()).unwrap_or_default(),
                             b: wires_b.remove(number.as_str()).unwrap_or_default(),
                             number,
@@ -249,37 +225,24 @@ pub(super) fn patches(cx: &Context<'_>, findings: &mut Findings<'_>) -> Vec<Patc
 }
 
 /// What the units of each link on a patch pin call their own pins.
-fn own_names(
-    cx: &Context<'_>,
-    links: &HashMap<&str, &Connection>,
-    on: &[PatchPin],
-) -> Vec<BTreeSet<String>> {
-    let own = |p| sides(cx, links, p, |pin| pin.own_name().map(str::to_owned));
+fn own_names(cx: &Context<'_>, on: &[PatchPin]) -> Vec<BTreeSet<String>> {
+    let own = |p| sides(cx, p, |pin| pin.own_name().map(str::to_owned));
     let sets = on.iter().map(|p| own(p).into_iter().flatten().collect());
     sets.filter(|s: &BTreeSet<_>| !s.is_empty()).collect()
 }
 
 /// Pins with nets on them that do not meet: no name in common.
-fn conflicts(
-    cx: &Context<'_>,
-    links: &HashMap<&str, &Connection>,
-    patch: &Patch,
-    findings: &mut Findings<'_>,
-) {
+fn conflicts(cx: &Context<'_>, patch: &Patch, findings: &mut Findings<'_>) {
     let mut wrong = Vec::new();
     for (pin, on) in patch.pins.iter().filter(|(_, on)| on.len() > 1) {
         let sets = on.iter().map(|p| {
-            let names = nets(cx, links, p).into_iter().flatten();
+            let names = nets(cx, p).into_iter().flatten();
             names.collect::<BTreeSet<_>>()
         });
         let sets: Vec<_> = sets.filter(|s| !s.is_empty()).collect();
         // Between units, what they call their own pins is all there is to go by.
         let units = sets.is_empty();
-        let sets = if units {
-            own_names(cx, links, on)
-        } else {
-            sets
-        };
+        let sets = if units { own_names(cx, on) } else { sets };
         let meet = |x: &BTreeSet<String>, y: &BTreeSet<String>| {
             !x.is_disjoint(y) || (units && x.iter().any(|n| y.iter().any(|m| same_name(n, m))))
         };
@@ -305,15 +268,16 @@ fn conflicts(
 fn unassigned(cx: &Context<'_>, patch: &Patch, findings: &mut Findings<'_>) {
     let through = |c: &&Connection| c.through.iter().any(|t| t.patch == patch.id);
     for link in cx.document.connections.iter().filter(through) {
-        let pairs = intent(cx, link).map(|(_, _, m)| m).unwrap_or_default();
+        let pairs = cx.intent(&link.id).map_or(&[][..], |i| &i.mapping);
         let lost: Vec<String> = pairs
-            .into_iter()
+            .iter()
             .map(|(a, _)| a)
-            .filter(|a| patch.pin_of(&link.id, a).is_none())
+            .filter(|a| cx.pin_of(&patch.id, &link.id, a).is_none())
             .filter(|a| {
-                let way = link.way(cx.document, Some(a));
+                let way = cx.way(link, a);
                 way.iter().any(|s| cx.document.harness_of(s).is_none())
             })
+            .cloned()
             .collect();
         if !lost.is_empty() {
             findings.add_grouped(

@@ -171,7 +171,7 @@ fn graph(
 ) -> Graph {
     let interfaces = sources::interfaces(document, sources);
     let view = derive_for_trace(document, &interfaces, sources);
-    Graph::new(&Level::from(&view), sources, packages, through, items)
+    Graph::new(&Level::from(view), sources, packages, through, items)
 }
 
 /// Trace from `start`, going on through the series parts in `through` (their [`Series::id`]).

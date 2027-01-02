@@ -153,17 +153,27 @@ fn together<'a>(
     free: &[&'a Listed],
 ) -> Option<Vec<(&'a str, &'a Listed)>> {
     let (_, first) = things.first().filter(|_| things.len() > 1)?;
+    // By where they are along X, as a file can hold thousands of one screw.
+    let x = |l: &Listed| l.anchor.translation_mm[0];
+    let mut along: Vec<(usize, &Listed)> = free.iter().copied().enumerate().collect();
+    along.sort_by(|(_, a), (_, b)| x(a).total_cmp(&x(b)));
     let mut ways = free.iter().filter_map(|start| {
         let by = start.anchor.pose().then(&first.at.pose().inverse());
-        let mut left = free.to_vec();
-        things
-            .iter()
-            .map(|(id, part)| {
-                let there = At::from(by.then(&part.at.pose()));
-                let at = left.iter().position(|l| near(&l.anchor, &there))?;
-                Some((*id, left.swap_remove(at)))
-            })
-            .collect::<Option<Vec<_>>>()
+        let mut way: Vec<(&str, &Listed)> = Vec::with_capacity(things.len());
+        let mut taken: Vec<usize> = Vec::with_capacity(things.len());
+        for (id, part) in things {
+            let there = At::from(by.then(&part.at.pose()));
+            let least = there.translation_mm[0] - 2.0 * SAME_MM;
+            let from = along.partition_point(|(_, l)| x(l) < least);
+            let (n, l) = along[from..]
+                .iter()
+                .take_while(|(_, l)| x(l) <= least + 4.0 * SAME_MM)
+                .filter(|(n, l)| near(&l.anchor, &there) && !taken.contains(n))
+                .min_by_key(|(n, _)| *n)?;
+            taken.push(*n);
+            way.push((id, l));
+        }
+        Some(way)
     });
     let only = ways.next()?;
     ways.next().is_none().then_some(only)

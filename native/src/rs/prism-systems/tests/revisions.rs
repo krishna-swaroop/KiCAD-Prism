@@ -123,12 +123,14 @@ fn the_request_carries_revisions_and_nesting() {
                        "source": {"systemId": "sys_top", "revision": 1}}]).to_string(),
         "nesting": {"system": "sys_top"}}}))
     .unwrap();
+    let refused = json!(refused);
     assert_eq!(refused["result"]["kind"], "refused");
     assert_eq!(refused["result"]["refusal"]["reason"], "cycle");
     let made = request::run(json!({"schema": request::REQUEST_SCHEMA, "operation": {
         "kind": "revision", "document": text, "systemId": "sys_top",
         "sources": {"revisions": {"sys_in@1": {"exports": [], "contains": ["sys_deep"]}}}}}))
     .unwrap();
+    let made = json!(made);
     let result = &made["result"];
     assert_eq!(result["kind"], "revision");
     assert_eq!(result["contains"], json!(["sys_deep", "sys_in"]));
@@ -167,7 +169,7 @@ fn linked(ports: [&[(&str, &str, Option<u32>)]; 2]) -> Value {
             "sys_q@1": {"exports": [port("X1", "c", &[("1", "S1", Some(0))]),
                                     port("X2", "d", &[("1", "S2", Some(1))])]}}}}}))
     .unwrap();
-    answer["result"]["view"].clone()
+    json!(answer)["result"]["view"].clone()
 }
 
 fn row_nets(view: &Value) -> [&Value; 2] {

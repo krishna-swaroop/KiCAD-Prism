@@ -23,8 +23,9 @@ mod subports;
 pub mod suggestions;
 
 use crate::connector::{Connector, Datum, Owner, Pin};
-use crate::document::{Document, Source};
+use crate::document::{Connection, Document, Source};
 use crate::out::{ConnectorOut, OccurrenceOut, PartRef, PinNets, Severity, View};
+use crate::patch::Stretch;
 use crate::sources::{Catalog, Interface, Interfaces, Part, Sources, Status};
 use crate::text::{connected, prefix, py_str, spelt, token};
 use findings::Findings;
@@ -33,19 +34,76 @@ pub use harness::{
     BomItem, BomLine, BomUse, BundleOut, CableOut, Continuity, EndOut, EndPin, HarnessOut,
     NetCheck, NodeOut, PartCheck, ProposedWire, SystemBomLine, TestPoint, WireOut,
 };
+use mates::Intent;
 pub(crate) use place::turned;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 /// What every section of the derivation reads.
 pub(crate) struct Context<'a> {
     pub document: &'a Document,
     pub interfaces: &'a Interfaces,
     pub catalog: &'a Catalog,
+    /// Link id → what it is meant to join, where both its connectors are there.
+    intents: HashMap<&'a str, Intent<'a>>,
+    /// Patch connector, link and its pin → the patch connector's pin that carries it.
+    carried: HashMap<[&'a str; 3], &'a str>,
 }
 
 impl<'a> Context<'a> {
+    pub(crate) fn new(
+        document: &'a Document,
+        interfaces: &'a Interfaces,
+        catalog: &'a Catalog,
+    ) -> Self {
+        let mut cx = Self::of_mates(document, interfaces, catalog);
+        for patch in &document.patches {
+            for (number, on) in &patch.pins {
+                for p in on {
+                    let pin = [patch.id.as_str(), p.link.as_str(), p.pin.as_str()];
+                    cx.carried.entry(pin).or_insert(number.as_str());
+                }
+            }
+        }
+        let links = document.connections.iter().filter(|c| c.kind == "link");
+        cx.intents = links
+            .filter_map(|link| Some((link.id.as_str(), Intent::of(&cx, link)?)))
+            .collect();
+        cx
+    }
+
+    /// For work on mates alone: it knows nothing of what links are meant to join.
+    pub(crate) fn of_mates(
+        document: &'a Document,
+        interfaces: &'a Interfaces,
+        catalog: &'a Catalog,
+    ) -> Self {
+        Self {
+            document,
+            interfaces,
+            catalog,
+            intents: HashMap::new(),
+            carried: HashMap::new(),
+        }
+    }
+
+    /// What a link is meant to join; None when a connector of it is not there.
+    pub(crate) fn intent(&self, link: &str) -> Option<&Intent<'a>> {
+        self.intents.get(link)
+    }
+
+    /// The pin of `patch` that carries `pin` of `link`.
+    pub(crate) fn pin_of(&self, patch: &str, link: &str, pin: &str) -> Option<&'a str> {
+        self.carried.get(&[patch, link, pin]).copied()
+    }
+
+    /// The stretches a pin of the link takes: through each patch connector it has a pin on.
+    pub(crate) fn way(&self, link: &Connection, pin: &str) -> Vec<Stretch> {
+        link.way(|t| self.pin_of(&t.patch, &link.id, pin).is_some())
+    }
+
     pub(crate) fn interface(&self, occ: &str) -> Option<&'a Interface> {
-        self.interfaces.get(occ)
+        self.interfaces.get(occ).map(Arc::as_ref)
     }
 
     pub(crate) fn ready(&self, occ: &str) -> bool {
@@ -138,11 +196,7 @@ pub fn derive(
     sources: &Sources,
     changes: &BTreeMap<String, Source>,
 ) -> View {
-    let cx = Context {
-        document,
-        interfaces,
-        catalog: &sources.catalog,
-    };
+    let cx = Context::new(document, interfaces, &sources.catalog);
     let mut findings = Findings::new(&document.accepted_findings);
     let occurrences = document
         .occurrences
@@ -171,6 +225,7 @@ pub fn derive(
     let solids = place::solids(&cx, &places);
     let unplaced = places.iter().filter(|p| p.source == "unplaced");
     let unplaced = unplaced.map(|p| p.id.as_str()).collect();
+    let mut packings = harness::Packings::default();
     for harness in &mut harnesses {
         for end in &mut harness.ends {
             end.at = seats.end(&end.item).map(|seat| seat.of(&end.pins));
@@ -182,7 +237,7 @@ pub fn derive(
                 at.housing = None;
             }
         }
-        harness::run(harness, &solids);
+        harness::run(harness, &solids, &mut packings);
         harness::check_runs(harness, &solids, &unplaced, &mut findings);
     }
     let exports = exports::exports(&cx, union, &seats, &mut findings);
@@ -219,11 +274,7 @@ pub(crate) fn derive_for_trace(
     interfaces: &Interfaces,
     sources: &Sources,
 ) -> View {
-    let cx = Context {
-        document,
-        interfaces,
-        catalog: &sources.catalog,
-    };
+    let cx = Context::new(document, interfaces, &sources.catalog);
     let empty_changes = BTreeMap::new();
     let mut findings = Findings::new(&document.accepted_findings);
     let occurrences = document
@@ -460,11 +511,15 @@ fn occurrence(
         }
         Status::Ready => {}
     }
-    for error in &source.device_errors {
+    for (n, error) in source.device_errors.iter().enumerate() {
         findings.add(
             "device.not-ready",
             Severity::Error,
-            id,
+            &if n == 0 {
+                id.to_owned()
+            } else {
+                format!("{id}:{}", n + 1)
+            },
             format!("{}: {}", occ.name, error.message),
             [id],
         );

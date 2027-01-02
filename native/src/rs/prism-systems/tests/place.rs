@@ -515,6 +515,51 @@ fn a_package_port_is_where_its_revision_left_it() {
 }
 
 #[test]
+fn the_housing_on_a_package_port_turns_with_the_board_inside() {
+    let key = |turn: [f64; 4]| {
+        let (inner, mut inner_sources) = system(&[("a", board([10.0, 20.0], "top", false))], &[]);
+        let part = json!({ "componentId": "k", "mpn": "M", "datum": { "origin": [0, 0, 5], "normal": [0, 0, 1], "key": [0, 1, 0] } });
+        let catalog = json!({ "parts": { "m": part } });
+        inner_sources.catalog = serde_json::from_value(catalog).expect("a catalog");
+        let inner = apply(
+            &inner,
+            &json!([
+                { "op": "set-poses", "items": { "a": { "translationMm": [0.0, 0.0, 0.0], "rotation": turn } } },
+                { "op": "export", "id": "x1", "name": "P1", "end": { "occ": "a", "conn": "J1" } },
+            ]),
+        )
+        .expect("a port");
+        let frozen = json!(prism_systems::view(&inner, &inner_sources))["exports"].clone();
+        let sources = json!({ "revisions": { "sys_in@1": { "exports": frozen, "contains": [] } } });
+        let sources: Sources = serde_json::from_value(sources).expect("sources");
+        let doc = apply(
+            &system(&[], &[]).0,
+            &json!([
+                { "op": "add-occurrence", "id": "p", "kind": "package", "name": "Box", "source": { "systemId": "sys_in", "revision": 1 } },
+                { "op": "add-occurrence", "id": "q", "kind": "package", "name": "Box 2", "source": { "systemId": "sys_in", "revision": 1 } },
+                { "op": "set-poses", "items": { "p": { "translationMm": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] } } },
+            ]),
+        )
+        .expect("two boxes");
+        let link = json!({ "a": { "occ": "p", "conn": "P1" }, "b": { "occ": "q", "conn": "P1" } });
+        let found: [f64; 3] =
+            serde_json::from_value(seats(&doc, &sources, &link)[0]["housing"]["key"].clone())
+                .expect("a key");
+        found.map(f64::abs)
+    };
+    let (flat, turned) = (
+        key([0.0, 0.0, 0.0, 1.0]),
+        key([
+            0.0,
+            0.0,
+            std::f64::consts::FRAC_1_SQRT_2,
+            std::f64::consts::FRAC_1_SQRT_2,
+        ]),
+    );
+    near(&json!(turned), &[flat[1], flat[0], 0.0]);
+}
+
+#[test]
 fn a_bundle_runs_as_it_was_shaped_and_goes_where_its_connectors_go() {
     let (doc, sources) = system(
         &[
@@ -789,4 +834,38 @@ fn a_bundle_turns_before_what_its_connector_faces() {
     assert!(held < 21.2 && held < free, "{held} {free}");
     // No room for the connector itself.
     assert_eq!(run(8.0).0, 1);
+}
+
+#[test]
+fn a_cable_is_as_thick_in_a_cross_section_as_its_part_says() {
+    let (doc, _) = system(
+        &[
+            ("a", board([10.0, 20.0], "top", false)),
+            ("b", board([50.0, 30.0], "top", false)),
+        ],
+        &[],
+    );
+    let sources = json!({
+        "boards": { "a@abcdef1": board([10.0, 20.0], "top", false), "b@abcdef1": board([50.0, 30.0], "top", false) },
+        "catalog": { "parts": { "cable": { "componentId": "k", "mpn": "CABLE", "harness": { "role": "cable", "odMm": 7.5 } } } },
+    });
+    let sources: Sources = serde_json::from_value(sources).expect("sources");
+    let pose = json!({ "translationMm": [200.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0] });
+    let wire = |n: &str| json!({ "a": { "at": "c1", "cavity": n }, "b": { "at": "c2", "cavity": n }, "cable": "cb1", "core": n });
+    let doc = apply(
+        &doc,
+        &json!([
+            { "op": "set-poses", "items": { "b": pose } },
+            { "op": "connect", "id": "l1", "kind": "link", "a": { "occ": "a", "conn": "J1" }, "b": { "occ": "b", "conn": "J1" } },
+            { "op": "add-harness", "id": "h1", "name": "Main", "links": ["l1"] },
+            { "op": "add-harness-items", "harness": "h1", "list": "cables", "items": [{ "kind": "cable", "part": "CABLE" }] },
+            { "op": "add-harness-items", "harness": "h1", "list": "wires", "items": [wire("1"), wire("2")] },
+            { "op": "add-harness-items", "harness": "h1", "list": "bundles", "items": [{ "a": "c1", "b": "c2" }] },
+        ]),
+    )
+    .expect("a cable");
+    let view = json!(prism_systems::view(&doc, &sources));
+    let section = &view["harnesses"][0]["bundles"][0]["run"]["section"];
+    assert_eq!(section.as_array().map(Vec::len), Some(1), "{section}");
+    assert_eq!(section[0]["d"], 7.5);
 }

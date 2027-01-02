@@ -9,15 +9,18 @@
 use crate::connector::{Connector, Datum};
 use crate::derive::{change_fields, derive};
 use crate::document::{Document, Source};
-use crate::out::Seat;
-use crate::sources::{self, Sources, Status};
+use crate::out::{Seat, View};
+use crate::sources::{self, Interfaces, Sources, Status};
 use crate::view::{Delta, delta};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// Pads or datum origins closer than this are not a move, mm.
 pub const MOVE_TOLERANCE_MM: f64 = 0.01;
+/// How many changes are derived at once; the other requests need cores too.
+const MOST_THREADS: usize = 4;
 
 /// A pin whose name or net changed.
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -344,38 +347,70 @@ fn touched_wires(document: &Document, occ: &str, diff: &InterfaceDiff) -> Vec<St
     found
 }
 
-/// Every available change of `document`, or only `occurrence`'s.
+/// Every available change of `document`, or only `occurrence`'s, in the order of their ids.
 pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) -> Vec<Change> {
     let interfaces = sources::interfaces(document, sources);
     let candidates = sources::candidates(document, sources);
-    let mpns = sources::connector_mpns(sources);
-    let before = derive(document, &interfaces, sources, &candidates);
-    let mut items = Vec::new();
-    for (occ_id, candidate) in &candidates {
-        if occurrence.is_some_and(|o| o != occ_id) {
-            continue;
-        }
-        let Some(occ) = document.occurrence(occ_id) else {
-            continue;
-        };
+    let system = Reviewed {
+        document,
+        sources,
+        before: derive(document, &interfaces, sources, &candidates),
+        mpns: sources::connector_mpns(sources),
+        interfaces,
+        candidates: &candidates,
+    };
+    let wanted: Vec<(&String, &Source)> = candidates
+        .iter()
+        .filter(|(id, _)| occurrence.is_none_or(|o| o == *id))
+        .collect();
+    // Each derives the whole system again, so a few at a time.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MOST_THREADS));
+    let share = wanted.len().div_ceil(threads).max(1);
+    std::thread::scope(|scope| {
+        let shares = wanted.chunks(share).map(|own| {
+            let system = &system;
+            scope.spawn(move || -> Vec<Change> {
+                own.iter()
+                    .filter_map(|(id, to)| system.change(id, to))
+                    .collect()
+            })
+        });
+        let shares: Vec<_> = shares.collect();
+        let done = shares.into_iter().map(|t| t.join());
+        done.flat_map(|found| found.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .collect()
+    })
+}
+
+/// A system whose changes are reviewed.
+struct Reviewed<'a> {
+    document: &'a Document,
+    sources: &'a Sources,
+    interfaces: Interfaces,
+    mpns: Vec<String>,
+    candidates: &'a BTreeMap<String, Source>,
+    before: View,
+}
+
+impl Reviewed<'_> {
+    /// What moving `occ_id` to `candidate` would change.
+    fn change(&self, occ_id: &str, candidate: &Source) -> Option<Change> {
+        let document = self.document;
+        let occ = document.occurrence(occ_id)?;
         let candidate_doc = moved(document, occ_id, candidate);
-        let mut after_interfaces = interfaces.clone();
-        if let Some(moved_occ) = candidate_doc.occurrence(occ_id) {
-            let updated = sources::interface_for(&candidate_doc, moved_occ, sources, &mpns);
-            after_interfaces.insert(occ_id.clone(), updated);
+        let mut after_interfaces = self.interfaces.clone();
+        if let Some(occ) = candidate_doc.occurrence(occ_id) {
+            let updated = sources::interface_for(&candidate_doc, occ, self.sources, &self.mpns);
+            after_interfaces.insert(occ_id.to_owned(), Arc::new(updated));
         }
-        let mut after_candidates = candidates.clone();
-        after_candidates.remove(occ_id);
-        let after = derive(
-            &candidate_doc,
-            &after_interfaces,
-            sources,
-            &after_candidates,
-        );
-        let source = after_interfaces.get(occ_id.as_str());
+        let mut others = self.candidates.clone();
+        others.remove(occ_id);
+        let after = derive(&candidate_doc, &after_interfaces, self.sources, &others);
+        let source = after_interfaces.get(occ_id);
         let empty = Vec::new();
-        let old = interfaces
-            .get(occ_id.as_str())
+        let old = self
+            .interfaces
+            .get(occ_id)
             .map_or(&empty, |i| &i.connectors);
         let diff = interface_diff(old, source.map_or(&empty, |i| &i.connectors));
         let touched: BTreeSet<&str> = diff
@@ -385,7 +420,7 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             .chain(diff.connectors_changed.iter().map(|c| c.name.as_str()))
             .collect();
         let on =
-            |end: &crate::document::End| end.occ == *occ_id && touched.contains(end.conn.as_str());
+            |end: &crate::document::End| end.occ == occ_id && touched.contains(end.conn.as_str());
         let connections: BTreeSet<String> = document
             .connections
             .iter()
@@ -412,8 +447,8 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
                 Value::from(candidate.revision),
             ),
         };
-        items.push(Change {
-            occurrence: occ_id.clone(),
+        Some(Change {
+            occurrence: occ_id.to_owned(),
             name: occ.name.clone(),
             kind: occ.kind.as_str(),
             from: BTreeMap::from([(field, pinned)]),
@@ -424,13 +459,12 @@ pub fn review(document: &Document, sources: &Sources, occurrence: Option<&str>) 
             connections: connections.into_iter().collect(),
             exports: exports.into_iter().collect(),
             wires,
-            delta: delta(&before, &after, status.as_str()),
+            delta: delta(&self.before, &after, status.as_str()),
             accept: Accept {
                 op: "accept-change",
-                id: occ_id.clone(),
+                id: occ_id.to_owned(),
                 to,
             },
-        });
+        })
     }
-    items
 }

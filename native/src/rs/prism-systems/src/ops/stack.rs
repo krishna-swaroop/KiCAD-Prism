@@ -3,7 +3,7 @@
 
 use super::{Batch, Op, Step, position, reject};
 use crate::derive::{Context, stack};
-use crate::document::{Connection, Faces};
+use crate::document::Faces;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -39,19 +39,8 @@ pub(super) fn gap(value: Option<&Value>) -> Step<Option<f64>> {
 /// What cannot be read here, or is still a guess, is left for the view to work out.
 pub(super) fn settle(b: &mut Batch<'_>) {
     let Some(sources) = b.sources else { return };
-    let interfaces = crate::sources::interfaces(&b.doc, sources);
-    let cx = Context {
-        document: &b.doc,
-        interfaces: &interfaces,
-        catalog: &sources.catalog,
-    };
-    let open = |c: &Connection| {
-        c.kind == "mate" && c.faces.is_none() && cx.stacks(&c.a) && cx.stacks(&c.b)
-    };
-    if !b.doc.connections.iter().any(open) {
-        return;
-    }
-    let found = stack::settled(&cx);
+    let interfaces = b.interfaces(sources).clone();
+    let found = stack::settled(&Context::of_mates(&b.doc, &interfaces, &sources.catalog));
     for mate in &mut b.doc.connections {
         mate.faces = mate.faces.or_else(|| found.get(&mate.id).copied());
     }

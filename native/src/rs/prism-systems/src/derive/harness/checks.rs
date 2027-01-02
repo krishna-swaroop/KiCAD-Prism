@@ -2,10 +2,10 @@
 
 use super::clear::{Solid, through};
 use super::out::{EndOut, HarnessOut, ProposedWire, RunSource, WireOut};
-use super::parts::{combined, on_cavity};
+use super::parts::{combined, on_cavity, seals};
 use super::ratings;
 use super::size::{Size, takes};
-use super::{Findings, Shared, Work, bought, intent, is_reserved, name_pairs, point_at};
+use super::{Findings, Shared, Work, bought, is_reserved, name_pairs, point_at};
 use crate::connector::{Pin, takes_cavity};
 use crate::derive::nets::Union;
 use crate::derive::patches::place_name;
@@ -121,16 +121,14 @@ pub(super) fn links(
         else {
             continue;
         };
-        let Some((ca, cb, mapping)) = intent(work.cx, link) else {
+        let Some(intent) = work.cx.intent(&link.id) else {
             continue;
         };
+        let (ca, cb, mapping) = (&intent.a, &intent.b, &intent.mapping);
         // The cavity a link pin has at each end of the stretch.
         let on = |patch: &Option<String>, pin: &str, own: &str| match patch {
             None => Some(own.to_owned()),
-            Some(id) => {
-                let patch = work.cx.document.patch(id)?;
-                patch.pin_of(&link.id, pin).map(str::to_owned)
-            }
+            Some(id) => work.cx.pin_of(id, &link.id, pin).map(str::to_owned),
         };
         let carries = |p: &str, q: &str| carried(ca.pin(p), cb.pin(q));
         // `x` and `y` are cavities here; `signal` is what they carry.
@@ -156,14 +154,14 @@ pub(super) fn links(
             taken.insert(ky);
         };
         let mut open: Vec<String> = Vec::new();
-        for (p, q) in &mapping {
+        for (p, q) in mapping {
             if ca.pin(p).is_none()
                 || cb.pin(q).is_none()
                 || [ca.pin(p), cb.pin(q)]
                     .into_iter()
                     .flatten()
                     .any(is_reserved)
-                || !link.way(work.cx.document, Some(p)).contains(stretch)
+                || !work.cx.way(link, p).contains(stretch)
             {
                 continue;
             }
@@ -180,7 +178,7 @@ pub(super) fn links(
         }
         // What the link's author mapped is what they want; only an unmapped link is guessed at.
         if mapping.is_empty() && stretch.from.is_none() && stretch.to.is_none() {
-            for (x, y) in name_pairs(&ca, &cb) {
+            for (x, y) in name_pairs(ca, cb) {
                 offer(&x, &y, "name", carries(&x, &y));
             }
             for pin in ca.pins.iter().filter(|p| takes_cavity(&p.number)) {
@@ -211,8 +209,9 @@ fn carried(p: Option<&Pin>, q: Option<&Pin>) -> Option<String> {
 /// Says which joined pins of `stretch` have no wire here.
 fn unwired(h: &Harness, stretch: &Stretch, open: &[String], findings: &mut Findings<'_>) {
     let mut subject = format!("{}/{}", h.id, stretch.link);
-    for stop in [&stretch.from, &stretch.to].into_iter().flatten() {
-        subject = format!("{subject}/{stop}");
+    if stretch.from.is_some() || stretch.to.is_some() {
+        let [from, to] = [&stretch.from, &stretch.to].map(|s| s.as_deref().unwrap_or(""));
+        subject = format!("{subject}/{from}>{to}");
     }
     findings.add_grouped(
         ("harness.link-unwired", Severity::Warning),
@@ -368,7 +367,7 @@ fn cavities(work: &Work<'_>, end: &HarnessEnd, findings: &mut Findings<'_>) {
             let Some(cavity) = at.cavity.as_deref().filter(|_| at.at == end.id) else {
                 continue;
             };
-            let subject = format!("{}/{}:{}", h.id, wire.id, token(cavity));
+            let subject = format!("{}/{}/{}:{}", h.id, end.id, wire.id, token(cavity));
             let items = [
                 h.id.clone(),
                 format!("{}/{}", h.id, wire.id),
@@ -617,8 +616,11 @@ fn unsealed(work: &Work<'_>, end: &EndOut, findings: &mut Findings<'_>) {
     let unsealed: Vec<String> = end
         .pins
         .iter()
-        .filter(|p| !p.wires.is_empty() && p.seal.is_none() && !item.seals.is_empty())
-        .filter(|p| item.finish_at(&p.number).is_none())
+        .filter(|p| !p.wires.is_empty() && item.finish_at(&p.number).is_none())
+        .filter(|p| match &p.seal {
+            Some(own) => seals(work, own, &on_cavity(work, &item.id, &p.number)) == Some(false),
+            None => !item.seals.is_empty(),
+        })
         .map(|p| p.number.clone())
         .collect();
     if !unsealed.is_empty() {
@@ -663,15 +665,16 @@ fn crossed(work: &Work<'_>, findings: &mut Findings<'_>) {
                 let Some(link) = doc.connections.iter().find(|c| c.id == p.link) else {
                     return true;
                 };
-                let Some((ca, cb, mapping)) = intent(work.cx, link) else {
+                let Some(intent) = work.cx.intent(&link.id) else {
                     return true;
                 };
-                let far = mapping.iter().find(|(x, _)| *x == p.pin).map(|(_, y)| y);
-                let sides = [(&link.a, &ca, Some(&p.pin)), (&link.b, &cb, far)];
+                let far = intent.far(&p.pin);
+                let near = Some(p.pin.as_str());
+                let sides = [(&link.a, &intent.a, near), (&link.b, &intent.b, far)];
                 sides.into_iter().any(|(end, c, n)| {
                     here(end)
                         && n.is_some_and(|n| {
-                            *n == pin.number
+                            n == pin.number
                                 || own.is_some() && c.pin(n).and_then(|q| q.net.as_deref()) == own
                         })
                 })
@@ -811,8 +814,10 @@ fn names(work: &Work<'_>, findings: &mut Findings<'_>) {
         .iter()
         .filter(|c| h.links.iter().any(|s| s.link == c.id))
     {
-        for (x, y) in intent(work.cx, link).map(|(_, _, m)| m).unwrap_or_default() {
-            let end = |e: &crate::document::End, pin: String| (e.occ.clone(), e.conn.clone(), pin);
+        for (x, y) in work.cx.intent(&link.id).map_or(&[][..], |i| &i.mapping) {
+            let end = |e: &crate::document::End, pin: &str| {
+                (e.occ.clone(), e.conn.clone(), pin.to_owned())
+            };
             let mut key = [end(&link.a, x), end(&link.b, y)];
             key.sort();
             meant.insert(key);
