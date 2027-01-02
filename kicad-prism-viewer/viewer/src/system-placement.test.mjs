@@ -54,7 +54,9 @@ test("why an occurrence is a stand-in", () => {
   assert.equal(standInKind({ ...board, restricted: true, assetId: null }, null, undefined), "restricted");
   assert.equal(standInKind(board, ready, "loaded"), null);
   assert.equal(standInKind(board, ready, "loading"), "loading");
+  assert.equal(standInKind(board, ready, "evicted"), "loading");
   assert.equal(standInKind(board, ready, "failed"), "failed");
+  assert.equal(boardTransition({ bundleUrl: ready.bundleUrl, loadState: "evicted" }, ready), "keep");
   assert.equal(standInKind(board, { ...ready, bundleToBoard: null }, "waiting"), "loading", "an analytic bundle: the board gives the frame");
   assert.equal(standInKind(board, { ...ready, bundleUrl: null }, "waiting"), "building", "no bundle yet");
   assert.equal(standInKind(board, { ...ready, status: "building" }, "waiting"), "building");

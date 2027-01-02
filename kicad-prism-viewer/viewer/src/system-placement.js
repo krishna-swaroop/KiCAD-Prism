@@ -92,6 +92,7 @@ export function standInKind(occurrence, asset, state) {
   if (!occurrence.assetId || !asset) return "missing";
   if (state === "loaded") return null;
   if (state === "failed") return "failed";
+  if (state === "evicted") return "loading";
   // An analytic asset sends no `bundleToBoard`: the board gives it once loaded.
   if (asset.status === "ready") return asset.bundleUrl ? "loading" : "building";
   return STAND_INS[asset.status] ? asset.status : "unknown";

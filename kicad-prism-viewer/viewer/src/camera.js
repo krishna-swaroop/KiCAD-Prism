@@ -59,6 +59,15 @@ export class CameraController {
   }
 
   update(dt) {
+    if (
+      this.azimuth === this.targetAzimuth
+      && this.polar === this.targetPolar
+      && this.distance === this.targetDistance
+      && this.orthoScale === this.targetOrthoScale
+      && this.focus[0] === this.targetFocus[0]
+      && this.focus[1] === this.targetFocus[1]
+      && this.focus[2] === this.targetFocus[2]
+    ) return;
     const amount = 1 - Math.exp(-dt * 14);
     // Ease the focus relative to where the orbit's pivot holds it, or the pivot drifts while the angles ease.
     const from = sub(this.focus, this.heldFocus(this.basis()));

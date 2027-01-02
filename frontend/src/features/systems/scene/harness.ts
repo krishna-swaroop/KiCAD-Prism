@@ -1,7 +1,7 @@
 /** Harnesses in 3D: each bundle as its wires, twists and cables, in its cross section, and what covers them. */
 import type { Cable, Fitting, HarnessCad, Housing, NodeKind, Point3, Pose, SceneHarness, SceneItem, SystemScene, ViewBundle, ViewHarness } from "../api";
 import { WIRE_COLOURS } from "../harness/model";
-import { pointAt } from "./scene";
+import { carried, pointAt } from "./scene";
 
 type Rgba = [number, number, number, number];
 
@@ -222,12 +222,129 @@ export function harnessSegments(h: Drawn) {
   });
 }
 
+function samePoint3(a: Point3 | null | undefined, b: Point3 | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+function sameFittings(a: readonly Fitting[] | null | undefined, b: readonly Fitting[] | null | undefined): boolean {
+  if (a === b) return true;
+  const la = a?.length ?? 0;
+  const lb = b?.length ?? 0;
+  if (la !== lb) return false;
+  for (let i = 0; i < la; i += 1) {
+    if (a![i].kind !== b![i].kind || a![i].lengthMm !== b![i].lengthMm) return false;
+  }
+  return true;
+}
+
+function sameRun(a: ViewBundle["run"], b: ViewBundle["run"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.diameterMm !== b.diameterMm || a.source !== b.source) return false;
+  if (a.points.length !== b.points.length || a.section.length !== b.section.length) return false;
+  for (let i = 0; i < a.points.length; i += 1) if (!samePoint3(a.points[i], b.points[i])) return false;
+  for (let i = 0; i < a.section.length; i += 1) {
+    const sa = a.section[i];
+    const sb = b.section[i];
+    if (sa.id !== sb.id || sa.x !== sb.x || sa.y !== sb.y || sa.d !== sb.d) return false;
+  }
+  return true;
+}
+
+function samePins(a: Record<string, Point3> | undefined, b: Record<string, Point3> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let countA = 0;
+  for (const k in a) {
+    countA += 1;
+    if (!samePoint3(a[k], b[k])) return false;
+  }
+  let countB = 0;
+  for (const _ in b) countB += 1;
+  return countA === countB;
+}
+
+function sameViewHarness3d(a: ViewHarness, b: ViewHarness): boolean {
+  if (a === b) return true;
+  if (a.id !== b.id || a.bundles.length !== b.bundles.length || a.wires.length !== b.wires.length
+    || a.cables.length !== b.cables.length || a.nodes.length !== b.nodes.length || a.ends.length !== b.ends.length) return false;
+  for (let i = 0; i < a.bundles.length; i += 1) {
+    const ba = a.bundles[i];
+    const bb = b.bundles[i];
+    if (ba.id !== bb.id || ba.a !== bb.a || ba.b !== bb.b || ba.lengthMm !== bb.lengthMm
+      || !sameFittings(ba.coverings, bb.coverings) || !sameRun(ba.run, bb.run)) return false;
+  }
+  for (let i = 0; i < a.cables.length; i += 1) {
+    const ca = a.cables[i];
+    const cb = b.cables[i];
+    if (ca.id !== cb.id || ca.kind !== cb.kind || ca.shielded !== cb.shielded) return false;
+  }
+  for (let i = 0; i < a.nodes.length; i += 1) {
+    const na = a.nodes[i];
+    const nb = b.nodes[i];
+    if (na.id !== nb.id || na.kind !== nb.kind || !sameFittings(na.coverings, nb.coverings)) return false;
+  }
+  for (let i = 0; i < a.wires.length; i += 1) {
+    const wa = a.wires[i];
+    const wb = b.wires[i];
+    if (wa.id !== wb.id || wa.color !== wb.color || wa.cable !== wb.cable || wa.core !== wb.core || wa.twist !== wb.twist
+      || wa.a.at !== wb.a.at || wa.a.cavity !== wb.a.cavity || wa.b.at !== wb.b.at || wa.b.cavity !== wb.b.cavity) return false;
+  }
+  for (let i = 0; i < a.ends.length; i += 1) {
+    const ea = a.ends[i];
+    const eb = b.ends[i];
+    if (ea.id !== eb.id || ea.occ !== eb.occ || ea.patch !== eb.patch) return false;
+    const aa = ea.at;
+    const ab = eb.at;
+    if (aa === ab) continue;
+    if (!aa || !ab || !samePoint3(aa.normal, ab.normal)) return false;
+    const ha = aa.housing;
+    const hb = ab.housing;
+    if (ha !== hb) {
+      if (!ha || !hb || !samePoint3(ha.atMm, hb.atMm) || !samePoint3(ha.key, hb.key) || !samePoint3(ha.sizeMm, hb.sizeMm)) return false;
+    }
+    if (!samePins(aa.pins, ab.pins)) return false;
+  }
+  return true;
+}
+
+function sameCadShape(a: HarnessCad | undefined, b: HarnessCad | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ba = a.shape?.bundles;
+  const bb = b.shape?.bundles;
+  if (ba === bb) return true;
+  if (!ba || !bb || ba.length !== bb.length) return false;
+  for (let i = 0; i < ba.length; i += 1) {
+    if (ba[i].id !== bb[i].id || ba[i].kept !== bb[i].kept) return false;
+    const pa = ba[i].path;
+    const pb = bb[i].path;
+    if (pa === pb) continue;
+    if (!pa || !pb || pa.length !== pb.length) return false;
+    for (let k = 0; k < pa.length; k += 1) if (!samePoint3(pa[k], pb[k])) return false;
+  }
+  return true;
+}
+
+// Single-generation caches: stale whenever a harness's 3D inputs, CAD shaping, or package world pose change.
+let prevOwn = new Map<string, { source: ViewHarness; cad: HarnessCad | undefined; drawn: Drawn }>();
+let prevPackaged = new Map<string, { sig: string; drawn: Drawn }>();
+
 /** The system's own harnesses. `cad` has those being shaped now, whose paths go before what is saved. */
 export function ownHarnesses(harnesses: readonly ViewHarness[], cad: ReadonlyMap<string, HarnessCad> = new Map()): Drawn[] {
-  return harnesses.map((h) => {
-    const live = new Map(cad.get(h.id)?.shape?.bundles.flatMap((b) => (b.id && b.kept && b.path ? [[b.id, b.path] as const] : [])));
+  const nextCache = new Map<string, { source: ViewHarness; cad: HarnessCad | undefined; drawn: Drawn }>();
+  const out = harnesses.map((h) => {
+    const cadH = cad.get(h.id);
+    const cached = prevOwn.get(h.id);
+    if (cached && sameViewHarness3d(cached.source, h) && sameCadShape(cached.cad, cadH)) {
+      nextCache.set(h.id, cached);
+      return cached.drawn;
+    }
+    const live = new Map(cadH?.shape?.bundles.flatMap((b) => (b.id && b.kept && b.path ? [[b.id, b.path] as const] : [])));
     const endsById = new Map(h.ends.map((e) => [e.id, e]));
-    return {
+    const drawn: Drawn = {
       key: h.id, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: [w.a.at, w.b.at] })), nodes: h.nodes, inside: null,
       housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, { ...e.at.housing, normal: e.at.normal }] as const] : []))),
       bundles: h.bundles.map((b) => (b.run && live.has(b.id) ? { ...b, run: { ...b.run, points: live.get(b.id)!, source: "cad" as const } } : b)),
@@ -237,27 +354,62 @@ export function ownHarnesses(harnesses: readonly ViewHarness[], cad: ReadonlyMap
         return at ? [[`${end.at} ${w.id}`, at] as const] : [];
       }))),
     };
+    nextCache.set(h.id, { source: h, cad: cadH, drawn });
+    return drawn;
   });
+  prevOwn = nextCache;
+  return out;
 }
+
+const IDENTITY_POSE: Pose = { translationMm: [0, 0, 0], rotation: [0, 0, 0, 1] };
 
 /** The harnesses inside packages, each package where `homes` has it. */
 export function packagedHarnesses({ items, harnesses }: Pick<SystemScene, "items" | "harnesses">, homes: ReadonlyMap<string, Pose>): Drawn[] {
+  if (!harnesses.length) {
+    prevPackaged = new Map();
+    return [];
+  }
   const at = new Map<string, SceneItem>(items.map((i) => [i.path, i]));
-  const place = (path: string, p: Point3): Point3 => {
+  // Compose each package's parent chain once instead of walking parents per point.
+  const worldPoses = new Map<string, Pose>();
+  const worldPoseOf = (path: string, seen = new Set<string>()): Pose => {
+    const cached = worldPoses.get(path);
+    if (cached) return cached;
     const item = at.get(path);
-    const out = item ? pointAt(homes.get(path) ?? item, p) : p;
-    return item?.parent ? place(item.parent, out) : out;
+    if (!item) return IDENTITY_POSE;
+    const local: Pose = homes.get(path) ?? { translationMm: item.translationMm, rotation: item.rotation };
+    const pose = item.parent && !seen.has(item.parent)
+      ? carried(local, IDENTITY_POSE, worldPoseOf(item.parent, new Set(seen).add(path)))
+      : local;
+    worldPoses.set(path, pose);
+    return pose;
   };
-  const turned = (path: string, way: Point3): Point3 => {
-    const [a, b] = [place(path, [0, 0, 0]), place(path, way)];
-    return b.map((v, k) => v - a[k]) as Point3;
-  };
-  return harnesses.map((h: SceneHarness) => ({
-    key: `${h.at}/${h.id}`, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: w.ends.map((e) => e.at) })), nodes: h.nodes, holders: new Map(), inside: h.at.split("/")[0],
-    bundles: h.bundles.map((b) => ({ ...b, run: b.run && { ...b.run, points: b.run.points.map((p) => place(h.at, p)) } })),
-    housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, {
-      ...e.at.housing, atMm: place(h.at, e.at.housing.atMm), key: turned(h.at, e.at.housing.key), normal: turned(h.at, e.at.normal),
-    }] as const] : []))),
-    contacts: new Map(h.wires.flatMap((w) => w.ends.flatMap((end) => (end.pointMm ? [[`${end.at} ${w.id}`, place(h.at, end.pointMm)] as const] : [])))),
-  }));
+  const nextCache = new Map<string, { sig: string; drawn: Drawn }>();
+  const out = harnesses.map((h: SceneHarness) => {
+    const key = `${h.at}/${h.id}`;
+    const pose = worldPoseOf(h.at);
+    const sig = `${JSON.stringify(h)}\0${JSON.stringify(pose)}`;
+    const cached = prevPackaged.get(key);
+    if (cached && cached.sig === sig) {
+      nextCache.set(key, cached);
+      return cached.drawn;
+    }
+    const zero = pointAt(pose, [0, 0, 0]);
+    const turned = (way: Point3): Point3 => {
+      const b = pointAt(pose, way);
+      return [b[0] - zero[0], b[1] - zero[1], b[2] - zero[2]];
+    };
+    const drawn: Drawn = {
+      key, cables: h.cables, wires: h.wires.map((w) => ({ ...w, at: w.ends.map((e) => e.at) })), nodes: h.nodes, holders: new Map(), inside: h.at.split("/")[0],
+      bundles: h.bundles.map((b) => ({ ...b, run: b.run && { ...b.run, points: b.run.points.map((p) => pointAt(pose, p)) } })),
+      housings: new Map(h.ends.flatMap((e) => (e.at?.housing ? [[e.id, {
+        ...e.at.housing, atMm: pointAt(pose, e.at.housing.atMm), key: turned(e.at.housing.key), normal: turned(e.at.normal),
+      }] as const] : []))),
+      contacts: new Map(h.wires.flatMap((w) => w.ends.flatMap((end) => (end.pointMm ? [[`${end.at} ${w.id}`, pointAt(pose, end.pointMm)] as const] : [])))),
+    };
+    nextCache.set(key, { sig, drawn });
+    return drawn;
+  });
+  prevPackaged = nextCache;
+  return out;
 }
