@@ -315,6 +315,94 @@ class HarnessOutputTests(unittest.TestCase):
         with self.assertRaises(outputs.HarnessNotFound):
             outputs.harness(self.patched(), "h9")
 
+    def test_csv_guards_formula_leads_and_keeps_numbers_numeric(self) -> None:
+        from app.services.catalog.metadata_csv import CSV_SPREADSHEET_TEXT_GUARD
+
+        about = {"system": "=SYS", "harness": "+H1", "part_number": "-PN", "part_revision": "@R1", "revision": 3, "date": "2026-12-24", "hidden_boards": ""}
+        rows = [
+            {"wire": "W1", "signal": "+3V3", "awg": -1, "mm2": 0.35, "cut_length_mm": -12.5, "note": '=HYPERLINK("http://x","click")',
+             "markers": ["-2+3", "OK"], "label": "\t=1+1", "from": "C1", "to": "C2"},
+            {"wire": "W2", "signal": "GND", "awg": 24, "mm2": None, "cut_length_mm": 100.0, "note": "\r@SUM(1,2)", "markers": [], "label": "normal",
+             "from": "C1", "to": "C2"},
+        ]
+        parsed = list(csv.DictReader(io.StringIO(outputs.csv_text(outputs.WIRE_COLUMNS, rows, about))))
+        g = CSV_SPREADSHEET_TEXT_GUARD
+        self.assertEqual(parsed[0]["signal"], f"{g}+3V3")
+        self.assertEqual(parsed[0]["note"], f'{g}=HYPERLINK("http://x","click")')
+        self.assertEqual(parsed[0]["markers"], f"{g}-2+3 / OK")
+        self.assertEqual(parsed[0]["label"], f"{g}\t=1+1")
+        self.assertEqual(parsed[1]["note"], f"{g}\r@SUM(1,2)")
+        # About columns with formula leads are guarded too; numeric revision stays numeric.
+        self.assertEqual((parsed[0]["system"], parsed[0]["harness"], parsed[0]["part_number"], parsed[0]["part_revision"], parsed[0]["revision"]),
+                         (f"{g}=SYS", f"{g}+H1", f"{g}-PN", f"{g}@R1", "3"))
+        # Numeric cells (including negative numbers) stay unguarded numeric text.
+        self.assertEqual((parsed[0]["awg"], parsed[0]["mm2"], parsed[0]["cut_length_mm"]), ("-1", "0.35", "-12.5"))
+        self.assertEqual((parsed[1]["signal"], parsed[1]["awg"], parsed[1]["cut_length_mm"], parsed[1]["label"]), ("GND", "24", "100", "normal"))
+
+    def test_machine_csvs_keep_exact_names_while_spreadsheet_csvs_are_guarded(self) -> None:
+        from app.services.catalog.metadata_csv import CSV_SPREADSHEET_TEXT_GUARD
+
+        h = harness(
+            continuity={"nets": [{"points": [{"at": "c1", "cavity": "+"}, {"at": "c2", "cavity": "-"}], "wires": ["w1"]}], "parts": []},
+        )
+        h["ends"][0]["pins"][0] = _pin("+", "+3V3", wires=["w1"])
+        h["ends"][1]["pins"][0] = _pin("-", "+3V3", wires=["w1"])
+        h["wires"][0] |= {"a": {"at": "c1", "cavity": "+"}, "b": {"at": "c2", "cavity": "-"}, "signal": "+3V3", "markers": ["-W1", "=A1-W2"], "label": "+12V"}
+        h["bom"][0]["mpn"] = "=PART-1"
+        h["ends"][0]["label"] = "+PLUG"
+        source = files.Source("sys_1", "Sat", h, {}, 1, "2026-12-24", "r1", base_url="https://prism.example")
+        options = files.Options(label=("connectors", "bundles", "wires"))
+
+        def read_csv(name: str) -> list[dict[str, str]]:
+            return list(csv.DictReader(io.StringIO(files.make(source, name, options).decode("utf-8-sig"))))
+
+        g = CSV_SPREADSHEET_TEXT_GUARD
+        # Spreadsheet CSVs guard formula-leading text cells.
+        self.assertEqual(read_csv("wires.csv")[0]["signal"], f"{g}+3V3")
+        self.assertEqual(read_csv("connectors.csv")[0]["pin"], f"{g}+")
+        self.assertEqual(read_csv("bom.csv")[0]["mpn"], f"{g}=PART-1")
+        self.assertEqual(read_csv("matings.csv")[0]["label"], f"{g}+PLUG")
+        self.assertEqual(read_csv("continuity.csv")[0]["from_pin"], f"{g}+")
+        # Machine and label-printer CSVs keep exact raw names without the invisible guard.
+        tester_row = read_csv("tester.csv")[0]
+        self.assertEqual((tester_row["from_pin"], tester_row["to_pin"], tester_row["signal"]), ("+", "-", "+3V3"))
+        cut_row = read_csv("cut-list.csv")[0]
+        self.assertEqual(cut_row["markers"], "-W1 / =A1-W2")
+        label_rows = read_csv("labels.csv")
+        wire_label = next(r for r in label_rows if r["kind"] == "Wire")
+        self.assertEqual(wire_label["name"], "+3V3 +12V")
+        for machine_csv in ("tester.csv", "cut-list.csv", "labels.csv"):
+            self.assertNotIn(g, files.make(source, machine_csv, options).decode("utf-8-sig"), machine_csv)
+
+    def test_dense_400_pin_housing_merges_pin_strips_instead_of_400_polygons(self) -> None:
+        from app.release_studio.documents.layout import Polyline
+
+        pins = [_pin(str(n), wires=[f"w{n}"] if n <= 20 else []) for n in range(1, 401)]
+        h = harness(ends=[_end("c1", "BIG J1", pins)], nodes=[], bundles=[], wires=[], cables=[], bom=[])
+        sheet = drawing._formboard(h, {}, False).build()
+        polys = [e for e in sheet.elements if isinstance(e, Polyline)]
+        # 3 housing strokes + <= 8 merged column strips (far fewer than 400 polygons).
+        self.assertLess(len(polys), 20)
+
+    def test_make_all_reuses_derived_rows_labels_and_continuity(self) -> None:
+        from app.systems import harness_continuity, harness_labels
+
+        h = harness(continuity={"nets": [{"points": [{"at": "c1", "cavity": "1"}, {"at": "c2", "cavity": "7"}], "wires": ["w1"]}], "parts": []})
+        h["bundles"][1]["lengthMm"] = 50.0
+        source = files.Source("sys_1", "Sat", h, {}, 1, "2026-12-24", "r1", base_url="https://prism.example")
+        options = files.Options(label=("connectors", "bundles", "wires"))
+        with (patch("app.release_studio.documents.worksheet._drawing_sheet_elements", _elements),
+              patch("app.release_studio.documents.worksheet.prism_kicad_generator_digest", lambda: ""),
+              patch.object(outputs, "wire_rows", wraps=outputs.wire_rows) as wire_spy,
+              patch.object(harness_labels, "labels", wraps=harness_labels.labels) as label_spy,
+              patch.object(harness_continuity, "rows", wraps=harness_continuity.rows) as cont_spy):
+            archive, left_out = files.make_all(source, options)
+        self.assertEqual(left_out, [])
+        self.assertTrue(archive)
+        self.assertEqual(wire_spy.call_count, 1)
+        self.assertEqual(label_spy.call_count, 1)
+        self.assertEqual(cont_spy.call_count, 1)
+
 
 class BoughtPartTests(unittest.TestCase):
     """A pre-wired C2, and C1 on the ready-made CB1."""

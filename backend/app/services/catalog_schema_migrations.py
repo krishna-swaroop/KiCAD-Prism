@@ -843,6 +843,11 @@ def _pinout_in_revisions(conn: Any) -> None:
     )
 
 
+def _revisions_mpn_lower_index(conn: Any) -> None:
+    """Case-insensitive MPN index for batched lookups (``mates.parts_by_mpn``)."""
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_revisions_mpn_lower ON component_revisions (lower(mpn))")
+
+
 MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (0, "baseline", _baseline),
     (1, "portable_column_types", _portable_column_types),
@@ -879,6 +884,7 @@ MIGRATIONS: tuple[tuple[int, str, Migration], ...] = (
     (32, "harness_bought_roles", _harness_bought_roles),
     (33, "pinout_in_revisions", _pinout_in_revisions),
     (34, "stack_through_mount", _stack_through_mount),
+    (35, "revisions_mpn_lower_index", _revisions_mpn_lower_index),
 )
 
 # Migrations that a long-lived branch database recorded under an earlier number.

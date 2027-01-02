@@ -171,13 +171,28 @@ def sheets(h: Mapping[str, Any], layout: Mapping[str, Any], title: Title, paper:
     if count > _MOST_SHEETS:
         raise FormboardBlocked(f"This takes {count} sheets, and {_MOST_SHEETS} is the most. Choose a larger paper")
     step = across - _LAP, down - _LAP
-    boxed = [(element, _box(element)) for element in elements]
+    sx, sy = step
+    buckets: list[list[list[Any]]] = [[[] for _ in range(grid[0])] for _ in range(grid[1])]
+    for element in elements:
+        x0, y0, x1, y1 = _box(element)
+        c0 = max(0, math.floor((x0 - across) / sx))
+        c1 = min(grid[0], math.floor(x1 / sx) + 1)
+        r0 = max(0, math.floor((y0 - down) / sy))
+        r1 = min(grid[1], math.floor(y1 / sy) + 1)
+        for row in range(r0, r1):
+            y = row * sy
+            if not (y0 < y + down and y1 > y):
+                continue
+            for column in range(c0, c1):
+                x = column * sx
+                if x0 < x + across and x1 > x:
+                    buckets[row][column].append(element)
     out: list[Sheet] = []
     for row in range(grid[1]):
         for column in range(grid[0]):
-            x, y = column * step[0], row * step[1]
+            x, y = column * sx, row * sy
             lines, labels = _grid(x, y, across, down)
-            held = lines + [_moved(e, _EDGE - x, _EDGE - y) for e, box in boxed if box[0] < x + across and box[2] > x and box[1] < y + down and box[3] > y] + labels
+            held = lines + [_moved(e, _EDGE - x, _EDGE - y) for e in buckets[row][column]] + labels
             # Paper outside the window is left white, so that a neighbour's lines do not run into the edge.
             for corners in (((0, 0), (size[0], _EDGE)), ((0, _EDGE + down), size), ((0, 0), (_EDGE, size[1])), ((_EDGE + across, 0), size)):
                 (x0, y0), (x1, y1) = corners

@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote, urlencode
 
 from app.core.config import settings
+from app.services.catalog.metadata_csv import CSV_SPREADSHEET_TEXT_GUARD
 from app.services.mcp import compact, invoke
 from app.services.mcp.compact import Output, Spec, items
 from app.services.mcp.registry import READ_ONLY_ANNOTATIONS, RouteRequest, Tool, register
@@ -63,6 +64,7 @@ async def _output(app: Any, arguments: dict[str, Any], authorization: str, reque
     if file in _PRINTS:
         return invoke.success_result({"file": file, "url": url, "bytes": len(raw)})
     columns, *rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))
+    rows = [[cell.removeprefix(CSV_SPREADSHEET_TEXT_GUARD) for cell in row] for row in rows]
     return invoke.success_result({"file": file, "url": url, "columns": columns, "rows": rows})
 
 
@@ -177,7 +179,8 @@ _SAME = ("system", "harness", "part_number", "part_revision", "revision", "date"
 def _file(arguments: dict[str, Any], found: dict[str, Any]) -> Output:
     out = Output()
     if "rows" not in found:
-        return out.scalars({"file": found["file"], "url": found["url"], "bytes": found["bytes"]})
+        return out.scalars({"file": found["file"], "url": found["url"], "bytes": found["bytes"],
+                            **({"left_out": items(found["leftOut"])} if found.get("leftOut") else {})})
     columns, rows, offset = found["columns"], found["rows"], int(arguments.get("offset", 0))
     same = {c: rows[0][i] for i, c in enumerate(columns) if rows and c in _SAME and len({r[i] for r in rows}) == 1}
     kept = [i for i, c in enumerate(columns) if c not in same]

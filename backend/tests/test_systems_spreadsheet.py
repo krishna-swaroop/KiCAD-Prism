@@ -54,6 +54,13 @@ class SpreadsheetTests(unittest.TestCase):
             self.assertEqual(self.read(book(A=[["x" * 11]])).status_code, 400)
             found = self.read(book(Log=[["x" * 11]], Wires=[["From", "To"]])).json()
             self.assertEqual([sheet["name"] for sheet in found["sheets"]], ["Wires"])
+        # Cell padding counts across all sheets together, not per sheet.
+        wide_row = ["a", None, None, None, "b"]  # 2 chars, 5 padded cells per row -> 15 cells per sheet
+        with patch.object(spreadsheet, "_MOST_TEXT", 20):
+            found = self.read(book(S1=[wide_row] * 3, S2=[wide_row] * 3, S3=[["ok"]])).json()
+            self.assertEqual([sheet["name"] for sheet in found["sheets"]], ["S1", "S3"])
+            total_cells = sum(len(s["rows"]) * len(s["rows"][0]) for s in found["sheets"])
+            self.assertLessEqual(total_cells, 20)
 
     def test_a_cell_far_out_costs_nothing(self) -> None:
         made = Workbook()

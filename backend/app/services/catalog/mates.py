@@ -7,6 +7,7 @@ MPN, case-insensitively, against each part's current revision.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import math
 from typing import Any, Iterable, Mapping
@@ -279,35 +280,58 @@ def footprint_record(path: Any) -> tuple[str, list[dict[str, Any]], list[dict[st
     return str(footprint.library_link or path.stem), list(pads.values()), models
 
 
+@lru_cache(maxsize=2048)
+def _cached_asset_pins(
+    asset_type: str, sha256: str, target_name: str, canonical_path: str, mtime_ns: int, size: int,
+) -> tuple[str, ...]:
+    """Pin numbers of one symbol or footprint asset; exceptions propagate so failed parses are never cached."""
+    if asset_type == "symbol":
+        items = symbol_record(canonical_path, target_name)[2]
+    else:
+        items = footprint_record(canonical_path)[1]
+    numbers = {item["number"] for item in items}
+    return tuple(sorted(numbers, key=_natural))
+
+
+def parts_pins(conn: Any, component_ids: Iterable[str]) -> dict[str, list[str] | None]:
+    """``component_id -> pin numbers`` in natural order (None when it has neither) in one batched query."""
+    from pathlib import Path
+
+    ids = sorted({str(c) for c in component_ids if c})
+    if not ids:
+        return {}
+    rows = conn.execute(
+        """
+        SELECT c.id AS component_id, a.asset_type, a.canonical_path, a.target_name, a.sha256
+        FROM components c JOIN revision_assets ra ON ra.revision_id = c.current_revision_id
+        JOIN assets a ON a.id = ra.asset_id
+        WHERE c.id = ANY(%s) AND a.asset_type IN ('symbol', 'footprint')
+        ORDER BY c.id, a.asset_type DESC, a.id
+        """,
+        (ids,),
+    ).fetchall()
+    out: dict[str, list[str] | None] = {cid: None for cid in ids}
+    for row in rows:
+        cid = str(row["component_id"])
+        if out[cid] is not None:
+            continue
+        path = Path(str(row["canonical_path"]))
+        try:
+            st = path.stat()
+            pins = _cached_asset_pins(
+                str(row["asset_type"]), str(row["sha256"] or ""), str(row["target_name"] or ""),
+                str(path), st.st_mtime_ns, st.st_size,
+            )
+        except Exception:  # an unreadable asset leaves the pins unknown and is never cached
+            continue
+        if pins:
+            out[cid] = list(pins)
+    return out
+
+
 def part_pins(conn: Any, component_id: str) -> list[str] | None:
     """The part's pin numbers from its symbol (else its footprint pads), natural order; None when it has neither.
 
     A mating housing (CONTRACTS_P2 §17.2) replaces a Generic block's pins with these.
     """
-    from pathlib import Path
-
-    rows = conn.execute(
-        """
-        SELECT a.asset_type, a.canonical_path, a.target_name
-        FROM components c JOIN revision_assets ra ON ra.revision_id = c.current_revision_id
-        JOIN assets a ON a.id = ra.asset_id
-        WHERE c.id = %s AND a.asset_type IN ('symbol', 'footprint')
-        ORDER BY a.asset_type DESC, a.id
-        """,
-        (component_id,),
-    ).fetchall()
-    for row in rows:
-        path = Path(str(row["canonical_path"]))
-        if not path.is_file():
-            continue
-        try:
-            if row["asset_type"] == "symbol":
-                items = symbol_record(path, str(row["target_name"]))[2]
-            else:
-                items = footprint_record(path)[1]
-        except Exception:  # an unreadable asset leaves the pins unknown
-            continue
-        numbers = {item["number"] for item in items}
-        if numbers:
-            return sorted(numbers, key=_natural)
-    return None
+    return parts_pins(conn, [component_id]).get(component_id)

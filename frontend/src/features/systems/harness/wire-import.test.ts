@@ -187,3 +187,8 @@ it("takes back more different changes than one batch has room for", () => {
   expect(back.length).toBeLessThan(500);
   expect(preview(after, back).harnesses![0].wires).toEqual(many.harnesses![0].wires);
 });
+
+it("reads past the mark a list of ours puts before what looks like a formula", () => {
+  const rows = plan("wire,from,from_pin,to,to_pin,label\nW1,C1,1,C2,1,\u200b+12V\n\u200bW2,C1,2,C2,2,Heater");
+  expect(said(rows)).toEqual([["w1", "changed", { label: "+12V" }], ["w2", "same", {}]]);
+});

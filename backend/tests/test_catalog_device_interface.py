@@ -280,6 +280,132 @@ class DeviceStoreTests(unittest.TestCase):
         with self.assertRaises(LookupError):
             self.service.part_relations.device_interface(component_id, str(uuid.uuid4()))
 
+    def test_device_search_stops_at_limit_without_parsing_later_revisions(self) -> None:
+        ids = []
+        for suffix in ("A1", "A2", "A3"):
+            cid = self._part(f"LIM_{suffix}", FIELDS)
+            self._attach_model(cid)
+            self._release(cid)
+            ids.append(cid)
+        # Drop stored device rows for A1 and A3 to simulate unparsed revisions mixed with parsed A2.
+        with self.service.connection() as conn:
+            revs = {
+                cid: str(conn.execute("SELECT released_revision_id FROM components WHERE id = %s", (cid,)).fetchone()["released_revision_id"])
+                for cid in ids
+            }
+            conn.execute("DELETE FROM catalog_device_interfaces WHERE revision_id = ANY(%s)", ([revs[ids[0]], revs[ids[2]]],))
+            conn.commit()
+            with patch.object(device_store, "refresh", wraps=device_store.refresh) as refresh_spy:
+                top_one = device_store.search(conn, self.token, limit=1)
+            conn.commit()
+            self.assertEqual([item["componentId"] for item in top_one], [ids[0]])
+            # Only A1 was parsed; A3 was never touched because limit=1 was already satisfied.
+            self.assertEqual(refresh_spy.call_count, 1)
+            all_three = device_store.search(conn, self.token, limit=5)
+            conn.commit()
+            self.assertEqual([item["componentId"] for item in all_three], ids)
+
+    def test_catalog_findings_batches_queries_and_caches_part_pins(self) -> None:
+        from app.services.catalog import mates
+
+        conn_id = self._part("SHCONN", {})
+        mate_id = self._part("SHMATE", {})
+        self.service.part_relations.set_pair_data(conn_id, mate_id, {"matedGapMm": 2.0, "keyRelation": "aligned"})
+        iface = {
+            "schema": di.SCHEMA, "symbol": "MULTI", "footprint": "MULTI", "models": [],
+            "connectors": [
+                {"name": f"P{i}", "part": f"SHCONN-{self.token}", "matingParts": [f"SHMATE-{self.token}"],
+                 "pins": [{"number": f"P{i}-1", "pin": "1"}, {"number": f"P{i}-2", "pin": "2"}]}
+                for i in range(1, 6)
+            ],
+        }
+        mates._cached_asset_pins.cache_clear()
+        with self.service.connection() as conn:
+            with patch.object(mates, "symbol_record", wraps=mates.symbol_record) as sym_spy:
+                first = device_store.catalog_findings(conn, conn_id, self._revision(conn_id), iface)
+                second = device_store.catalog_findings(conn, conn_id, self._revision(conn_id), iface)
+        # 5 connectors sharing one part parse the symbol once total, and 0 times on the second call.
+        self.assertEqual(sym_spy.call_count, 1)
+        self.assertEqual(first, second)
+        self.assertEqual([f["code"] for f in first], ["device.part-no-datum"] * 5)
+
+    def test_metadata_only_revision_reuses_parent_device_interface(self) -> None:
+        cid = self._part("CLONE", FIELDS)
+        head = self.service.get_component(cid)
+        device_store._parse_cached.cache_clear()
+        with patch.object(di, "parse", wraps=di.parse) as parse_spy:
+            updated = self.service.update_component_metadata(
+                cid, {"description": "metadata-only change"}, actor=ACTOR, expected_revision_id=head["revision_id"],
+            )
+        self.assertEqual(parse_spy.call_count, 0)
+        read = self.service.part_relations.device_interface(cid, updated["revision_id"])
+        self.assertTrue(read["isDevice"])
+        self.assertIn("device.model-missing", [f["code"] for f in read["findings"]])
+        # Attaching a 3D model changes has_model, so it re-parses and clears device.model-missing.
+        self._attach_model(cid)
+        fixed = self.service.part_relations.device_interface(cid)
+        self.assertNotIn("device.model-missing", [f["code"] for f in fixed["findings"]])
+
+    def test_cached_device_parse_is_isolated_from_caller_mutations(self) -> None:
+        cid = self._part("ISOL", FIELDS)
+        rev = self._revision(cid)
+        device_store._parse_cached.cache_clear()
+        with self.service.connection() as conn:
+            # Drop any parent-reuse path by refreshing the same revision directly via _parse_cached.
+            first = device_store.refresh(conn, rev)
+            first["interface"]["connectors"].append({"name": "MUTATED"})
+            first["findings"].append({"code": "mutated", "severity": di.ERROR, "connector": None, "message": "x"})
+            with patch.object(di, "parse", wraps=di.parse) as parse_spy:
+                second = device_store.refresh(conn, rev)
+            conn.commit()
+        self.assertEqual(parse_spy.call_count, 0)
+        self.assertEqual([c["name"] for c in second["interface"]["connectors"]], ["P1"])
+        self.assertNotIn("mutated", [f["code"] for f in second["findings"]])
+
+    def test_transient_parse_failure_is_not_cached_or_copied_to_next_revision(self) -> None:
+        from app.services.catalog import mates
+
+        cid = self._part("RECOV", FIELDS)
+        rev = self._revision(cid)
+        with self.service.connection() as conn:
+            sym_path = Path(str(device_store._sources(conn, rev)["symbol_path"]))
+        backup = sym_path.read_bytes()
+        # 1. Missing symbol file during refresh -> stored is_device=False; next revision after restore must recover.
+        sym_path.unlink()
+        try:
+            device_store._parse_cached.cache_clear()
+            with self.service.connection() as conn:
+                bad = device_store.refresh(conn, rev)
+                conn.commit()
+            self.assertFalse(bad["is_device"])
+        finally:
+            sym_path.write_bytes(backup)
+        head = self.service.get_component(cid)
+        updated = self.service.update_component_metadata(
+            cid, {"description": "after file returned"}, actor=ACTOR, expected_revision_id=head["revision_id"],
+        )
+        self.assertTrue(self.service.part_relations.device_interface(cid, updated["revision_id"])["isDevice"])
+
+        # 2. Transient exception inside di.parse must not be cached in _parse_cached.
+        device_store._parse_cached.cache_clear()
+        with self.service.connection() as conn:
+            with patch.object(di, "parse", side_effect=OSError("too many open files")):
+                failed = device_store.refresh(conn, updated["revision_id"])
+            self.assertFalse(failed["is_device"])
+            recovered = device_store.refresh(conn, updated["revision_id"])
+            conn.commit()
+        self.assertTrue(recovered["is_device"])
+
+        # 3. Transient exceptions inside symbol/footprint parsing must not be cached in mates._cached_asset_pins.
+        mates._cached_asset_pins.cache_clear()
+        with self.service.connection() as conn:
+            with (patch.object(mates, "symbol_record", side_effect=OSError("too many open files")),
+                  patch.object(mates, "footprint_record", side_effect=OSError("too many open files"))):
+                self.assertIsNone(mates.part_pins(conn, cid))
+            self.assertEqual(mates._cached_asset_pins.cache_info().currsize, 0)
+            pins_now = mates.part_pins(conn, cid)
+        self.assertEqual(pins_now, ["P1-1", "P1-2"])
+
 
 if __name__ == "__main__":
     unittest.main()

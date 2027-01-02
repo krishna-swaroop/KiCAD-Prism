@@ -249,6 +249,119 @@ class HarnessCatalogStoreTest(unittest.TestCase):
             counted = [{c["name"] for c in self.service._component_queries.list_categories(conn, hide_harness_parts=hide)} for hide in (False, True)]
         self.assertEqual([self.tag in names for names in counted], [True, False])
 
+    def test_search_and_read_skip_unrelated_pinouts_and_match_punctuated_families(self) -> None:
+        from unittest.mock import patch
+
+        family = f"Molex Micro-Fit 3.0 {self.tag}"
+        contact = self._part("CT", role="contact", contact_family=family)
+        housing = self._part("HS", role="housing", contact_family=family)
+        pigtail = self._part("PW", role="pre-wired-connector", contact_family=f"Other {self.tag}")
+        head = self.service.get_component(pigtail)
+        self.relations.write_pinout(
+            pigtail, {"lengthMm": 200, "wires": [{"pin": str(i), "awg": 24} for i in range(1, 21)]},
+            actor=AUTHOR, change_summary="Pinout", expected_revision_id=head["revision_id"],
+            expected_manifest_hash=head["manifest_hash"],
+        )
+        with patch.object(harness_catalog, "pinout_of", wraps=harness_catalog.pinout_of) as pinout_spy:
+            found = self.relations.search_harness_parts(query=self.tag, kind="contact", family=family)
+            self.assertEqual([i["componentId"] for i in found["items"]], [contact])
+            # Only the shown page is checked for pinouts; the off-page pre-wired connector is never parsed.
+            self.assertEqual(pinout_spy.call_count, 0)
+            # Paging past the newest item (pigtail) does not parse its pinout either.
+            page_two = self.relations.search_harness_parts(query=self.tag, page=2, page_size=1)
+            self.assertEqual(len(page_two["items"]), 1)
+            self.assertNotEqual(page_two["items"][0]["componentId"], pigtail)
+            self.assertEqual(pinout_spy.call_count, 0)
+            # A page that shows the pre-wired connector parses its pinout once.
+            page_one = self.relations.search_harness_parts(query=self.tag, page=1, page_size=1)
+            self.assertEqual(page_one["items"][0]["componentId"], pigtail)
+            self.assertEqual(page_one["items"][0]["wires"], 20)
+            self.assertEqual(pinout_spy.call_count, 1)
+            pinout_spy.reset_mock()
+            detail = self.relations.harness_part(housing)
+            self.assertEqual([i["componentId"] for i in detail["goesWith"]], [contact])
+            # Reading the housing skips unrelated pre-wired connectors' pinouts.
+            self.assertEqual(pinout_spy.call_count, 0)
+        # Literal substring matching: '%' and '_' in query do not act as SQL wildcards.
+        self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}%")["items"], [])
+        self.assertEqual(self.relations.search_harness_parts(query=f"{self.tag}_")["items"], [])
+
+    def test_contact_family_trims_unicode_whitespace_like_python_strip(self) -> None:
+        base = f"MF {self.tag}"
+        housing = self._part("WSH", role="housing", contact_family=base)
+        contacts = [
+            self._part("WS1", role="contact", contact_family=f"{base}\u00a0"),
+            self._part("WS2", role="contact", contact_family=f"\t{base}\n"),
+            self._part("WS3", role="contact", contact_family=f"{base}\u2003"),
+        ]
+        goes = {i["componentId"] for i in self.relations.harness_part(housing)["goesWith"]}
+        self.assertEqual(goes, set(contacts))
+        page = self.relations.search_harness_parts(query=self.tag, family=base)
+        self.assertEqual({i["componentId"] for i in page["items"]}, {housing, *contacts})
+        self.assertEqual(sum(f.casefold() == base.casefold() for f in page["families"]), 1)
+
+    def test_text_search_uses_full_unicode_casefold(self) -> None:
+        c_mu = self.service.create_manual_component(
+            value="MU", description=f"5 \u00b5m plating {self.tag}", datasheet="", manufacturer="Acme",
+            manufacturer_part_number=f"{self.tag}-MU", extra_fields={"harness_role": "contact"}, actor=AUTHOR,
+        )
+        c_ss = self.service.create_manual_component(
+            value="SS", description=f"Gro\u00dfe Buchse {self.tag}", datasheet="", manufacturer="Acme",
+            manufacturer_part_number=f"{self.tag}-SS", extra_fields={"harness_role": "housing"}, actor=AUTHOR,
+        )
+        self.made.extend([str(c_mu["id"]), str(c_ss["id"])])
+        self.assertIn(str(c_mu["id"]), {i["componentId"] for i in self.relations.search_harness_parts(query="\u03bcm")["items"]})
+        self.assertIn(str(c_ss["id"]), {i["componentId"] for i in self.relations.search_harness_parts(query="grosse")["items"]})
+
+    def test_malformed_extra_fields_do_not_break_queries_and_long_family_saves(self) -> None:
+        # A long incompressible contact family (> 2,704 bytes) saves and searches cleanly.
+        import hashlib
+        long_family = f"{self.tag}-" + "".join(hashlib.sha256(str(i).encode()).hexdigest() for i in range(70))
+        self.assertGreater(len(long_family), 2_200)
+        created_revs: list[str] = []
+        try:
+            long_housing = self._part("LFH", role="housing", contact_family=long_family)
+            long_contact = self._part("LFC", role="contact", contact_family=long_family)
+            created_revs.extend([
+                self.service.get_component(long_housing)["revision_id"],
+                self.service.get_component(long_contact)["revision_id"],
+            ])
+            self.assertEqual(
+                {i["componentId"] for i in self.relations.search_harness_parts(family=long_family)["items"]},
+                {long_housing, long_contact},
+            )
+            self.assertEqual([i["componentId"] for i in self.relations.harness_part(long_housing)["goesWith"]], [long_contact])
+
+            # Corrupt extra_fields rows (truncated JSON, \u0000, lone surrogate, NaN) never break queries or index reads.
+            bad_payloads = (
+                '{"harness_role": "contact"',
+                '{"harness_role": "contact", "x": "\\u0000"}',
+                '{"harness_role": "contact", "x": "\\ud800"}',
+                '{"harness_role": "contact", "x": NaN}',
+            )
+            for idx, raw in enumerate(bad_payloads):
+                cid = self._part(f"BAD{idx}")
+                rev_id = self.service.get_component(cid)["revision_id"]
+                created_revs.append(rev_id)
+                with self.service.connection() as conn:
+                    conn.execute("SET LOCAL prism.catalog_migration = 'on'")
+                    conn.execute("UPDATE component_revisions SET extra_fields = %s WHERE id = %s", (raw, rev_id))
+                    conn.commit()
+            # Every query using has_role / family_expr must still succeed cleanly.
+            self.relations.search_harness_parts(query=self.tag)
+            self.service.list_components(query=self.tag, hide_harness_parts=True)
+            self.service.release_queue_summary()
+        finally:
+            # Keep the shared test DB clean so legacy baseline-upgrade tests can re-run step 0.
+            if created_revs:
+                with self.service.connection() as conn:
+                    conn.execute("SET LOCAL prism.catalog_migration = 'on'")
+                    conn.execute(
+                        "UPDATE component_revisions SET extra_fields = '{}', search_document = '' WHERE id = ANY(%s)",
+                        (created_revs,),
+                    )
+                    conn.commit()
+
 
 if __name__ == "__main__":
     unittest.main()

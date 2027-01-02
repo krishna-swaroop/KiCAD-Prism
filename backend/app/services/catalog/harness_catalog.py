@@ -73,7 +73,7 @@ def _family(item: Mapping[str, Any]) -> str:
 
 _SELECT = """
     SELECT c.id, r.id AS revision_id, r.version, r.name, r.mpn, r.manufacturer, r.description, r.extra_fields,
-           r.release_status, r.updated_at, r.created_by, r.interface_json
+           r.release_status, r.updated_at, r.created_by
     FROM components c JOIN component_revisions r ON r.id = c.current_revision_id
     WHERE c.is_active = 1 AND c.kind = 'part' AND {where}
     ORDER BY r.updated_at DESC, c.id
@@ -84,7 +84,6 @@ def _items(conn: Any, where: str, params: tuple[Any, ...] = ()) -> list[dict[str
     items = []
     for row in conn.execute(_SELECT.format(where=f"{has_role('r.extra_fields')} AND {where}"), params).fetchall():
         extra = json_loads(row["extra_fields"], {})
-        pinout = pinout_of(row)
         kind = harness_type(extra)
         if kind is None:
             continue
@@ -92,20 +91,30 @@ def _items(conn: Any, where: str, params: tuple[Any, ...] = ()) -> list[dict[str
         items.append({
             "componentId": str(row["id"]), "revisionId": str(row["revision_id"]), "revision": int(row["version"]),
             "type": kind, "name": str(row["name"] or ""), "mpn": str(row["mpn"] or ""), "manufacturer": str(row["manufacturer"] or ""),
-            "description": str(row["description"] or ""), "facts": facts, "pinout": pinout,
+            "description": str(row["description"] or ""), "facts": facts,
             "workflowStage": normalize_workflow_stage(str(row["release_status"])),
             "updatedAt": str(row["updated_at"]), "createdBy": str(row["created_by"] or ""),
         })
     return items
 
 
-def _summary(item: dict[str, Any]) -> dict[str, Any]:
+def _pinouts(conn: Any, items: list[dict[str, Any]]) -> dict[str, dict[str, Any] | None]:
+    """Read pinouts only for the revisions that need them, skipping rows without one."""
+    ids = [i["revisionId"] for i in items]
+    if not ids:
+        return {}
+    rows = conn.execute(
+        "SELECT id, interface_json FROM component_revisions WHERE id = ANY(%s) AND strpos(interface_json, '\"pinout\"') > 0",
+        (ids,),
+    ).fetchall()
+    return {str(row["id"]): pinout_of(row) for row in rows}
+
+
+def _summary(item: dict[str, Any], pinout: dict[str, Any] | None) -> dict[str, Any]:
     """An item as it is listed: how many wires it comes with, and not each of them."""
-    pinout = item["pinout"]
     wires = pinout["wires"] if pinout else []
     sizes = list(dict.fromkeys((w.get("awg"), w.get("mm2")) for w in wires if "awg" in w or "mm2" in w))
-    return {**{k: v for k, v in item.items() if k != "pinout"},
-            "wires": len(wires), "lengthMm": (pinout or {}).get("lengthMm"),
+    return {**item, "wires": len(wires), "lengthMm": (pinout or {}).get("lengthMm"),
             "wireSizes": [{"awg": awg, "mm2": mm2} for awg, mm2 in sizes]}
 
 
@@ -125,10 +134,16 @@ def search(conn: Any, *, query: str = "", kind: str = "", size: str = "", family
         i for i in everything
         if (not kind or i["type"] == kind) and (not stage or i["workflowStage"] == stage) and (not wanted or _family(i) == wanted)
         and (not text or any(text in i[k].casefold() for k in ("name", "mpn", "manufacturer", "description")))
-        and (gauge is None or _takes(_range(i["facts"], i["pinout"]), gauge))
     ]
     first = (page - 1) * page_size
-    return {"items": [_summary(i) for i in found[first:first + page_size]], "total": len(found), "page": page, "page_size": page_size,
+    if gauge is not None:
+        pinouts = _pinouts(conn, found)
+        found = [i for i in found if _takes(_range(i["facts"], pinouts.get(i["revisionId"])), gauge)]
+        shown = found[first:first + page_size]
+    else:
+        shown = found[first:first + page_size]
+        pinouts = _pinouts(conn, shown)
+    return {"items": [_summary(i, pinouts.get(i["revisionId"])) for i in shown], "total": len(found), "page": page, "page_size": page_size,
             "pages": max(1, -(-len(found) // page_size)), "families": families}
 
 
@@ -147,7 +162,8 @@ def read(conn: Any, component_id: str) -> dict[str, Any]:
     others = _items(conn, "c.id <> %s AND strpos(lower(r.extra_fields), %s) > 0", (component_id, family)) if partners and family.isascii() and family.isalnum() else \
         _items(conn, "c.id <> %s", (component_id,)) if partners and family else []
     together = sorted((i for i in others if i["type"] in partners and _family(i) == family), key=lambda i: (partners.index(i["type"]), i["mpn"].casefold()))
-    return {**_summary(item), "goesWith": [_summary(i) for i in together]}
+    pinouts = _pinouts(conn, [item, *together])
+    return {**_summary(item, pinouts.get(item["revisionId"])), "goesWith": [_summary(i, pinouts.get(i["revisionId"])) for i in together]}
 
 
 __all__ = ["has_role", "read", "read_size", "search"]
